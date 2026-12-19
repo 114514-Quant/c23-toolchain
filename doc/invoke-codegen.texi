@@ -1,0 +1,147 @@
+@c doc/invoke-codegen.texi -- DOC-INV-DIALECT
+@node Code Gen Options
+@section Code Gen Options
+@cindex code generation options
+@cindex code generation, fixed strategy
+
+@command{c23cc} has a single, fixed code generation strategy: it lowers the
+IR to x86-64 assembly with scalar SSE2 code for @code{float} and
+@code{double} and x87 code for @code{long double}, and always uses a frame
+pointer.  By default it produces static, position-dependent code; with
+@option{-fPIC} it produces position-independent code instead
+(@pxref{-fPIC}).  Every other option beginning with @option{-f} except
+@option{-fsyntax-only} is accepted and silently ignored
+(@file{C23/Driver/Options.lean}); this section describes what the common
+ones would control in other compilers and what this toolchain does instead.
+
+@table @code
+@item -f@var{option}
+@opindex f
+Any code generation option.  Accepted and silently ignored, whatever
+@var{option} is (@file{C23/Driver/Options.lean}).  The exceptions are
+@option{-fsyntax-only}, described next, and the position-independence
+options @option{-fPIC}/@option{-fpic}/@option{-fno-pic}, described below.
+
+@item -fsyntax-only
+@opindex fsyntax-only
+Stop after semantic analysis: check the program, report diagnostics, and
+produce no assembly, object file or executable (@file{C23/Driver/Main.lean}).
+This is the only @option{-f} option with an effect.  Combined with
+@option{-E}, preprocessing still runs and its output is written as usual.
+
+@anchor{-fPIC}
+@item -fPIC
+@itemx -fpic
+@opindex fPIC
+@opindex fpic
+Generate position-independent code suitable for shared libraries
+(@file{C23/Driver/Options.lean}, @file{C23/CG/Pic.lean}).  Accesses to
+preemptible symbols --- globals with external linkage that are not known to
+be defined in this module, and their addresses --- are lowered to a load of
+the symbol's GOT slot with @code{sym@@GOTPCREL(%rip)}, and calls to
+preemptible functions go through the PLT (@code{name@@PLT}); the assembler
+and linker resolve these to @code{R_X86_64_GOTPCRELX}/@code{R_X86_64_PLT32}
+relocations, so objects link with @command{ld.lld -shared} with zero text
+relocations.  Static (non-preemptible) symbols keep direct %rip-relative
+addressing, and @code{__thread} variables use @code{sym@@GOTTPOFF} as in the
+static case.  The macro @code{__PIC__} (and @code{__pic__}) is defined to
+@code{2} when this option is active.  @option{-fno-pic}/@option{-fno-PIC}
+restore the default static, position-dependent code generation.
+
+@item -fPIE
+@itemx -fpie
+@itemx -pie
+@opindex fPIE
+@opindex fpie
+@opindex pie
+Not supported.  Accepted with a warning
+(@code{c23cc: warning: option '-fPIE' is not supported and was ignored});
+executables are always linked as static, non-PIE binaries.
+
+@item -fomit-frame-pointer
+@itemx -fno-omit-frame-pointer
+@opindex fomit-frame-pointer
+@opindex fno-omit-frame-pointer
+Omit (or keep) the frame pointer.  Accepted and ignored: every function has
+a frame pointer.  The prologue is always @code{pushq %rbp; movq %rsp, %rbp}
+followed by @code{subq $@var{N}, %rsp} when the function needs stack space,
+and the epilogue restores @code{%rsp} from @code{%rbp} with @code{leave}
+(@file{C23/CG/Frame.lean}); frame slots and incoming stack arguments are
+always addressed relative to @code{%rbp}.
+
+@item -fstack-protector
+@itemx -fstack-protector-all
+@itemx -fstack-protector-strong
+@itemx -fno-stack-protector
+@opindex fstack-protector
+@opindex fstack-protector-all
+@opindex fstack-protector-strong
+@opindex fno-stack-protector
+Emit stack-protector canaries against stack-smashing attacks.  Accepted and
+ignored: no canary word or check is ever emitted; the prologue and epilogue
+are exactly the fixed sequence described under
+@option{-fomit-frame-pointer} above (@file{C23/CG/Frame.lean}).
+
+@item -fcommon
+@itemx -fno-common
+@opindex fcommon
+@opindex fno-common
+Choose how tentative definitions (@code{int x;} at file scope) are emitted.
+Accepted and ignored: a tentative definition always becomes an ordinary,
+zero-initialized definition in @code{.bss}; the object format has no common
+symbols at all (@file{C23/CG/Main.lean}, @file{C23/Sema/Stmt.lean}).
+
+@item -fwrapv
+@opindex fwrapv
+Assume signed arithmetic wraps around.  Accepted and ignored: this is
+always the behavior.  Signed addition, subtraction and multiplication wrap
+in two's complement; only division by zero, @code{INT_MIN / -1} and shift
+counts greater than or equal to the width are undefined
+(@file{C23/Spec/IRSem.lean}).
+
+@item -ftrapv
+@opindex ftrapv
+Trap on signed overflow.  Accepted and ignored: no trap is generated;
+signed overflow wraps as described for @option{-fwrapv}.
+
+@item -fshort-enums
+@opindex fshort-enums
+Give enumerations the smallest integer type that fits their values.
+Accepted and ignored: enumeration sizes already follow the C23 rule --- the
+underlying type is @code{int} when every enumerator value fits, otherwise
+the first of @code{unsigned int}, @code{long}, @code{unsigned long},
+@code{long long} and @code{unsigned long long} that fits, or the fixed
+underlying type of a C23 @code{enum} with a fixed underlying type
+(@file{C23/Sema/Decl.lean}).  An enumeration is never smaller than
+@code{int}, so this option would have nothing to change.
+
+@item -ffast-math
+@opindex ffast-math
+Relax floating-point rules for speed.  Accepted and ignored:
+floating-point arithmetic is always compiled to the IEEE operations of the
+target (@code{addss}/@code{mulsd}/@code{sqrtss}/@dots{} for @code{float}
+and @code{double}, x87 for @code{long double}) with no relaxation
+(@file{C23/CG/ISelFloat.lean}).
+
+@item -fstrict-aliasing
+@itemx -fno-strict-aliasing
+@opindex fstrict-aliasing
+Enable (or disable) optimizations based on type aliasing rules.  Accepted
+and ignored: the optimizer performs constant folding and CFG simplification
+only (@file{C23/Opt/Main.lean}) and never reorders or deletes memory
+accesses based on aliasing.
+
+@item -fdata-sections
+@itemx -ffunction-sections
+@opindex fdata-sections
+@opindex ffunction-sections
+Place each function or data object in its own section.  Accepted and
+ignored: every function is emitted into the single @code{.text} section and
+every global into @code{.data}, @code{.rodata} or @code{.bss}
+(@file{C23/CG/Frame.lean}, @file{C23/CG/Main.lean}).
+@end table
+
+Any other option beginning with @option{-f} is accepted and ignored in the
+same way.  The options that do influence the generated code are the
+optimization level (@pxref{Optimize Options}) and the developer switches
+@option{--emit-ir} (@pxref{Developer Options}).

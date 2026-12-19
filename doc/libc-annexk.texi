@@ -1,0 +1,208 @@
+@c doc/libc-annexk.texi -- C23 Annex K bounds-checking interfaces (owner: PH3-ANNEXK-STR)
+@node Bounds-Checking Interfaces
+@chapter Bounds-Checking Interfaces
+@cindex Annex K
+@cindex bounds-checking interfaces
+@cindex @code{__STDC_WANT_LIB_EXT1__}
+
+The optional bounds-checking interfaces of C23 Annex K are declared by
+the standard headers only when the program defines
+@code{__STDC_WANT_LIB_EXT1__} to @code{1} before including them; with
+the macro undefined or defined to @code{0}, none of the names below is
+declared.
+
+@section Types, Macros and Constraint Handlers
+@cindex @code{errno_t}
+@cindex @code{rsize_t}
+@cindex @code{RSIZE_MAX}
+@cindex @code{set_constraint_handler_s}
+
+@code{errno_t} is @code{int}; @code{rsize_t} is @code{size_t}
+(@code{unsigned long}); @code{RSIZE_MAX} is @code{SIZE_MAX >> 1}
+(@file{include/bits/annexk_errno_t.h}, @file{annexk_rsize_t.h},
+@file{annexk_rsize_max.h}).
+
+@deftypefun constraint_handler_t set_constraint_handler_s (constraint_handler_t @var{handler})
+Make @var{handler} the function called on every runtime-constraint
+violation and return the previously registered handler.  A null
+@var{handler} restores the default handler, @code{abort_handler_s}.  The
+handler is shared by all threads (@file{libc/src/annexk/constraint.c}).
+@end deftypefun
+
+@deftypefun void abort_handler_s (const char *restrict @var{msg}, void *restrict @var{ptr}, errno_t @var{error})
+Write @var{msg} to the standard error stream and call @code{abort}.
+@end deftypefun
+
+@deftypefun void ignore_handler_s (const char *restrict @var{msg}, void *restrict @var{ptr}, errno_t @var{error})
+Return without doing anything; the violating function then returns its
+error indication.
+@end deftypefun
+
+@section String and Memory Functions of @code{<string.h>}
+@cindex @code{memcpy_s}
+@cindex @code{memmove_s}
+@cindex @code{strcpy_s}
+@cindex @code{strncpy_s}
+@cindex @code{strcat_s}
+@cindex @code{strncat_s}
+@cindex @code{strtok_s}
+@cindex @code{strnlen_s}
+@cindex @code{memset_s}
+@cindex @code{strerror_s}
+@cindex @code{strerrorlen_s}
+
+The bounds-checking functions of @code{<string.h>} are implemented in
+@file{libc/src/annexk/string/str_s.c}.  Every function checks the
+runtime constraints of its clause, reports a violation exactly once
+through the registered constraint handler, performs the output the
+standard mandates for that violation, and returns a nonzero
+@code{errno_t}: @code{EINVAL} for null pointers, @code{ERANGE} for size
+violations.
+
+@deftypefun errno_t memcpy_s (void *restrict @var{s1}, rsize_t @var{s1max}, const void *restrict @var{s2}, rsize_t @var{n})
+Copy @var{n} bytes from @var{s2} into @var{s1} (K.3.7.1.1).  A
+runtime-constraint violation occurs when @var{s1} or @var{s2} is null
+(copying nothing, @var{n} @code{== 0} with a null @var{s2}, is not a
+violation), when @var{s1max} or @var{n} exceeds @code{RSIZE_MAX}, when
+@var{n} exceeds @var{s1max}, or when the two regions overlap.  On a
+violation the destination is nulled out (the @var{s1max} bytes pointed
+to by @var{s1}, when @var{s1} is not null and @var{s1max} is valid).
+@end deftypefun
+
+@deftypefun errno_t memmove_s (void *@var{s1}, rsize_t @var{s1max}, const void *@var{s2}, rsize_t @var{n})
+Copy @var{n} bytes from @var{s2} into @var{s1}, correctly handling
+overlapping regions (K.3.7.1.2).  The constraints are the same as for
+@code{memcpy_s} except that overlap is allowed.
+@end deftypefun
+
+@deftypefun errno_t strcpy_s (char *restrict @var{s1}, rsize_t @var{s1max}, const char *restrict @var{s2})
+Copy the null-terminated string @var{s2} into @var{s1}, including the
+terminator (K.3.7.1.4).  A violation occurs when either pointer is
+null, @var{s1max} exceeds @code{RSIZE_MAX}, or the length of @var{s2}
+is not less than @var{s1max}; on a violation @code{@var{s1}[0]} is set
+to @code{'\0'}.
+@end deftypefun
+
+@deftypefun errno_t strncpy_s (char *restrict @var{s1}, rsize_t @var{s1max}, const char *restrict @var{s2}, rsize_t @var{n})
+Copy at most @var{n} characters from @var{s2} into @var{s1} (K.3.7.1.5).
+Truncation is an error: when the characters that fit in @var{n} do not
+also fit in @var{s1max} (that is, when @code{strnlen_s(@var{s2},
+@var{n}) >= @var{s1max}}), the call is a violation and @code{@var{s1}[0]}
+is set to @code{'\0'}.
+@end deftypefun
+
+@deftypefun errno_t strcat_s (char *restrict @var{s1}, rsize_t @var{s1max}, const char *restrict @var{s2})
+Append the string @var{s2} to the null-terminated string in @var{s1}
+(K.3.7.3.1).  A violation occurs when @var{s1} does not contain a
+terminator within @var{s1max} elements, when either pointer is null,
+when a size exceeds @code{RSIZE_MAX}, when the result does not fit, or
+when the objects overlap; on a violation @code{@var{s1}[0]} is set to
+@code{'\0'}.
+@end deftypefun
+
+@deftypefun errno_t strncat_s (char *restrict @var{s1}, rsize_t @var{s1max}, const char *restrict @var{s2}, rsize_t @var{n})
+Append at most @var{n} characters of @var{s2} to @var{s1} (K.3.7.3.2).
+When @var{n} exceeds the length of @var{s2} the whole of @var{s2} is
+appended; the same violations as for @code{strcat_s} apply.
+@end deftypefun
+
+@deftypefun char *strtok_s (char *restrict @var{s1}, rsize_t *restrict @var{s1max}, const char *restrict @var{s2}, char **restrict @var{ptr})
+Split @var{s1} into tokens delimited by characters of @var{s2}, with
+the search state held by the caller in @var{ptr} (K.3.7.1.7).  On
+return @code{*@var{s1max}} holds the number of elements remaining in
+the buffer from @code{*@var{ptr}} through its final null terminator.
+A first call with a null @var{s1} and a null @code{*@var{ptr}}, a null
+@var{s1max}, @var{s2} or @var{ptr}, a @code{*@var{s1max}} greater than
+@code{RSIZE_MAX}, or a string not terminated within @code{*@var{s1max}}
+elements is a violation and returns a null pointer.
+@end deftypefun
+
+@deftypefun size_t strnlen_s (const char *@var{s}, size_t @var{smax})
+Return the length of @var{s}, but at most @var{smax} elements
+(K.3.7.4.6).  A null @var{s} returns 0 without a violation.
+@end deftypefun
+
+@deftypefun errno_t memset_s (void *@var{s}, rsize_t @var{smax}, int @var{c}, rsize_t @var{n})
+Store @var{c} into the first @var{n} bytes of @var{s} (K.3.7.4.1).
+When @var{n} exceeds @var{smax} the function still stores @var{c} into
+the first @var{smax} bytes before reporting the violation, so a caller
+cannot rely on the error to skip the erasure of sensitive data.
+@end deftypefun
+
+@deftypefun errno_t strerror_s (char *@var{s}, rsize_t @var{smax}, errno_t @var{errnum})
+Copy the message of @var{errnum} into @var{s} (K.3.7.4.4).  When the
+message does not fit, the stored string is truncated and ends with
+@code{"..."} and the function returns @code{ERANGE} (truncation is not
+a runtime-constraint violation); a null @var{s} or a zero @var{smax} is
+a violation returning @code{EINVAL}.
+@end deftypefun
+
+@deftypefun size_t strerrorlen_s (errno_t @var{errnum})
+Return the untruncated length of the message of @var{errnum}
+(K.3.7.4.5).
+@end deftypefun
+
+@section Wide-String Functions of @code{<wchar.h>}
+@cindex @code{wcscpy_s}
+@cindex @code{wcsncpy_s}
+@cindex @code{wmemcpy_s}
+@cindex @code{wmemmove_s}
+@cindex @code{wcscat_s}
+@cindex @code{wcsncat_s}
+@cindex @code{wcstok_s}
+@cindex @code{wcsnlen_s}
+
+The wide-string functions of @code{<wchar.h>} (K.3.9.2) mirror the
+@code{<string.h>} functions element for element and are implemented in
+@file{libc/src/annexk/wchar_str/wstr_s.c}:
+
+@ftable @code
+@item wcscpy_s
+K.3.9.2.1, like @code{strcpy_s}.
+@item wcsncpy_s
+K.3.9.2.2, like @code{strncpy_s}.
+@item wmemcpy_s
+K.3.9.2.3, like @code{memcpy_s}.
+@item wmemmove_s
+K.3.9.2.4, like @code{memmove_s}.
+@item wcscat_s
+K.3.9.2.5, like @code{strcat_s}.
+@item wcsncat_s
+K.3.9.2.6, like @code{strncat_s}.
+@item wcstok_s
+K.3.9.2.7, like @code{strtok_s}.
+@item wcsnlen_s
+K.3.9.2.8, like @code{strnlen_s}.
+@end ftable
+
+@section Functions of @code{<stdlib.h>}
+@cindex @code{getenv_s}
+@cindex @code{bsearch_s}
+@cindex @code{qsort_s}
+
+@deftypefun errno_t getenv_s (size_t *restrict @var{len}, char *restrict @var{value}, rsize_t @var{maxsize}, const char *restrict @var{name})
+Copy the value of the environment variable @var{name} into @var{value}
+(K.3.6.2).  @code{*@var{len}} always receives the untruncated length of
+the value including the terminator, or 0 when the variable is not set
+(not finding a variable is not a violation).  With a null @var{value}
+and @var{maxsize} of 0 the call is a pure length query.  A null
+@var{name} or @var{len} is a violation returning @code{EINVAL}; a value
+that does not fit is a violation returning @code{ERANGE}.
+@end deftypefun
+
+@deftypefun void *bsearch_s (const void *@var{key}, const void *@var{base}, rsize_t @var{nmemb}, rsize_t @var{size}, int (*@var{compar}) (const void *, const void *, void *), void *@var{context})
+Binary search @var{base} for @var{key} (K.3.6.3.1).  @var{compar} is
+called as @code{@var{compar}(@var{key}, @var{element},
+@var{context})}; a negative result means the key sorts before the
+element.  A null @var{key}, @var{base} or @var{compar}, or a
+@var{nmemb} or @var{size} greater than @code{RSIZE_MAX}, is a violation
+returning a null pointer.
+@end deftypefun
+
+@deftypefun errno_t qsort_s (void *@var{base}, rsize_t @var{nmemb}, rsize_t @var{size}, int (*@var{compar}) (const void *, const void *, void *), void *@var{context})
+Sort @var{base} with @var{compar}, which receives the caller's
+@var{context} as its third argument (K.3.6.4.1).  A null @var{base} or
+@var{compar} with a nonzero @var{nmemb}, or a @var{nmemb} or
+@var{size} greater than @code{RSIZE_MAX}, is a violation returning
+@code{EINVAL} or @code{ERANGE}; sorting zero elements succeeds.
+@end deftypefun

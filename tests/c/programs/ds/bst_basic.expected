@@ -1,0 +1,7 @@
+count=14 height=4
+min=10 max=85
+inorder: 10 20 25 30 35 40 45 50 60 65 70 75 80 85
+find 45=1 find 46=0
+after del: count=11 height=4
+inorder: 10 25 35 40 45 50 60 65 75 80 85
+find 20=0 find 25=1

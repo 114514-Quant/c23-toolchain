@@ -1,0 +1,73 @@
+@c doc/zh_CN/invoke-developer.texi —— 中文版，译自 doc/invoke-developer.texi
+@node Developer Options
+@section 开发者选项
+@cindex 开发者选项
+@cindex 编译器内部机制，查看
+@cindex 调试编译器
+
+本节中的选项和工具面向编译器本身的开发工作，不面向普通构建。
+
+@table @option
+@item --emit-ir
+@opindex emit-ir
+打印每个被编译的 C 输入的中间表示（IR）到标准错误，时机在优化之后、代码生成之前（@file{C23/Driver/Main.lean}）。打印的文本由 IR 渲染器（@file{C23/IR/Print.lean}）生成；它是调试视图，不是输入语言，c23cc 无法把它读回来。该选项在 @option{-E} 或 @option{-fsyntax-only} 下没有效果，这两种模式在产生 IR 之前就停止了。
+
+对于源文件
+
+@smallexample
+int square(int x) @{
+  return x * 1;
+@}
+@end smallexample
+
+@noindent
+命令 @command{c23cc --emit-ir -S sq.c -o sq.s} 向标准错误打印：
+
+@smallexample
+global __func__.square.0 size 7 align 1
+func square(%0:i32) -> i32)
+  $slot0: size 4 align 4
+L0:
+  store i32 %0, $slot0
+  %1 = load i32 $slot0
+  %2 = mul i32 %1, 1
+  ret %2
+L1:
+  ret 0
+@end smallexample
+
+@noindent
+@code{global} 行是该函数的 @code{__func__} 字符串字面量（@pxref{Debugging Options}）；@code{store}/@code{load} 对把传入的形参溢出到它的栈帧槽。@code{mul} 是级别 0 的代码：使用 @option{-O1} 时，同样的输入在函数体中只打印 @code{ret %0}——@code{store}/@code{load} 对、@code{mul} 和不可达块 @code{L1} 全部被删除（@pxref{Optimize Options}）。@code{func} 行中返回类型后面多出的右括号是转储格式的一部分：渲染器通过其调试表示打印返回类别（@file{C23/IR/Print.lean}）。
+
+@item -v
+@opindex v
+详细模式。在处理输入之前，把 c23cc 将使用的 sysroot 打印到标准错误，形式为 @samp{c23cc: sysroot: @var{directory}} 或 @samp{c23cc: sysroot: <none>}（@file{C23/Driver/Main.lean}）。这是 @option{-v} 唯一增加的输出：无论是否给出 @option{-v}，警告和错误都会打印（@pxref{Overall Options}）。
+@end table
+
+@menu
+* c23-objdump Disassembler:: c23-objdump 反汇编器
+* c23-unit Test Runner:: c23-unit 测试运行器
+@end menu
+
+@node c23-objdump Disassembler
+@subsection c23-objdump 反汇编器
+@cindex c23-objdump
+@cindex 反汇编器
+
+@command{c23-objdump} 反汇编 ELF64 目标文件和可执行文件（@file{ObjdumpMain.lean}）。调用方式为 @command{c23-objdump @var{file}}；它读取文件，遍历节表，找到可执行的 @code{PROGBITS} 节，并把每条解码出的指令打印在一行上：虚拟地址、十六进制的指令字节，以及编译器内部的指令表示。例如，反汇编由 @code{int square(int x) @{ return x; @}} 编译出的目标文件：
+
+@smallexample
+Disassembly of section .text:
+  0:	55	push (Opnd.reg (GPR.phys (Reg.rbp)))
+  1:	48 89 e5	mov (Width.w64) (Opnd.reg (GPR.phys (Reg.rbp))) (Opnd.reg (GPR.phys (Reg.rsp)))
+@end smallexample
+
+@noindent
+这种表示是编译器自己的调试格式——与内部测试使用的 @code{Repr} 渲染相同——而不是 GNU @command{objdump} 语法。不带参数时，该工具打印 @samp{usage: c23-objdump <file>} 并以状态 2 退出；对不是 ELF 的文件，它打印 @samp{c23-objdump: @var{path}: not an ELF file} 并以状态 1 退出。
+
+@node c23-unit Test Runner
+@subsection c23-unit 测试运行器
+@cindex c23-unit
+@cindex 单元测试
+
+@command{c23-unit} 运行编译器的单元测试组（@file{UnitMain.lean}）。不带 @option{--group} 时运行所有已注册的组；给出一个或多个 @option{--group} 选项时只运行指定的组；带 @option{-v} 时打印每个测试用例。所有选中的测试都通过时退出状态为 0，任一失败时为 1，组名无效时为 2（消息中列出可用的组）。

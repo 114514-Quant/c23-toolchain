@@ -1,0 +1,442 @@
+@c doc/libc-fenv-signal.texi -- DOC-LIBC-FENV
+@node Floating-Point Environment Signals and Nonlocal Jumps
+@section Floating-Point Environment Signals and Nonlocal Jumps
+@cindex floating-point environment
+@cindex nonlocal jumps
+@cindex signal handling
+
+This section documents the C23 headers @code{<fenv.h>}, @code{<setjmp.h>}
+and @code{<signal.h>} as they are implemented by the lean-c23 C library for
+x86-64 Linux.  The three headers are specification headers in
+@file{include/fenv.h}, @file{include/setjmp.h} and @file{include/signal.h};
+the behavior described here is that of the implementations in
+@file{libc/src/fenv/fenv.c}, @file{libc/arch/x86_64/setjmp.s} and
+@file{libc/src/signal/signal.c}, and it is verified by the tests under
+@file{tests/c/libc/w5_fenv} and @file{tests/c/libc/misc}.
+
+@menu
+* Floating-Point Environment Model::
+* Floating-Point Exception Functions::
+* Floating-Point Rounding Direction Functions::
+* Floating-Point Environment State Functions::
+* Floating-Point Mode Functions::
+* Nonlocal Jumps with setjmp and longjmp::
+* Signal Handling Interface::
+@end menu
+
+@node Floating-Point Environment Model
+@subsection Floating-Point Environment Model
+@cindex floating-point environment model
+@cindex MXCSR
+@cindex exception flags
+
+On x86-64 Linux the floating-point environment has two hardware halves: the
+SSE control/status register @code{MXCSR}, used by all binary32 and binary64
+arithmetic, and the x87 status and control words.  The lean-c23
+implementation maintains the environment in @code{MXCSR} plus a software
+overlay; the x87 words are not read or written by the @code{<fenv.h>}
+functions (@file{libc/src/fenv/fenv.c}).
+
+@file{libc/arch/x86_64/fenv.s} provides the small System V assembly helpers
+that @file{libc/src/fenv/fenv.c} calls, because c23cc implements neither the
+@code{__builtin_ia32_stmxcsr} / @code{__builtin_ia32_ldmxcsr} builtins nor
+the @code{stmxcsr}, @code{ldmxcsr}, @code{fnstsw} and @code{fnclex}
+assembler mnemonics.  The two @code{MXCSR} helpers are
+
+@smallexample
+unsigned int __c23_get_mxcsr(void);   /* stmxcsr -4(%rsp) */
+void __c23_set_mxcsr(unsigned int v); /* ldmxcsr -4(%rsp) */
+@end smallexample
+
+@noindent
+and @file{libc/arch/x86_64/fenv.s} additionally defines the x87 helpers
+@code{__c23_fnstsw}, @code{__c23_fnstcw}, @code{__c23_fldcw} and
+@code{__c23_fnclex}, which the current @code{<fenv.h>} implementation does
+not call.
+
+The exception flags use the same bit encoding in the x87 status word and in
+@code{MXCSR} bits 0--5: @code{FE_INVALID} is bit 0 (@code{0x01}),
+@code{FE_DIVBYZERO} bit 2 (@code{0x04}), @code{FE_OVERFLOW} bit 3
+(@code{0x08}), @code{FE_UNDERFLOW} bit 4 (@code{0x10}) and
+@code{FE_INEXACT} bit 5 (@code{0x20}).  The denormal flag (bit 1,
+@code{0x02}) is not exposed by @code{<fenv.h>}, so @code{FE_ALL_EXCEPT} is
+@code{0x3D} (@file{include/fenv.h}).
+
+The @code{MXCSR} exception mask field is @code{0x1F80} (bits 7--12, the
+mask bit for the unexposed denormal flag included) and bits 13--14
+hold the rounding direction, encoded 0 (nearest), 1 (downward), 2 (upward),
+3 (toward zero) --- the same 0--3 encoding as bits 10--11 of the x87 control
+word, which is why the @code{FE_*} rounding constants below are the x87
+control-word bit patterns (@file{include/fenv.h}).
+
+@table @code
+@cindex FE_INVALID
+@item FE_INVALID
+@code{0x01}.  Invalid operation.
+
+@item FE_DIVBYZERO
+@cindex FE_DIVBYZERO
+@code{0x04}.  Division of a finite nonzero value by zero.
+
+@item FE_OVERFLOW
+@cindex FE_OVERFLOW
+@code{0x08}.  Result too large for the destination format.
+
+@item FE_UNDERFLOW
+@cindex FE_UNDERFLOW
+@code{0x10}.  Tiny and inexact result.
+
+@item FE_INEXACT
+@cindex FE_INEXACT
+@code{0x20}.  Result not exactly representable.
+
+@item FE_ALL_EXCEPT
+@cindex FE_ALL_EXCEPT
+@code{0x3D}, the bitwise OR of the five flags above.
+@end table
+
+@table @code
+@cindex FE_TONEAREST
+@item FE_TONEAREST
+@code{0x0000}.  Round to nearest, ties to even.
+
+@item FE_DOWNWARD
+@cindex FE_DOWNWARD
+@code{0x0400}.  Round toward @minus{}infinity.
+
+@item FE_UPWARD
+@cindex FE_UPWARD
+@code{0x0800}.  Round toward +infinity.
+
+@item FE_TOWARDZERO
+@cindex FE_TOWARDZERO
+@code{0x0C00}.  Round toward zero.
+@end table
+
+The full environment type @code{fenv_t}, the flag-save type
+@code{fexcept_t} and the C23 mode type @code{femode_t} are defined in
+@file{include/fenv.h}:
+
+@smallexample
+typedef struct @{
+  unsigned short __control;   /* x87 control word (rounding + exception masks) */
+  unsigned short __pad1;
+  unsigned short __status;    /* x87 status word */
+  unsigned short __pad2;
+  unsigned short __pad3;      /* __pad3 .. __pad12: ten more padding shorts, */
+  unsigned short __pad4;      /* so that __mxcsr lands at offset 28 */
+  unsigned short __pad5;
+  unsigned short __pad6;
+  unsigned short __pad7;
+  unsigned short __pad8;
+  unsigned short __pad9;
+  unsigned short __pad10;
+  unsigned short __pad11;
+  unsigned short __pad12;
+  unsigned int   __mxcsr;     /* SSE2 control/status, at offset 28 */
+  unsigned char  __reserved[16];
+@} fenv_t;
+
+typedef struct @{
+  unsigned short __status;    /* exception flags, x87/MXCSR encoding */
+  unsigned short __pad;
+  unsigned int   __mxcsr;     /* exception flags, MXCSR encoding */
+@} fexcept_t;
+
+typedef struct @{
+  unsigned short __control;   /* x87 control word */
+  unsigned short __pad;
+  unsigned int   __mxcsr;     /* SSE2 control/status */
+@} femode_t;
+@end smallexample
+
+@code{fenv_t} is 48 bytes: the x87 control word at offset 0, the x87 status
+word at offset 4, @code{MXCSR} at offset 28, followed by reserved space.
+Because the implementation never touches the x87 words, the @code{__control}
+and @code{__status} members of a @code{fenv_t} are images of the software
+state, not of the real x87 registers: @code{fegetenv} synthesizes
+@code{__control} from the @code{MXCSR} rounding and mask fields, and
+@code{fesetenv} ignores @code{__control} entirely
+(@file{libc/src/fenv/fenv.c}).
+
+@node Floating-Point Exception Functions
+@subsection Floating-Point Exception Functions
+@cindex exception flags, functions for
+
+The exception functions manage the five @code{FE_*} flags.  The live flag
+state is the union of the @code{MXCSR} exception bits, which SSE arithmetic
+sets at runtime, and a software overlay that the exact-integer long double
+and math routines raise through @code{__c23_fenv_raise}
+(@file{libc/src/math/exact/fenv_internal.h},
+@file{libc/src/fenv/fenv.c}).  Both halves use the @code{<fenv.h>}
+encoding, so reading the flags is a plain OR of the two halves, and clearing
+or setting a flag writes both halves.
+
+All functions return @code{0} on success and a nonzero value on failure;
+none of them sets @code{errno}.  A null @code{fexcept_t} pointer argument is
+reported as a nonzero return value.
+
+@table @code
+@cindex feclearexcept
+@item feclearexcept (int excepts)
+Clears the selected exception flags: the bits of @code{excepts &
+FE_ALL_EXCEPT} are cleared in both the software overlay and @code{MXCSR};
+other flags are untouched.  Always returns @code{0}
+(@file{libc/src/fenv/fenv.c},
+@file{tests/c/libc/w5_fenv/fe08_clear_except.c}).
+
+@item feraiseexcept (int excepts)
+Raises the selected flags by setting them in the overlay and in
+@code{MXCSR}.  Per IEC 60559, raising @code{FE_OVERFLOW} or
+@code{FE_UNDERFLOW} also raises @code{FE_INEXACT}; raising any other flag
+raises exactly that flag.  Always returns @code{0}
+(@file{tests/c/libc/w5_fenv/fe09_raise_each.c},
+@file{tests/c/libc/w5_fenv/fe10_raise_overflow_inexact.c}).
+
+@item fesetexcept (int excepts)
+C23 function: sets the selected flags exactly, with no IEC 60559 side
+effects --- @code{fesetexcept(FE_UNDERFLOW)} sets only
+@code{FE_UNDERFLOW}.  Always returns @code{0}
+(@file{tests/c/libc/w5_fenv/fe16_setexcept.c}).
+
+@item fetestexcept (int excepts)
+Returns the bitwise AND of the currently raised flags (the union of
+@code{MXCSR} and the overlay) with @code{excepts & FE_ALL_EXCEPT}; the
+return value contains no bits outside the queried set
+(@file{tests/c/libc/w5_fenv/fe12_testexcept_multi.c}).
+
+@item fegetexceptflag (fexcept_t *flagp, int excepts)
+Stores the current state (raised or clear) of the flags in @code{excepts &
+FE_ALL_EXCEPT} into @code{*flagp}, in both the @code{__status} and
+@code{__mxcsr} members.  Returns @code{0}, or a nonzero value if
+@code{flagp} is null (@file{tests/c/libc/w5_fenv/fe13_getsetexceptflag.c}).
+
+@item fesetexceptflag (const fexcept_t *flagp, int excepts)
+Restores the saved state of the flags in @code{excepts & FE_ALL_EXCEPT}
+from @code{flagp->__status}: flags saved raised become raised, flags saved
+clear become clear, and flags not named in @code{excepts} keep their
+current state.  Returns @code{0}, or nonzero if @code{flagp} is null.
+
+@item fetestexceptflag (const fexcept_t *flagp, int excepts)
+C23 function: returns the state of the flags stored in the @code{fexcept_t}
+object @code{*flagp} (its @code{__status} member), not of the live
+environment (@file{tests/c/libc/w5_fenv/fe15_testexceptflag.c}).
+@end table
+
+@node Floating-Point Rounding Direction Functions
+@subsection Floating-Point Rounding Direction Functions
+@cindex rounding direction
+
+@table @code
+@cindex fegetround
+@item fegetround (void)
+Returns the current rounding direction as one of @code{FE_TONEAREST},
+@code{FE_DOWNWARD}, @code{FE_UPWARD} or @code{FE_TOWARDZERO}, by mapping
+the two-bit @code{MXCSR} rounding field (bits 13--14) through a switch
+(@file{libc/src/fenv/fenv.c}).
+
+@item fesetround (int round)
+Establishes the rounding direction when @code{round} is exactly one of the
+four @code{FE_*} constants; any other value (for example @code{3},
+@code{0x2000} or @code{-1}) is rejected: the function returns nonzero and
+the direction is unchanged (@file{tests/c/libc/w5_fenv/fe03_setround_invalid.c}).
+Returns @code{0} on success.
+@end table
+
+The rounding mode is honored by SSE arithmetic at runtime: with
+@code{fesetround(FE_DOWNWARD)} the tie @code{1.0 + 0x1p-53} rounds to
+@code{1.0}, under @code{FE_UPWARD} it rounds to
+@code{0x1.0000000000001p0}, and under @code{FE_TOWARDZERO} it rounds to
+@code{1.0} (@file{tests/c/libc/w5_fenv/fe04_round_downward.c} and its
+siblings).  The software long double and math routines honor the mode
+through @code{__c23_fenv_getround}, which returns the raw @code{MXCSR}
+encoding @code{0}--@code{3} (not the @code{FE_*} constants, despite what
+the comment in @file{libc/src/math/exact/fenv_internal.h} says; the code in
+@file{libc/src/fenv/fenv.c} and its callers in
+@file{libc/src/math/exact/rounding.c} are authoritative).
+
+@node Floating-Point Environment State Functions
+@subsection Floating-Point Environment State Functions
+
+@table @code
+@item fegetenv (fenv_t *envp)
+Stores the full environment: @code{__mxcsr} gets the current @code{MXCSR},
+@code{__status} gets the software overlay, and @code{__control} gets a
+synthesized x87-style control word image (rounding in bits 10--11,
+exception flags in bits 0--5, @code{0x1F00} for the remaining control
+bits).  Returns @code{0}, or nonzero if @code{envp} is null.
+
+@item fesetenv (const fenv_t *envp)
+Installs an environment.  The special handle @code{FE_DFL_ENV} (the pointer
+value @code{-1}) clears all flags and installs the default @code{MXCSR}
+@code{0x1F80}: all exceptions masked, round-to-nearest, flags clear.
+Otherwise the overlay is set from @code{envp->__status & FE_ALL_EXCEPT} and
+@code{MXCSR} is loaded from @code{envp->__mxcsr}; the @code{__control}
+member is ignored.  Returns @code{0}, or nonzero if @code{envp} is null.
+
+@item feholdexcept (fenv_t *envp)
+Saves the current environment with @code{fegetenv}, then clears all
+exception flags and installs non-stop mode (all exceptions masked).
+Returns @code{0}, or nonzero if @code{envp} is null
+(@file{tests/c/libc/w5_fenv/fe19_holdexcept.c}).
+
+@item feupdateenv (const fenv_t *envp)
+Saves the currently raised flags, installs @code{envp} as with
+@code{fesetenv} (accepting @code{FE_DFL_ENV}), then re-raises the saved
+flags: the result is the union of the installed environment's flags and the
+flags raised before the call
+(@file{tests/c/libc/w5_fenv/fe20_updateenv.c},
+@file{tests/c/libc/w5_fenv/fe21_updateenv_dfl.c}).
+@end table
+
+@node Floating-Point Mode Functions
+@subsection Floating-Point Mode Functions
+@cindex floating-point mode
+
+The C23 mode functions save and restore the floating-point @emph{modes} ---
+here, the rounding direction --- without touching the exception flags.
+
+@table @code
+@item fegetmode (femode_t *modep)
+Stores the current @code{MXCSR} in @code{modep->__mxcsr} and the rounding
+direction (x87-style, bits 10--11) in @code{modep->__control}.  Returns
+@code{0}, or nonzero if @code{modep} is null.
+
+@item fesetmode (const femode_t *modep)
+Restores the rounding direction only.  The special handle
+@code{FE_DFL_MODE} (the pointer value @code{-1}) selects round-to-nearest
+and also sets all exception masks (flags are untouched).  For a saved mode,
+only the rounding field of @code{modep->__mxcsr} is restored; exception
+flags and masks are left unchanged, and @code{modep->__control} is ignored.
+Returns @code{0}, or nonzero if @code{modep} is null
+(@file{tests/c/libc/w5_fenv/fe22_getmode_setmode.c},
+@file{tests/c/libc/w5_fenv/fe23_setmode_dfl.c}).
+@end table
+
+@node Nonlocal Jumps with setjmp and longjmp
+@subsection Nonlocal Jumps with setjmp and longjmp
+@cindex nonlocal jumps, setjmp and longjmp
+@cindex jmp_buf
+
+@code{<setjmp.h>} (@file{include/setjmp.h}) declares @code{jmp_buf},
+@code{setjmp} and @code{longjmp}; the implementation is entirely in
+@file{libc/arch/x86_64/setjmp.s}.
+
+@code{jmp_buf} is @code{long long[8]}, 64 bytes, one slot per saved value.
+@code{setjmp} saves the callee-saved integer registers and the return
+address:
+
+@multitable @columnfractions .12 .25 .63
+@headitem Slot @tab Register @tab Contents
+@item 0 @tab @code{rbx} @tab callee-saved base register
+@item 1 @tab @code{rsp} @tab the caller's stack pointer @emph{after} the
+@code{setjmp} call completes (entry @code{rsp + 8}), so that after
+@code{longjmp} the caller resumes with the same 16-byte stack alignment a
+normal return would have produced
+@item 2 @tab @code{rbp} @tab frame pointer
+@item 3--6 @tab @code{r12}--@code{r15} @tab callee-saved registers
+@item 7 @tab @code{rip} @tab the return address of the @code{setjmp} call
+@end multitable
+
+@code{setjmp} returns @code{0} when called directly.  The header also
+defines the identity macro @code{#define setjmp(env) setjmp(env)}, as C23
+permits.
+
+@code{longjmp} is @code{_Noreturn}: it restores @code{rbx}, @code{rbp},
+@code{r12}--@code{r15} and @code{rsp} from the buffer, loads the saved
+return address, and jumps there with @code{eax} set to @code{val}.  A
+@code{val} of @code{0} makes @code{setjmp} return @code{1}, as C23
+requires; any nonzero @code{val} is passed through unchanged, including
+values such as @code{256} and @code{-5}
+(@file{tests/c/libc/misc/setjmp/j06_values.c}).
+
+The buffer holds no floating-point state: the @code{MXCSR} control/status
+word and the x87 words are not saved or restored by @code{setjmp}/
+@code{longjmp}, and no signal mask is saved --- there is no
+@code{sigjmp_buf} or @code{siglongjmp} in this libc.  Automatic locals that
+are not @code{volatile} have indeterminate values after a @code{longjmp}
+back into their active function, as in standard C; @code{volatile} locals
+keep their values (@file{tests/c/libc/misc/setjmp/j04_volatile.c}).
+
+@node Signal Handling Interface
+@subsection Signal Handling Interface
+@cindex signal handling, signal and raise
+@cindex sig_atomic_t
+
+@code{<signal.h>} (@file{include/signal.h}) declares the type
+@code{sig_atomic_t}, which is @code{int}, the signal number macros below,
+the disposition macros, and the two functions @code{signal} and
+@code{raise}.  The implementation is in @file{libc/src/signal/signal.c} and
+@file{libc/arch/x86_64/sigrestorer.s}.
+
+Signal numbers follow the Linux x86-64 kernel ABI so that the library can
+pass them to @code{SYS_rt_sigaction} and @code{SYS_tgkill} unchanged:
+
+@multitable @columnfractions .30 .15 .30 .15
+@headitem Macro @tab Value @tab Macro @tab Value
+@item @code{SIGHUP} @tab 1 @tab @code{SIGCHLD} @tab 17
+@item @code{SIGINT} @tab 2 @tab @code{SIGCONT} @tab 18
+@item @code{SIGQUIT} @tab 3 @tab @code{SIGSTOP} @tab 19
+@item @code{SIGILL} @tab 4 @tab @code{SIGTSTP} @tab 20
+@item @code{SIGTRAP} @tab 5 @tab @code{SIGTTIN} @tab 21
+@item @code{SIGABRT} @tab 6 @tab @code{SIGTTOU} @tab 22
+@item @code{SIGBUS} @tab 7 @tab @code{SIGURG} @tab 23
+@item @code{SIGFPE} @tab 8 @tab @code{SIGXCPU} @tab 24
+@item @code{SIGKILL} @tab 9 @tab @code{SIGXFSZ} @tab 25
+@item @code{SIGUSR1} @tab 10 @tab @code{SIGVTALRM} @tab 26
+@item @code{SIGSEGV} @tab 11 @tab @code{SIGPROF} @tab 27
+@item @code{SIGUSR2} @tab 12 @tab @code{SIGWINCH} @tab 28
+@item @code{SIGPIPE} @tab 13 @tab @code{SIGIO} @tab 29
+@item @code{SIGALRM} @tab 14 @tab @code{SIGSYS} @tab 31
+@item @code{SIGTERM} @tab 15 @tab @code{SIGIOT} @tab @code{= SIGABRT}
+@item @code{SIGPOLL} @tab @code{= SIGIO}
+@end multitable
+
+Kernel numbers 16 (@code{SIGSTKFLT}) and 30 (@code{SIGPWR}) have no
+@code{<signal.h>} macro in this libc.
+
+@table @code
+@cindex SIG_DFL
+@item SIG_DFL
+@code{((__c23_sighandler) 0)}, default handling.
+
+@item SIG_IGN
+@cindex SIG_IGN
+@code{((__c23_sighandler) 1)}, ignore the signal.
+
+@item SIG_ERR
+@cindex SIG_ERR
+@code{((__c23_sighandler) -1)}, the error return of @code{signal}.
+@end table
+
+@code{signal} is implemented on top of @code{sigaction}
+(@file{libc/src/signal/signal.c}): it fills a @code{struct sigaction}
+with the handler (which may be @code{SIG_DFL}, @code{SIG_IGN}
+or a function pointer), an empty @code{sa_mask} and the flag
+@code{SA_RESTART}, and calls @code{sigaction}, which forwards to the
+kernel's @code{rt_sigaction} system call with a @code{sigsetsize} of 8
+and adds the @code{SA_RESTORER} flag and the restorer
+@code{__c23_sigrestorer}.  On failure it returns
+@code{SIG_ERR} with @code{errno} set from the kernel result; on success
+it returns the previous disposition.
+
+The kernel flags word carries @code{SA_RESTART} (@code{0x10000000},
+defined in @code{<bits/posix_signal.h>}) plus @code{SA_RESTORER}
+(@code{0x04000000}, added by @code{sigaction} itself and not exposed as a
+macro): @code{SA_RESTART} gives the
+BSD semantics that a system call interrupted by a caught signal is
+restarted when possible instead of failing with @code{EINTR}, and
+@code{SA_RESETHAND} is not set,
+so the disposition is @emph{not} reset to @code{SIG_DFL} before the handler
+runs --- the handler stays installed across deliveries, unlike the
+reset-to-default behavior C23 permits
+(@file{tests/c/libc/misc/signal/s04_sigint.c}).  The x86-64 kernel requires
+@code{SA_RESTORER}: the signal frame the kernel builds returns into
+@code{__c23_sigrestorer}, which loads @code{__NR_rt_sigreturn} (15) and
+executes @code{syscall} so the kernel can unwind the signal frame and
+restore the interrupted context
+(@file{libc/arch/x86_64/sigrestorer.s}).
+
+@code{raise} sends @code{sig} to the calling thread: it calls
+@code{getpid} and @code{gettid} and then @code{tgkill(pid, tid, sig)}.  It
+returns @code{0} on success and @code{-1} on failure.

@@ -1,0 +1,212 @@
+@c doc/zh_CN/libc-annexk-io.texi —— C23 附录 K 格式化输入/输出、文件、时间与多字节接口（对应 doc/libc-annexk-io.texi，负责人：PH3-ANNEXK-IO）
+@node Annex K Input/Output and Other Functions
+@chapter 附录 K 输入/输出和其他函数
+@cindex 附录 K 输入/输出函数
+
+@code{<stdio.h>} 和 @code{<time.h>} 的附录 K 函数、@code{<wchar.h>} 的格式化输入/输出与转换函数，以及 @code{<stdlib.h>} 的多字节转换函数，都在把 @code{__STDC_WANT_LIB_EXT1__} 定义为 @code{1} 时声明（@pxref{Bounds-Checking Interfaces}）。与其他所有边界检查函数一样，它们中的每一个都会检查所属条款的运行时约束，通过已注册的约束处理程序恰好报告一次违规，执行标准为该违规规定的行为，并返回其错误指示；默认的处理程序是 @code{abort_handler_s}。
+
+@menu
+* Annex K File Access::
+* Annex K Formatted Output::
+* Annex K Formatted Input::
+* Annex K Time Conversions::
+* Annex K Multibyte Conversions::
+* Annex K Wide Formatted Output::
+* Annex K Wide Formatted Input::
+* Annex K Wide String Conversions::
+@end menu
+
+@node Annex K File Access
+@section 附录 K 中 @code{<stdio.h>} 的文件访问
+@cindex @code{fopen_s}
+@cindex @code{freopen_s}
+@cindex @code{tmpfile_s}
+@cindex @code{tmpnam_s}
+
+@code{<stdio.h>} 的文件访问函数（K.3.5.1）实现于 @file{libc/src/annexk/stdio/files_s.c}。@code{L_tmpnam_s} 为 64，@code{TMP_MAX_S} 为 10000（@file{include/bits/annexk_stdio.h}）。
+
+@deftypefun errno_t fopen_s (FILE *restrict *restrict @var{streamptr}, const char *restrict @var{filename}, const char *restrict @var{mode})
+以访问模式 @var{mode} 打开 @var{filename}，并把流指针存入 @code{*@var{streamptr}}（K.3.5.2.1）。当 @var{streamptr}、@var{filename} 或 @var{mode} 为空指针，或 @var{mode} 不是有效的模式字符串时，发生运行时约束违规；违规时 @code{*@var{streamptr}} 被置为空指针，并返回 @code{EINVAL}。若打开本身失败，则返回打开失败的错误，且 @code{*@var{streamptr}} 保持为空指针。
+
+模式串为 @samp{r}、@samp{w} 或 @samp{a}，也可以后跟 @samp{+}（更新）、@samp{b}（二进制 —— 受支持的唯一流类型）、@samp{x}（独占创建）与 @samp{u} 的任意组合。@samp{u} 标志是附录 K 的一项扩展：以写方式创建且未带 @samp{u} 的文件会获得排除其他用户的权限（@code{0600}）；带 @samp{u} 时则获得通常的 @code{0666}（@file{libc/src/annexk/stdio/files_s.c}）。
+@end deftypefun
+
+@deftypefun errno_t freopen_s (FILE *restrict *restrict @var{newstreamptr}, const char *restrict @var{filename}, const char *restrict @var{mode}, FILE *restrict @var{stream})
+像 @code{freopen} 一样，把 @var{stream} 关联到以模式 @var{mode} 打开的 @var{filename}，并把结果存入 @code{*@var{newstreamptr}}（K.3.5.2.2）。空 @var{newstreamptr} 是违规；空 @var{mode}，以及 @var{filename} 非空时的空 @var{stream}，同样是违规。违规或重打开失败时，@code{*@var{newstreamptr}} 被置为空指针并返回错误。空指针 @var{filename}（即试图更改已打开文件的模式）不受支持：流仍与其文件保持关联，调用报告成功，因为没有关闭任何东西。
+@end deftypefun
+
+@deftypefun errno_t tmpfile_s (FILE *restrict *restrict @var{s})
+创建一个在关闭或程序终止时会被自动删除的临时二进制文件，并把流指针存入 @code{*@var{s}}（K.3.5.2.3）。空指针实参是返回 @code{EINVAL} 的违规；若无法创建文件，则返回创建失败的错误，且 @code{*@var{s}} 为空。
+@end deftypefun
+
+@deftypefun errno_t tmpnam_s (char *restrict @var{s}, rsize_t @var{maxsize})
+生成一个存入 @var{s} 的字符串，它是一个有效的文件名，并且不是任何现有文件的名字（K.3.5.2.4）。当 @var{s} 为空、@var{maxsize} 为 0 或大于 @code{RSIZE_MAX}，或生成的名字在 @var{maxsize} 个元素（包括终止符）内放不下时，发生违规；违规时 @code{@var{s}[0]} 被置为 @code{'\0'}（当 @var{s} 非空且 @var{maxsize} 有效时）并返回 @code{EINVAL}。当无法生成唯一名字时，函数不调用处理程序而返回 @code{-1}。
+@end deftypefun
+
+@node Annex K Formatted Output
+@section 附录 K 格式化输出
+@cindex @code{printf_s}
+@cindex @code{fprintf_s}
+@cindex @code{sprintf_s}
+@cindex @code{snprintf_s}
+@cindex @code{vprintf_s}
+@cindex @code{vfprintf_s}
+@cindex @code{vsprintf_s}
+@cindex @code{vsnprintf_s}
+
+@code{<stdio.h>} 的格式化输出函数（K.3.5.3.1、K.3.5.3.3--K.3.5.3.8）以严格模式运行普通 @code{printf} 函数族共享的格式化核心（@file{libc/src/printf/core.c}，由 @file{libc/src/annexk/stdio/printf_s.c} 驱动）。严格模式下，格式串中的 @code{%n} 转换，或为 @code{%s} 或 @code{%ls} 转换传入的空指针，都是运行时约束违规：处理程序被恰好调用一次，并且不再产生后续输出。
+
+@deffn Function int fprintf_s (FILE *restrict @var{stream}, const char *restrict @var{format}, @dots{})
+@deffnx Function int printf_s (const char *restrict @var{format}, @dots{})
+@deffnx Function int vfprintf_s (FILE *restrict @var{stream}, const char *restrict @var{format}, va_list @var{arg})
+@deffnx Function int vprintf_s (const char *restrict @var{format}, va_list @var{arg})
+在 @var{format} 的控制下向 @var{stream}（或 @code{stdout}）写出内容，与普通函数相同。空 @var{stream} 或空 @var{format} 是运行时约束违规。违规时函数返回 @code{-1}；否则返回写出的字符数，当流报告写错误时返回负值。
+@end deffn
+
+@deffn Function int sprintf_s (char *restrict @var{s}, rsize_t @var{n}, const char *restrict @var{format}, @dots{})
+@deffnx Function int vsprintf_s (char *restrict @var{s}, rsize_t @var{n}, const char *restrict @var{format}, va_list @var{ap})
+把输出写入 @var{s}，该缓冲区有容纳 @var{n} 字节（含终止符）的空间。与普通 @code{sprintf} 不同，放不下的输出是错误，而不是静默截断。当 @var{s} 或 @var{format} 为空、@var{n} 为 0 或大于 @code{RSIZE_MAX}、格式包含 @code{%n}、某个 @code{%s} 或 @code{%ls} 实参为空，或输出在 @var{n} 字节内放不下时，发生运行时约束违规；违规时 @code{@var{s}[0]} 被置为 @code{'\0'} 且函数返回 0。否则返回写出的字符数，不计终止符。
+@end deffn
+
+@deffn Function int snprintf_s (char *restrict @var{s}, rsize_t @var{n}, const char *restrict @var{format}, @dots{})
+@deffnx Function int vsnprintf_s (char *restrict @var{s}, rsize_t @var{n}, const char *restrict @var{format}, va_list @var{ap})
+把输出写入 @var{s}，约束与 @code{sprintf_s} 相同，区别在于超过 @var{n}-1 字节的输出@emph{不}是违规：输出被截断，@code{@var{s}[@var{n}-1]} 被置为 @code{'\0'}，函数返回本应写出的长度。空 @var{s}、空 @var{format}、为 0 或大于 @code{RSIZE_MAX} 的 @var{n}、格式中的 @code{%n}，或空的 @code{%s}/@code{%ls} 实参，都是返回 @code{-1} 的运行时约束违规。
+@end deffn
+
+@node Annex K Formatted Input
+@section 附录 K 格式化输入
+@cindex @code{scanf_s}
+@cindex @code{fscanf_s}
+@cindex @code{sscanf_s}
+@cindex @code{vscanf_s}
+@cindex @code{vfscanf_s}
+@cindex @code{vsscanf_s}
+
+@code{<stdio.h>} 的格式化输入函数（K.3.5.3.2）以严格模式运行普通 @code{scanf} 函数族共享的扫描核心（@file{libc/src/scanf/scanf.c}，由 @file{libc/src/annexk/stdio/scanf_s.c} 驱动）。与普通函数族有两点不同：
+
+@itemize @bullet
+@item
+@code{c}、@code{s} 和 @code{[} 转换接受一对实参 —— 一个指向接收对象的指针和一个给出其大小的 @code{rsize_t} —— 除非该转换用 @code{*} 抑制了赋值。对于转换后的输入来说太小的接收对象（包括 @code{s} 和 @code{[} 的结尾空字符）是匹配失败，而不是运行时约束违规：输入停止，接收对象的首字节被置为 @code{'\0'}，函数返回到目前为止已完成的转换数。不过，大小实参为 0 是运行时约束违规。
+
+@item
+任何空的接收指针都是运行时约束违规，空的 @var{stream}、@var{s} 或 @var{format} 也是；违规时函数返回 @code{EOF}。
+@end itemize
+
+@deffn Function int fscanf_s (FILE *restrict @var{stream}, const char *restrict @var{format}, @dots{})
+@deffnx Function int scanf_s (const char *restrict @var{format}, @dots{})
+@deffnx Function int sscanf_s (const char *restrict @var{s}, const char *restrict @var{format}, @dots{})
+@deffnx Function int vfscanf_s (FILE *restrict @var{stream}, const char *restrict @var{format}, va_list @var{arg})
+@deffnx Function int vscanf_s (const char *restrict @var{format}, va_list @var{arg})
+@deffnx Function int vsscanf_s (const char *restrict @var{s}, const char *restrict @var{format}, va_list @var{arg})
+从 @var{stream}、@code{stdin} 或字符串 @var{s} 读取输入，在 @var{format} 的控制下，与普通函数相同。返回值是已赋值的输入项数；发生运行时约束违规或在第一次转换之前发生输入失败时为 @code{EOF}；发生匹配失败时则小于所请求的转换数。
+@end deffn
+
+@deftypefun char *gets_s (char *@var{s}, rsize_t @var{n})
+从 @code{stdin} 读取至多 @var{n}-1 个字符存入 @var{s}，在第一个换行符处停止，换行符被丢弃而不存储（K.3.5.4.1）。在读入的最后一个字符之后存储一个空终止符。空 @var{s}，或为 0 或大于 @code{RSIZE_MAX} 的 @var{n}，是返回空指针的运行时约束违规。长于 @var{n}-1 个字符的行同样是运行时约束违规：@code{@var{s}[0]} 被置为 @code{'\0'}，该行的其余部分被读入并丢弃，返回空指针。当在任何字符被读入之前到达文件末尾时，@code{@var{s}[0]} 被置为 @code{'\0'} 并返回空指针。
+@end deftypefun
+
+@node Annex K Time Conversions
+@section 附录 K 时间转换
+@cindex @code{asctime_s}
+@cindex @code{ctime_s}
+@cindex @code{gmtime_s}
+@cindex @code{localtime_s}
+
+@code{<time.h>} 的时间转换函数（K.3.8.2）实现于 @file{libc/src/annexk/time/time_s.c}。本库只有单一的 UTC 时间标度，因此 @code{localtime_s} 与 @code{gmtime_s} 产生相同的分解时间（@pxref{Broken-Down Time Conversions}）。
+
+@deftypefun errno_t asctime_s (char *@var{s}, rsize_t @var{maxsize}, const struct tm *@var{timeptr})
+把 @code{*@var{timeptr}} 中的分解时间转换为形如 @samp{" Www Mmm dd hh:mm:ss yyyy\n"} 的 26 字节字符串，存入 @var{s}（K.3.8.2.1）。@var{maxsize} 至少为 26 且至多为 @code{RSIZE_MAX}；分解时间必须是规范的（各字段处于其通常范围内，@code{tm_sec} 允许到 60），且日历年须在 @code{[0, 9999]} 内。违规时 @code{@var{s}[0]} 被置为 @code{'\0'}（当 @var{s} 非空且 @var{maxsize} 有效时）并返回 @code{EINVAL}。
+@end deftypefun
+
+@deftypefun errno_t ctime_s (char *@var{s}, rsize_t @var{maxsize}, const time_t *@var{timer})
+等价于 @code{asctime_s(@var{s}, @var{maxsize}, localtime_s(@var{timer}, ...))}（K.3.8.2.2）。空 @var{s} 或 @var{timer}，或低于 26 或高于 @code{RSIZE_MAX} 的 @var{maxsize}，都是返回 @code{EINVAL} 的违规；当时间无法转换时，@code{@var{s}[0]} 被置为 @code{'\0'} 并返回 @code{EINVAL}，而不调用处理程序。
+@end deftypefun
+
+@deftypefun {struct tm *} gmtime_s (const time_t *restrict @var{timer}, struct tm *restrict @var{result})
+@deftypefunx {struct tm *} localtime_s (const time_t *restrict @var{timer}, struct tm *restrict @var{result})
+把日历时间 @code{*@var{timer}} 转换为存入 @code{*@var{result}} 的分解时间，并返回 @var{result}（K.3.8.2.3、K.3.8.2.4）。参数顺序遵循 C 标准：timer 在前，result 在后（而非 MSVC 的顺序）。空 @var{timer} 或 @var{result} 是返回空指针的违规。
+@end deftypefun
+
+@node Annex K Multibyte Conversions
+@section 附录 K 多字节转换
+@cindex @code{wctomb_s}
+@cindex @code{mbstowcs_s}
+@cindex @code{wcstombs_s}
+
+@code{<stdlib.h>} 的边界检查多字节转换函数（K.3.6.4.1、K.3.6.5.1、K.3.6.5.2）实现于 @file{libc/src/annexk/mb/stdlib_mb_s.c}。字符串形式从初始移位状态开始；编码是无状态 UTF-8。
+
+@deftypefun errno_t wctomb_s (int *restrict @var{status}, char *restrict @var{s}, rsize_t @var{smax}, wchar_t @var{wc})
+把 @var{wc} 转换为存入 @var{s} 的多字节序列，并把写入的字节数存入 @code{*@var{status}}（K.3.6.4.1）。空 @var{s} 时在 @code{*@var{status}} 中存入 0（该编码不依赖状态）。转换 @code{L'\0'} 时存入一个空字节并在 @code{*@var{status}} 中存入 1。当 @var{wc} 不对应有效的字符序列时，在 @code{*@var{status}} 中存入 @code{-1} 并返回 @code{EILSEQ}，而不调用处理程序。空 @var{status}；非空 @var{s} 时为 0 或大于 @code{RSIZE_MAX} 的 @var{smax}；以及空 @var{s} 时大于 0 的 @var{smax}，都是返回 @code{EINVAL} 的违规；在 @var{smax} 字节内放不下的序列同样是违规。
+@end deftypefun
+
+@deftypefun errno_t mbstowcs_s (size_t *restrict @var{retval}, wchar_t *restrict @var{dst}, rsize_t @var{dstmax}, const char *restrict @var{src}, rsize_t @var{len})
+@deftypefunx errno_t wcstombs_s (size_t *restrict @var{retval}, char *restrict @var{dst}, rsize_t @var{dstmax}, const wchar_t *restrict @var{src}, rsize_t @var{len})
+把字符串 @var{src} 转换为 @var{dst}，并把已转换元素的数目（对 @code{mbstowcs_s} 为宽字符数，对 @code{wcstombs_s} 为字节数，不计终止符）存入 @code{*@var{retval}}（K.3.6.5.1、K.3.6.5.2）。已转换的元素至多 @var{len} 个；空 @var{dst} 且 @var{dstmax} 为 0 表示纯粹查询长度，此时忽略 @var{len}。当到达 @var{src} 的终止符时，把它存入 @var{dst}（若放得下），@code{*@var{retval}} 记录已转换的元素数，转换完成。当已转换 @var{len} 个元素仍未到达终止符时，转换停止，@var{dst} 被加上终止符，@code{*@var{retval}} 记录已转换的内容。空 @var{retval} 或 @var{src}；非空 @var{dst} 时为 0 或大于 @code{RSIZE_MAX} 的 @var{dstmax}；以及大于 @code{RSIZE_MAX} 的 @var{len}，都是返回 @code{EINVAL} 的违规；无法在 @var{dstmax} 个元素内写入空终止符的转换同样是违规，此时 @code{@var{dst}[0]} 被置为 0，且 @code{*@var{retval}} 被置为 @code{(size_t)-1}。
+@end deftypefun
+
+@node Annex K Wide Formatted Output
+@section 附录 K 宽格式化输出
+@cindex @code{wprintf_s}
+@cindex @code{fwprintf_s}
+@cindex @code{swprintf_s}
+@cindex @code{snwprintf_s}
+@cindex @code{vwprintf_s}
+@cindex @code{vfwprintf_s}
+@cindex @code{vswprintf_s}
+@cindex @code{vsnwprintf_s}
+
+@code{<wchar.h>} 的宽字符格式化输出函数（K.3.9.1）在翻译宽格式串之后，运行与窄 @code{printf_s} 函数族相同的严格核心（@file{libc/src/annexk/annexk_vfwprintf_s.c}）。格式中的 @code{%n} 转换，或为 @code{%s} 或 @code{%ls} 转换传入的空指针，都是运行时约束违规：处理程序被恰好调用一次，并且不再产生后续输出。
+
+@deffn Function int fwprintf_s (FILE *restrict @var{stream}, const wchar_t *restrict @var{format}, @dots{})
+@deffnx Function int wprintf_s (const wchar_t *restrict @var{format}, @dots{})
+@deffnx Function int vfwprintf_s (FILE *restrict @var{stream}, const wchar_t *restrict @var{format}, va_list @var{arg})
+@deffnx Function int vwprintf_s (const wchar_t *restrict @var{format}, va_list @var{arg})
+把宽输出写到 @var{stream}（或 @code{stdout}），与普通函数相同。空 @var{stream} 或 @var{format} 是返回 @code{-1} 的违规；否则这些函数返回写出的宽字符数，当流报告写错误时返回 @code{-1}。
+@end deffn
+
+@deffn Function int swprintf_s (wchar_t *restrict @var{s}, rsize_t @var{n}, const wchar_t *restrict @var{format}, @dots{})
+@deffnx Function int vswprintf_s (wchar_t *restrict @var{s}, rsize_t @var{n}, const wchar_t *restrict @var{format}, va_list @var{ap})
+把宽输出写入 @var{s}，该缓冲区有容纳 @var{n} 个宽字符（含终止符）的空间。当 @var{s} 或 @var{format} 为空、@var{n} 为 0 或大于 @code{RSIZE_MAX}、格式包含 @code{%n}、某个 @code{%s} 或 @code{%ls} 实参为空，或输出在 @var{n} 个宽字符内放不下时，发生运行时约束违规；违规时 @code{@var{s}[0]} 被置为 @code{L'\0'}，实参违规时函数返回 0，输出放不下时返回 @code{-1}。否则返回写出的宽字符数，不计终止符。
+@end deffn
+
+@deffn Function int snwprintf_s (wchar_t *restrict @var{s}, rsize_t @var{n}, const wchar_t *restrict @var{format}, @dots{})
+@deffnx Function int vsnwprintf_s (wchar_t *restrict @var{s}, rsize_t @var{n}, const wchar_t *restrict @var{format}, va_list @var{ap})
+把宽输出写入 @var{s}，约束与 @code{swprintf_s} 相同，区别在于超过 @var{n}-1 个宽字符的输出@emph{不}是违规：输出被截断，@code{@var{s}[@var{n}-1]} 被置为 @code{L'\0'}，函数返回本应写出的长度。实参违规返回 @code{-1}。
+@end deffn
+
+@node Annex K Wide Formatted Input
+@section 附录 K 宽格式化输入
+@cindex @code{wscanf_s}
+@cindex @code{fwscanf_s}
+@cindex @code{swscanf_s}
+@cindex @code{vwscanf_s}
+@cindex @code{vfwscanf_s}
+@cindex @code{vswscanf_s}
+
+@code{<wchar.h>} 的宽字符格式化输入函数（K.3.9.1.2）施加与窄 @code{scanf_s} 函数族相同的运行时约束：@code{c}、@code{s} 和 @code{[} 转换接受一对实参（指针，@code{rsize_t} 大小），除非赋值被抑制；对于转换后的输入来说太小的接收对象是匹配失败，它会存入一个空的宽终止符并停止输入；任何空的接收指针、空的 @var{stream}、@var{s} 或 @var{format} 都是返回 @code{EOF} 的违规（@file{libc/src/annexk/stdio/annexk_vfwscanf_s.c}）。
+
+@deffn Function int fwscanf_s (FILE *restrict @var{stream}, const wchar_t *restrict @var{format}, @dots{})
+@deffnx Function int wscanf_s (const wchar_t *restrict @var{format}, @dots{})
+@deffnx Function int swscanf_s (const wchar_t *restrict @var{ws}, const wchar_t *restrict @var{format}, @dots{})
+@deffnx Function int vfwscanf_s (FILE *restrict @var{stream}, const wchar_t *restrict @var{format}, va_list @var{arg})
+@deffnx Function int vwscanf_s (const wchar_t *restrict @var{format}, va_list @var{arg})
+@deffnx Function int vswscanf_s (const wchar_t *restrict @var{ws}, const wchar_t *restrict @var{format}, va_list @var{arg})
+在 @var{format} 的控制下从 @var{stream}、@code{stdin} 或宽字符串 @var{ws} 读取宽输入，与普通函数相同。返回值是已赋值的输入项数；发生运行时约束违规或在第一次转换之前发生输入失败时为 @code{EOF}；发生匹配失败时则小于所请求的转换数。
+@end deffn
+
+@node Annex K Wide String Conversions
+@section 附录 K 宽字符串转换
+@cindex @code{wcrtomb_s}
+@cindex @code{mbsrtowcs_s}
+@cindex @code{wcsrtombs_s}
+
+@code{<wchar.h>} 的可重启边界检查转换（K.3.9.3.1.1、K.3.9.3.2.1、K.3.9.3.2.2）实现于 @file{libc/src/annexk/mb/mbconv_s.c}。与普通可重启函数不同，@code{_s} 形式通过 @code{*@var{retval}} 报告已转换的计数；编码错误不是运行时约束违规（不调用处理程序），它只会把 @code{*@var{retval}} 置为 @code{(size_t)-1} 并返回 @code{EILSEQ}。
+
+@deftypefun errno_t wcrtomb_s (size_t *restrict @var{retval}, char *restrict @var{s}, rsize_t @var{smax}, wchar_t @var{wc}, mbstate_t *restrict @var{ps})
+把 @var{wc} 转换为存入 @var{s} 的多字节序列，遵循转换状态 @code{*@var{ps}}，并把写入的字节数存入 @code{*@var{retval}}（K.3.9.3.1.1）。空 @var{s} 是一次长度查询：@code{*@var{retval}} 收到 1，转换状态回到初始状态。转换 @code{L'\0'} 时存入一个空字节，在 @code{*@var{retval}} 中存入 1 并重置转换状态。当 @var{wc} 不是有效的 Unicode 标量值时，把 @code{*@var{retval}} 置为 @code{(size_t)-1} 并返回 @code{EILSEQ}，而不调用处理程序。空 @var{retval} 或 @var{ps}；非空 @var{s} 时为 0 或大于 @code{RSIZE_MAX} 的 @var{smax}；以及空 @var{s} 时大于 0 的 @var{smax}，都是返回 @code{EINVAL} 的运行时约束违规；在 @var{smax} 字节内放不下的序列同样是违规。
+@end deftypefun
+
+@deftypefun errno_t mbsrtowcs_s (size_t *restrict @var{retval}, wchar_t *restrict @var{dst}, rsize_t @var{dstmax}, const char **restrict @var{src}, rsize_t @var{len}, mbstate_t *restrict @var{ps})
+@deftypefunx errno_t wcsrtombs_s (size_t *restrict @var{retval}, char *restrict @var{dst}, rsize_t @var{dstmax}, const wchar_t **restrict @var{src}, rsize_t @var{len}, mbstate_t *restrict @var{ps})
+把 @code{*@var{src}} 指向的字符串转换为 @var{dst}，并把已转换元素的数目（对 @code{mbsrtowcs_s} 为宽字符数，对 @code{wcsrtombs_s} 为字节数，不计终止符）存入 @code{*@var{retval}}（K.3.9.3.2.1、K.3.9.3.2.2）。已转换的元素至多 @var{len} 个；空 @var{dst} 且 @var{dstmax} 为 0 表示纯粹查询长度，此时忽略 @var{len}。当到达源字符串的终止符时，把它存入 @var{dst}（若放得下），@code{*@var{src}} 被置为空指针，转换完成。当已转换 @var{len} 个元素仍未到达终止符时，转换停止，@var{dst} 被加上终止符，@code{*@var{src}} 指向最后转换的元素之后。空 @var{retval}、@var{src}、@code{*@var{src}} 或 @var{ps}；@var{dstmax} 为 0 或大于 @code{RSIZE_MAX} 且 @var{dst} 有效；以及大于 @code{RSIZE_MAX} 的 @var{len}，都是返回 @code{EINVAL} 的运行时约束违规；无法在 @var{dstmax} 个元素内存入空终止符的转换同样是违规，此时 @code{@var{dst}[0]} 被置为 0，且 @code{@var{retval}} 被置为 @code{(size_t)-1}。
+@end deftypefun

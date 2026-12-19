@@ -1,0 +1,262 @@
+@c doc/libc-stdio.texi 中文版 -- DOC-LIBC-STDIO-ZH（译自 doc/libc-stdio.texi）
+@node Streams and Files
+@section 流与文件
+@cindex stream
+@cindex file
+@cindex standard streams
+@cindex @code{stdio.h}
+
+本章说明 @code{<stdio.h>} 的非格式化输入/输出设施：流的打开与关闭、缓冲控制、字符与块输入/输出、流定位、错误与文件结束指示符，以及文件管理。格式化函数（@code{printf}、@code{scanf} 及其变体）在 @ref{Formatted Output} 和 @ref{Formatted Input} 中说明。
+
+这里说明的每个函数都在 @file{libc/src/stdio/stdio.c} 中实现，并在 @file{include/stdio.h} 中声明，它们都不是宏。本章中的行为描述已对照 @file{tests/c/libc/stdio_file} 和 @file{tests/c/libc/w5_stdio} 中的流测试核验，这些测试的 @code{.expected} 文件记录了与某个宿主 C 库比对验证过的结果。
+
+@menu
+* Stream Model and the FILE Type:: 流模型与 FILE 类型
+* Stream Opening and Closing:: 流的打开与关闭
+* Temporary File Functions:: 临时文件函数
+* Stream Buffering Control:: 流缓冲控制
+* Stream Input Functions:: 流输入函数
+* Stream Output Functions:: 流输出函数
+* Stream Positioning Functions:: 流定位函数
+* Stream Error and EOF Indicators:: 流的错误与文件结束指示符
+* File Removal and Renaming:: 文件的删除与重命名
+* stdio Limits and Mode Constants:: stdio 限制与模式常量
+@end menu
+
+@node Stream Model and the FILE Type
+@subsection 流模型与 FILE 类型
+@cindex stream, model
+@cindex @code{FILE} type
+@cindex standard streams, buffering
+
+流是 @code{FILE *} 类型的对象。在 @file{include/stdio.h} 中，该类型被有意声明为不完整类型：
+
+@smallexample
+typedef struct _c23_FILE FILE;
+@end smallexample
+
+@noindent
+程序只能保存、比较和传递流指针；其内部布局属于库的私有信息。完整定义位于内部契约文件 @file{libc/src/internal/stdio_impl.h} 中，该文件与缓冲格式化核心 @code{__c23_vformat}（@file{libc/src/printf/core.c}）和 @code{__c23_vscan}（@file{libc/src/scanf/scanf.c}）共享。一个流记录着内核文件描述符、方向标志、缓冲模式、缓冲区指针、最多八个推回字符以及逻辑文件偏移。
+
+流来自 @file{libc/src/stdio/stdio.c} 中声明的一个 @code{FOPEN_MAX}（@code{16}）个槽位的静态池；没有任何动态分配。槽位 0 到 2 是三个标准流，因此同时最多还能再打开 13 个流。当池被耗尽时，@code{fopen} 会关闭它刚打开的文件并返回 @code{NULL}。
+
+三个标准流是预定义的，并在 @code{main} 运行之前就已打开：
+
+@table @code
+@item stdin
+连接到文件描述符 0，以读方式打开，全缓冲。
+
+@item stdout
+连接到文件描述符 1，以写方式打开，全缓冲。
+
+@item stderr
+连接到文件描述符 2，以写方式打开，不缓冲。
+@end table
+
+经典的“连接到终端时行缓冲”规则被有意简化了：本库从不查询终端类型，因此即使 @code{stdout} 是终端，它也是全缓冲的，其数据会在缓冲区填满、调用 @code{fflush} 或程序退出时输出（@pxref{Stream Buffering Control}）。需要交替输出提示符和读取输入的程序应当显式调用 @code{fflush(stdout)}。
+
+文本流与二进制流之间没有区别。@code{fopen} 模式串中的 @samp{b} 字符会被接受但被忽略；任何流上都不做字符转换。
+
+@node Stream Opening and Closing
+@subsection 流的打开与关闭
+@cindex opening a stream
+@cindex closing a stream
+@cindex @code{fopen} mode string
+
+@table @code
+@item FILE *fopen (const char *filename, const char *mode)
+@itemx FILE *freopen (const char *filename, const char *mode, FILE *stream)
+@itemx int fclose (FILE *stream)
+@end table
+
+@code{fopen} 打开文件 @var{filename} 并返回一个缓冲流，失败时返回 @code{NULL}。模式串由 @file{libc/src/stdio/stdio.c} 中的 @code{parse_mode} 解析：其第一个字符选择基本访问模式，其余字符可以按任意顺序包含 @samp{+}、@samp{b} 和 @samp{x}。当模式无效时，@code{fopen} 返回 @code{NULL} 且不改动 @code{errno}。
+
+@table @asis
+@item @code{"r"}
+以读方式打开。文件必须已存在。内核标志：@code{O_RDONLY}。
+
+@item @code{"w"}
+以写方式打开，必要时创建文件；若文件已存在则将其截断为长度 0。内核标志：@code{O_WRONLY | O_CREAT | O_TRUNC}。
+
+@item @code{"a"}
+以追加方式打开；必要时创建文件。内核标志：@code{O_WRONLY | O_CREAT | O_APPEND}。流初始定位于文件末尾，并且每次写都被强制写到当前文件末尾，即使中间有过 @code{fseek} 也是如此。@code{"a+"} 以读和追加方式打开：读从文件开头开始，只有写被强制到末尾。
+
+@item @samp{x}
+可加到任何基本模式上：若文件已存在则调用失败，因为文件以 @code{O_EXCL} 打开。与 @code{"w"} 组合时，它提供 C23 所要求的独占创建行为。C23 第 7.23.5.3 节只在模式串 @code{"wx"}、@code{"wbx"}、@code{"w+x"}、@code{"w+bx"} 和 @code{"wb+x"} 中定义了 @samp{x}，其他模式串的行为未作定义；本实现额外接受 @samp{r} 和 @samp{a} 之后的 @samp{x}（@code{"rx"}、@code{"ax"}），赋予它们相同的独占创建语义。对这些模式串而言，这是一种实现扩展，并非标准要求的行为。
+
+@item @samp{+}
+以读和写方式打开流（@code{O_RDWR} 取代只写的基本模式）。@code{"r+"} 要求文件已存在；@code{"w+"} 截断文件；@code{"a+"} 追加。
+
+@item @samp{b}
+接受但被忽略：在本实现中文本流与二进制流完全相同。
+@end table
+
+文件以内核权限位 @code{0666} 创建（受进程 umask 约束）；@code{tmpfile} 以 @code{0600} 创建文件。当底层的 @code{open} 系统调用失败时，@code{errno} 中保存着内核错误码（例如以读方式打开不存在的文件时为 @code{ENOENT}，独占创建已存在的文件时为 @code{EEXIST}）；测试 @file{tests/c/libc/stdio_file/t02_fopen_r_missing.c} 和 @file{tests/c/libc/w5_stdio/t05_fopen_x_exclusive.c} 固定了这一行为。
+
+@code{freopen} 只接受受限形式 @code{freopen(filename, mode, stream)}：它刷新该流，关闭旧的文件描述符，按与 @code{fopen} 相同的模式规则打开 @var{filename}，成功时返回 @var{stream} 本身（失败时返回 @code{NULL}）。调用前设置的缓冲模式会被保留。如果新文件无法打开，原流会保持关闭状态，正如 C 标准所要求。形式 @code{freopen(NULL, mode, stream)}（在同一文件上改变模式）不受支持：它会设置错误指示符并返回 @code{NULL}。
+
+@code{fclose} 刷新所有待输出的缓冲数据，关闭描述符，并把池槽位交还复用。成功时返回 @code{0}，刷新或关闭失败时返回 @code{EOF}。对未打开的流调用 @code{fclose} 返回 @code{EOF}。
+
+@node Temporary File Functions
+@subsection 临时文件函数
+@cindex temporary file
+@cindex @code{tmpfile}
+@cindex @code{tmpnam}
+
+@table @code
+@item FILE *tmpfile (void)
+@itemx char *tmpnam (char *s)
+@end table
+
+这两个函数都会在目录 @file{/tmp} 中构造形如 @code{@var{prefix}@var{pid}_@var{counter}} 的候选名，其中前缀对 @code{tmpfile} 为 @code{c23t}，对 @code{tmpnam} 为 @code{c23n}，@var{pid} 是进程 id，@var{counter} 是从零开始的每进程计数器（@file{libc/src/stdio/stdio.c}）。
+
+@code{tmpfile} 以 @code{O_RDWR | O_CREAT | O_EXCL} 和权限位 @code{0600} 打开候选名；成功后立即解除链接（unlink）该名字，因此文件是匿名的，并在最后一个描述符关闭时消失，这正是 @code{tmpfile} 所要求的。返回的流可读可写且全缓冲。在 @code{TMP_MAX} 次尝试都失败后，它返回 @code{NULL}。
+
+@code{tmpnam} 返回一个当前不存在的名字；它会逐个探测候选名，尝试以读方式打开。若 @var{s} 非 @code{NULL}，结果写入 @var{s}（并返回 @var{s}）；否则写入库拥有的一个 @code{L_tmpnam} 字节的静态缓冲区（并返回指向它的指针）。若在 @code{TMP_MAX} 次尝试内没有找到未使用的名字，它返回 @code{NULL}。测试 @file{tests/c/libc/stdio_file/t48_tmpnam_basic.c} 固定了这一行为。
+
+@node Stream Buffering Control
+@subsection 流缓冲控制
+@cindex buffering
+@cindex @code{setvbuf}
+@cindex line buffered
+
+@table @code
+@item int setvbuf (FILE *stream, char *buf, int mode, size_t size)
+@itemx void setbuf (FILE *stream, char *buf)
+@itemx int fflush (FILE *stream)
+@end table
+
+三种缓冲模式分别是 @code{_IOFBF}（全缓冲）、@code{_IOLBF}（行缓冲）和 @code{_IONBF}（不缓冲）。全缓冲流把输出累积在缓冲区中，缓冲区满时写出；行缓冲流在此之上，只要刚写出的字节中含有一个 @code{'\n'} 字符就立即刷新；不缓冲流把每次写都直接交给内核。
+
+每个池槽位拥有一个固定的 @code{BUFSIZ}（@code{8192}）字节缓冲区，在首次使用时惰性分配，因此本库从不调用 @code{malloc}。@code{setvbuf} 可以安装另一种安排：
+
+@itemize @bullet
+@item
+@code{_IONBF}：流变为不缓冲；@var{buf} 和 @var{size} 被忽略。
+
+@item
+@code{_IOFBF} 或 @code{_IOLBF} 且 @var{buf} 非 @code{NULL}：使用调用者提供的 @var{size} 字节缓冲区。作为一种实现特定的便利，@var{size} 为 @code{0} 且带有调用者缓冲区时选择 @code{BUFSIZ}。
+
+@item
+@code{_IOFBF} 或 @code{_IOLBF} 且 @var{buf} 为 @code{NULL}：使用库自己的 @code{BUFSIZ} 大小的槽位缓冲区。
+@end itemize
+
+C 标准未定义在流已被使用之后调用 @code{setvbuf} 的行为；本实现比较宽容：如果流中已有待输出数据，先将其刷新，丢弃未读的缓冲输入，然后新模式生效。@code{setvbuf} 成功时返回 @code{0}；当流未打开或 @var{mode} 不是三个模式常量之一时返回 @code{-1}。@code{setbuf(stream, buf)} 在 @var{buf} 非 @code{NULL} 时恰好等价于 @code{setvbuf(stream, buf, _IOFBF, BUFSIZ)}，否则等价于 @code{setvbuf(stream, NULL, _IONBF, 0)}。
+
+@code{fflush} 写出 @var{stream} 的所有待输出缓冲数据并返回 @code{0}，失败时返回 @code{EOF}。@code{fflush(NULL)} 刷新每个有待输出数据的已打开输出流，只有当其中某次刷新失败时才返回 @code{EOF}。刷新一个仍持有未读缓冲输入的输入流时，内核描述符会被重新定位回逻辑读位置，因此未读的输入不会丢失。C23 第 7.23.5.2 节只为输出流、或最近一次操作不是输入的更新流定义了 @code{fflush}，对其他流的行为未作定义；因此上述重新定位是一种实现扩展，并非标准要求的行为。测试 @file{tests/c/libc/stdio_file/t59_fflush_all.c} 和 @file{tests/c/libc/w5_stdio/t33_fflush_null_all.c} 覆盖了 @code{fflush(NULL)}。
+
+程序退出时，@code{exit} 先运行 @code{atexit} 处理函数，然后通过 @code{__c23_flush_all()}（@file{libc/src/process/exit.c}）刷新所有打开的流；@code{abort} 在以状态 134 终止之前也会刷新。@code{quick_exit} 和 @code{_Exit} 不刷新。
+
+@node Stream Input Functions
+@subsection 流输入函数
+@cindex input, character
+@cindex @code{fgetc}
+@cindex pushback
+
+@table @code
+@item int fgetc (FILE *stream)
+@itemx int getc (FILE *stream)
+@itemx int getchar (void)
+读取一个字节。@code{getc} 是与 @code{fgetc} 行为相同的真函数，而不是会多次求值 @var{stream} 的宏；@code{getchar} 即 @code{fgetc(stdin)}。返回值是把一个 @code{unsigned char} 转换为 @code{int} 后的值。文件结束时设置文件结束指示符并返回 @code{EOF}；读错误时改为设置错误指示符（@pxref{Stream Error and EOF Indicators}）。从未以读方式打开的流读取会设置错误指示符并返回 @code{EOF}。
+
+@item int ungetc (int c, FILE *stream)
+把 @var{c} 推回到 @var{stream} 上。本实现把推回字符保存在 @code{FILE} 对象内部，一次最多接受 @code{8} 个推回字符（C 只要求至少一个）；后续读取（包括 @code{fread}）按后进先出的顺序返回它们。成功的调用返回 @code{(unsigned char)c}，清除文件结束指示符，并且不改变文件位置。当 @var{c} 为 @code{EOF}、流未以读方式打开、或八个推回槽位全部占用时，调用以 @code{EOF} 失败。任何成功的定位都会丢弃推回字符，把流从读切换到写也是如此。
+
+@item char *fgets (char *s, int n, FILE *stream)
+向 @var{s} 读入至多 @var{n} - 1 个字节，在换行符处停止并将其包含在内，最后以空字符结尾。换行符被保留。函数返回 @var{s}；如果在读到任何字符之前就到达文件末尾（或 @var{s} 为 @code{NULL}、@var{n} 非正、或流未打开），返回 @code{NULL}。内嵌的空字节会被正常存储；只有返回值能说明该行是否完整。
+
+@item size_t fread (void *ptr, size_t size, size_t nmemb, FILE *stream)
+读入至多 @var{nmemb} 个 @var{size} 字节的元素。返回值是读到的完整元素个数；末尾不完整的元素会从流中消耗掉但不计入。推回字符会最先被交付。当 @var{size} 或 @var{nmemb} 为零时，函数不做读取直接返回 @code{0}；当流未以读方式打开时，设置错误指示符并返回 @code{0}。
+@end table
+
+@node Stream Output Functions
+@subsection 流输出函数
+@cindex output, character
+
+@table @code
+@item int fputc (int c, FILE *stream)
+@itemx int putc (int c, FILE *stream)
+@itemx int putchar (int c)
+写出一个字节，返回值为 @code{(unsigned char)c}。@code{putc} 是与 @code{fputc} 完全相同的真函数，@code{putchar} 写到 @code{stdout}。失败时设置错误指示符并返回 @code{EOF}。
+
+@item int fputs (const char *s, FILE *stream)
+写入字符串，不含其结尾空字符，也不追加换行符。成功时返回非负值（写出的字节数），失败时返回 @code{EOF}；空字符串会成功且不触碰流。
+
+@item int puts (const char *s)
+把一行字符串写到 @code{stdout}，后跟一个换行符。成功时返回非负值（字节数加一，即换行符），失败时返回 @code{EOF}。
+
+@item size_t fwrite (const void *ptr, size_t size, size_t nmemb, FILE *stream)
+写出 @var{nmemb} 个 @var{size} 字节的元素。返回写出的完整元素个数；一次短写（例如缓冲区已满却无法刷新）会报告为较小的元素个数。当 @var{size} 或 @var{nmemb} 为零时返回 @code{0}；当流未以写方式打开时，设置错误指示符并返回 @code{0}。
+@end table
+
+@node Stream Positioning Functions
+@subsection 流定位函数
+@cindex file position
+@cindex seeking
+@cindex @code{SEEK_SET}
+
+@table @code
+@item int fseek (FILE *stream, long offset, int whence)
+@itemx long ftell (FILE *stream)
+@itemx void rewind (FILE *stream)
+@itemx int fgetpos (FILE *stream, fpos_t *pos)
+@itemx int fsetpos (FILE *stream, const fpos_t *pos)
+@end table
+
+@code{fseek} 将逻辑位置设置为 @var{offset}，它相对于 @code{SEEK_SET}（开头）、@code{SEEK_CUR}（当前逻辑位置）或 @code{SEEK_END}（文件末尾）计量。它先刷新所有待输出数据，然后执行一次 @code{lseek} 系统调用，再丢弃读缓冲区和所有推回字符，并清除文件结束指示符。成功时返回 @code{0}，失败时返回 @code{-1}，@code{errno} 来自内核调用（例如向文件开头之前定位会失败，此时为 @code{EINVAL}；见 @file{tests/c/libc/w5_stdio/t29_fseek_before_start.c}）。允许定位到文件末尾之后；后续读取会报告文件结束，而之后的写入会创建一个稀疏区域（@file{tests/c/libc/stdio_file/t34_fseek_beyond_eof.c}）。
+
+@code{ftell} 报告逻辑位置：基础偏移加上当前方向上已缓冲的字节数。当流未打开时它返回 @code{-1L}；除此之外不会失败。@code{fpos_t} 是 @code{long long}；@code{fgetpos} 存储 @code{ftell} 将返回的值并返回 @code{0}，当 @var{pos} 为 @code{NULL} 时返回 @code{-1}。@code{fsetpos} 恰好等价于 @code{fseek(stream, (long)*pos, SEEK_SET)}。@code{rewind} 重新定位到开头，并额外清除文件结束指示符和错误指示符两者。
+
+@node Stream Error and EOF Indicators
+@subsection 流的错误与文件结束指示符
+@cindex end-of-file indicator
+@cindex error indicator
+@cindex @code{perror}
+
+@table @code
+@item void clearerr (FILE *stream)
+@itemx int feof (FILE *stream)
+@itemx int ferror (FILE *stream)
+@itemx void perror (const char *s)
+@end table
+
+每个流都带有一个文件结束指示符和一个错误指示符。@code{feof} 和 @code{ferror} 在相应指示符被设置时返回非零值；@code{clearerr} 一次性清除两者。三者接受空指针都无害（对空指针 @code{feof} 和 @code{ferror} 返回 @code{0}）。
+成功的定位调用会清除文件结束指示符；@code{rewind} 清除两者。
+
+@code{perror} 向 @code{stderr} 写一行消息：若 @var{s} 非空，先写 @var{s}，后跟 @code{": "}，然后是由 @code{strerror}（@file{libc/src/string/strerror.c}）为当前 @code{errno} 生成的消息，最后是换行符。@code{errno} 为 @code{0} 时消息是 @code{Success}；测试 @file{tests/c/libc/stdio_file/t57_perror_format.c} 固定了该格式。
+
+@node File Removal and Renaming
+@subsection 文件的删除与重命名
+@cindex removing a file
+@cindex renaming a file
+
+@table @code
+@item int remove (const char *filename)
+@itemx int rename (const char *old, const char *new)
+@end table
+
+@code{remove} 用 @code{unlink} 系统调用（@file{libc/src/internal/syscall.h} 中的 @code{SYS_unlink}）删除 @var{filename}。不支持目录：对目录执行 @code{unlink} 会以 @code{EISDIR} 失败，因此 @code{remove} 无法删除目录。（C23 第 7.23.4.1 节并不要求目录删除；这一偏差是相对 POSIX 而言的，POSIX 的 @code{remove} 也会删除目录。）@code{rename} 用 @code{rename} 系统调用（@code{SYS_rename}）把 @var{old} 重命名或移动为 @var{new}。两个函数成功时返回 @code{0}，失败时返回 @code{-1}，@code{errno} 由内核结果经 @code{__syscall_ret}（@file{libc/src/errno/errno.c}）设置。
+
+@node stdio Limits and Mode Constants
+@subsection stdio 限制与模式常量
+@cindex limits, stdio
+@cindex @code{BUFSIZ}
+@cindex @code{EOF}
+
+@code{<stdio.h>} 定义了以下常量（@file{include/stdio.h}）；这些数值由本实现固定，并由 @file{tests/c/libc/stdio_file/t60_macros_types.c} 检查：
+
+@multitable @columnfractions .30 .12 .58
+@headitem 宏 @tab 值 @tab 含义
+@item @code{BUFSIZ} @tab @code{8192} @tab 库的每流缓冲区大小。
+@item @code{L_tmpnam} @tab @code{64} @tab 容纳一个 @code{tmpnam} 名字所需的大小。
+@item @code{TMP_MAX} @tab @code{10000} @tab 每进程可生成的不同临时名个数。
+@item @code{FOPEN_MAX} @tab @code{16} @tab 流的总数，包括三个标准流。
+@item @code{FILENAME_MAX} @tab @code{4096} @tab 最大支持的文件名长度。
+@item @code{SEEK_SET} @tab @code{0} @tab 从文件开头定位。
+@item @code{SEEK_CUR} @tab @code{1} @tab 从当前位置定位。
+@item @code{SEEK_END} @tab @code{2} @tab 从文件末尾定位。
+@end multitable
+
+@code{EOF} 为 @code{(-1)}，字符输入函数在文件结束或出错时返回它。该头文件还定义了缓冲模式常量 @code{_IOFBF}（@code{0}）、@code{_IOLBF}（@code{1}）和 @code{_IONBF}（@code{2}）、空指针常量 @code{NULL}（即 @code{((void *)0)}），以及非标准的版本标记 @code{__STDC_VERSION_STDIO_H__}（@code{202311L}）。
+
+类型有 @code{FILE}（不透明类型，@pxref{Stream Model and the FILE Type}）、@code{fpos_t}（@code{long long}）、@code{size_t}（@code{unsigned long}）和 @code{va_list}，它们的定义与独立头文件完全一致，因此任何包含顺序都可以。

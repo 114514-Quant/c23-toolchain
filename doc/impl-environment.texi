@@ -1,0 +1,190 @@
+@c doc/impl-environment.texi -- DOC-IMPL-ENV
+@node Environment implementation
+@section Environment implementation
+@cindex implementation-defined behavior, environment
+@cindex environment, implementation-defined behavior
+
+This section documents the environment-related behavior that ISO/IEC
+9899:2024 leaves implementation-defined (Annex J.3.3, numbered as in
+N3220).  Each item quotes the standard and describes what this
+implementation does.
+
+@itemize @bullet
+@item
+@cite{The mapping between physical source file multibyte characters and the source character set in translation phase 1 (5.1.1.2).}
+
+Source files are decoded as UTF-8: the driver reads the whole file into a
+UTF-8 string before lexing (@file{C23/Driver/Main.lean}).  The source
+character set is therefore Unicode: every Unicode scalar value (U+0000
+through U+10FFFF, excluding surrogates) is one source character, and the 96
+characters of the basic source character set map to their ASCII values.
+A file whose bytes do not form valid UTF-8 is rejected before translation
+begins; the driver prints
+@samp{uncaught exception: Tried to read file '@var{file}' containing non UTF-8 data.}
+on standard error and exits with status 1.  There is no byte order mark
+handling: a leading UTF-8 BOM is not stripped, and U+FEFF is an ordinary
+extended source character --- like every character with a scalar value of
+U+0080 or above it is accepted as an identifier-extended character
+(@file{C23/Lex/PPTok.lean}) --- so a source file that begins with a BOM
+typically fails to compile.  No trigraph sequences are recognized (C23
+removed trigraphs), and phase 1 does not change the line structure; line
+splicing belongs to phase 2 (@file{C23/Lex/PPTok.lean}).
+
+@item
+@cite{The name and type of the function called at program startup in a freestanding environment (5.1.2.2).}
+
+The entry point of an executable is the ELF entry symbol @code{_start},
+the linker's default (@file{C23/Link/Layout.lean}).  A program linked
+without the default startup code (@option{-nostdlib} or
+@option{-nostartfiles}) must define @code{_start} itself; the toolchain
+imposes no type on it, because control enters it directly from the kernel.
+When the builtin startup code is linked --- the driver uses it when startup
+files are requested but the sysroot provides no @file{crt1.o} --- the entry
+function is named @code{main} and has type @code{int (int, char **, char **)},
+the same signature as in the hosted environment; the builtin
+@code{_start} passes @var{argc}, @var{argv}, and @var{envp} in that order
+(@file{C23/Driver/Main.lean}, @code{builtinStart}).
+
+@item
+@cite{The effect of program termination in a freestanding environment (5.1.2.2).}
+
+Termination with the builtin startup code is the @code{exit_group} system
+call (number 231 on x86-64 Linux) with the return value of @code{main} as
+the exit status (@file{C23/Driver/Main.lean}).  A program that links no
+startup code performs its own termination (typically a raw system call);
+the toolchain adds nothing to it.
+
+@item
+@cite{An alternative manner in which the main function may be defined (5.1.2.3.2).}
+
+The hosted startup code calls @code{main} through an
+@code{int (*)(int, char **, char **)} pointer (@file{libc/src/process/start.c}),
+so @code{main} may be defined with a third parameter, conventionally named
+@var{envp}, which receives the environment strings; besides the two standard
+forms @code{int main(void)} and @code{int main(int argc, char *argv[])},
+this is the only alternative form.  No other parameter list is supported;
+the compiler treats @code{main} like any other function.
+
+@item
+@cite{The values given to the strings pointed to by the argv argument to main (5.1.2.3.2).}
+
+The strings pointed to by @code{argv} are exactly the argument strings
+that the Linux kernel places on the initial process stack (System V AMD64
+ABI): @code{argv[0]} is the first string on the stack (the program name as
+spelled by the invoking process), @code{argv[1]} through
+@code{argv[@var{argc}-1]} are the remaining arguments in the order given,
+and @code{argv[@var{argc}]} is a null pointer.  The startup code passes them
+through unchanged (@file{libc/arch/x86_64/crt1.s},
+@file{libc/src/process/start.c}); the toolchain performs no quoting,
+expansion, or other modification.
+
+@item
+@cite{What constitutes an interactive device (5.1.2.4).}
+
+The implementation performs no device detection: there is no
+@code{isatty}-style query anywhere in the library, and the buffering of the
+three standard streams is fixed at startup --- @code{stdin} and @code{stdout}
+are fully buffered (@code{_IOFBF}) and @code{stderr} is unbuffered
+(@code{_IONBF}), whatever files they refer to (@file{libc/src/stdio/stdio.c}).
+No stream is therefore treated as an interactive device; the recommendation
+that @code{stdin} and @code{stdout} be line buffered when they are is not
+implemented.  A program can select line buffering itself with
+@code{setvbuf}.
+
+@item
+@cite{Whether a program can have more than one thread of execution in a freestanding environment (5.1.2.5).}
+
+No.  A freestanding program links no libc code at all, so it has no way
+to create a thread.  In the hosted environment the library provides
+@code{<threads.h>} (@code{thrd_create} and friends, implemented on the
+POSIX threads of this libc) and @code{<pthread.h>}, so a hosted program
+can have more than one thread of execution; @code{__STDC_NO_THREADS__}
+is not predefined (@file{C23/PP/Types.lean},
+@file{include/threads.h}).
+
+@item
+@cite{The set of signals, their semantics, and their default handling (7.14).}
+
+@code{<signal.h>} defines the Linux x86-64 signal set with the Linux kernel
+numbers (@file{include/signal.h}): @code{SIGHUP} 1, @code{SIGINT} 2,
+@code{SIGQUIT} 3, @code{SIGILL} 4, @code{SIGTRAP} 5, @code{SIGABRT} 6,
+@code{SIGBUS} 7, @code{SIGFPE} 8, @code{SIGKILL} 9, @code{SIGUSR1} 10,
+@code{SIGSEGV} 11, @code{SIGUSR2} 12, @code{SIGPIPE} 13, @code{SIGALRM} 14,
+@code{SIGTERM} 15, @code{SIGCHLD} 17, @code{SIGCONT} 18, @code{SIGSTOP} 19,
+@code{SIGTSTP} 20, @code{SIGTTIN} 21, @code{SIGTTOU} 22, @code{SIGURG} 23,
+@code{SIGXCPU} 24, @code{SIGXFSZ} 25, @code{SIGVTALRM} 26, @code{SIGPROF} 27,
+@code{SIGWINCH} 28, @code{SIGIO} 29, and @code{SIGSYS} 31; @code{SIGIOT} is
+an alias of @code{SIGABRT} and @code{SIGPOLL} an alias of @code{SIGIO}.
+Signal numbers 16 and 30 are not defined.
+
+The library forwards signal numbers to the kernel unchanged
+(@file{libc/src/signal/signal.c} is built directly on @code{SYS_rt_sigaction}
+and @code{SYS_tgkill}), so the semantics are the Linux kernel's.
+At program entry every signal has the kernel default disposition (terminate,
+terminate with a core dump, ignore, stop, or continue, per the kernel's
+table), because the startup code (@file{libc/arch/x86_64/crt1.s},
+@file{libc/src/process/start.c}) installs no handlers; @code{SIGKILL} and
+@code{SIGSTOP} cannot be caught or changed.  @code{signal} installs
+@var{handler} as the disposition of @var{sig} through @code{SYS_rt_sigaction}
+with the @code{SA_RESTORER} flag, the trampoline @code{__c23_sigrestorer}
+(@file{libc/arch/x86_64/sigrestorer.s}), and an empty extra signal mask (the
+kernel still blocks the signal itself while its handler runs); it returns
+the previous disposition, or @code{SIG_ERR} on failure.  A handler runs on
+the normal stack and returns through the trampoline, which issues
+@code{SYS_rt_sigreturn}.  @code{raise} sends @var{sig} to the calling thread
+with @code{SYS_tgkill} and returns @minus{}1 on failure.
+
+@item
+@cite{Signal values other than SIGFPE, SIGILL, and SIGSEGV that correspond to a computational exception (7.14.1.1).}
+
+None.  The only signals the kernel raises for computational exceptions are
+@code{SIGFPE} (arithmetic faults such as integer division by zero),
+@code{SIGILL} (illegal instruction), and @code{SIGSEGV} (invalid memory
+reference); the library itself raises no signal except through
+@code{raise}.  @code{SIGBUS} is defined in @code{<signal.h>} but is never
+generated by a computational exception.
+
+@item
+@cite{Signals for which the equivalent of signal(sig, SIG_IGN); is executed at program startup (7.14.1.1).}
+
+None.  The startup code (@file{libc/arch/x86_64/crt1.s},
+@file{libc/src/process/start.c}) does not touch signal dispositions; at
+program entry every signal has the kernel default disposition.
+
+@item
+@cite{The set of environment names and the method for altering the environment list used by the getenv function (7.24.4.6).}
+
+The environment is the array of @samp{name=value} strings pointed to by the
+global variable @code{environ}, which the startup code initializes from the
+process environment block (@file{libc/src/process/start.c}); the set of
+names is whatever the invoking process provided --- the implementation
+defines no set of its own.  @code{getenv} compares @var{name} byte by byte,
+case-sensitively (the @samp{C} locale environment), and returns a pointer to
+the value of the first matching entry; it returns a null pointer when
+@var{name} is a null pointer or an empty string, when the environment list
+is empty, or when no entry matches (@file{libc/src/process/env.c}).  The
+list can also be altered with the POSIX functions @code{setenv},
+@code{unsetenv} and @code{putenv} (@file{libc/src/posix/stdlib/env_posix.c},
+declared in @code{<stdlib.h>} in the default dialect and hidden only in
+strict ISO modes without a feature-test macro such as
+@code{_POSIX_C_SOURCE}); @code{environ} itself is declared in
+@code{<unistd.h>}.
+
+@item
+@cite{The manner of execution of the string by the system function (7.24.4.8).}
+
+The command processor is the host shell @file{/bin/sh}: @code{system}
+forks and, in the child, executes @code{/bin/sh -c @var{command}} with
+@code{execve}, then waits for it with @code{wait4}
+(@file{libc/src/posix/proc/system.c}).  The return value is the raw
+wait status of the child, which the macros of @code{<sys/wait.h>}
+decode (@code{WIFEXITED}, @code{WEXITSTATUS}, @code{WIFSIGNALED},
+@dots{}); it is @code{-1} when the child could not be created.  While
+the child runs, the parent ignores @code{SIGINT} and @code{SIGQUIT}
+and the child inherits that ignore; a signal the parent had a handler
+for is reset to @code{SIG_DFL} in the child before the exec, per POSIX
+2.9.2.  @code{system(NULL)} reports whether a command processor is
+available: it returns nonzero only when @file{/bin/sh} exists and is
+executable.
+
+@end itemize

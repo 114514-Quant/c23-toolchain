@@ -1,0 +1,106 @@
+@c doc/zh_CN/invoke-link.texi —— 中文版，译自 doc/invoke-link.texi
+@node Link Options
+@section 链接选项
+@cindex 链接选项
+@cindex 链接
+@cindex 静态链接
+
+当 @option{-E}、@option{-S} 和 @option{-c} 都未给出时，@command{c23cc} 把所有输入链接为一个静态链接的可执行文件。链接输入可以是 C 源文件（@code{.c}，先编译）、汇编文件（@code{.s}，在进程内汇编）、可重定位目标文件（@code{.o}）和静态归档（@code{.a}）；归档成员只在需要时才参与链接（@pxref{Archive Member Extraction}）。工具链是自包含的：驱动程序从不启动外部链接器，而是运行内建的那个（@file{C23/Link/Main.lean}）。
+
+输入文件的顺序不影响提取哪些归档成员：在符号解析期间，@file{C23/Link/Resolve.lean} 反复扫过所有归档，直到一整轮不再提取任何新成员，因此与传统的 Unix 链接器不同，归档可以出现在引用其成员的目标文件之前。（当两个成员定义同一个符号时，先被拉入链接的那个定义它；后拉入的、也定义该名字的成员是一个 @samp{multiple definition} 错误，@pxref{Duplicate Definitions}。）
+
+@menu
+* Archive Member Extraction:: 归档成员提取
+* Duplicate Definitions:: 重复定义
+* Built-in Startup Code:: 内建启动代码
+* Shared Libraries:: 共享库
+@end menu
+
+@table @code
+@item -l@var{library}
+@opindex l
+与静态库 @file{lib@var{library}.a} 链接。只识别连接形式 @option{-l@var{library}}。分离形式 @option{-l @var{library}} 不被识别：@option{-l} 会变成一个名字为空的库，而 @var{library} 会变成一个输入文件。没有可识别后缀的输入文件会被拒绝，报 @samp{c23cc: error: unsupported input file '@var{library}'}；否则空库名在查找时失败，报 @samp{c23cc: error: cannot find -l}。
+
+每个 @option{-l} 依次在 @option{-L} 目录（按命令行顺序）中查找，然后在 sysroot 的 @code{lib} 目录中查找（@pxref{Directory Options}）；第一个包含 @file{lib@var{library}.a} 的目录胜出，整个归档都取自该目录。@option{-l} 只支持静态归档：共享对象用 @option{-shared} 构建（@pxref{Shared Libraries}），但从不搜索共享对象，也从不把共享对象当作链接输入读取。显式用 @option{-l} 指定却找不到的库是一个错误：@samp{c23cc: error: cannot find -l@var{library}}。
+
+@item -nostartfiles
+@opindex nostartfiles
+不链接 C 启动目标文件 @file{crt1.o}。启动目标文件通常最先链接，并提供 @code{_start} 入口符号（@pxref{Program Startup and Termination}）；不链接它时，链接会以 @samp{:0:0: error: undefined entry symbol `_start'} 失败，除非某个输入自己定义了 @code{_start}。@option{-nostartfiles} 不影响库：@file{libc.a} 仍会被链接。
+
+@item -nostdlib
+@opindex nostdlib
+不链接 @file{crt1.o} 和任何默认库。它蕴含 @option{-nostartfiles}，且不再追加默认的 @option{-lc}；只有命令行上点名的文件和库参与链接。用它来提供你自己的 @code{_start} 和你自己的库代码。
+
+@item -static
+@opindex static
+接受但忽略。@command{c23cc} 总是产生静态链接的可执行文件，因此该选项没有效果。
+
+@item -Wl,@var{option}
+@opindex Wl
+不支持。驱动程序报 @samp{c23cc: warning: pass-through option '-Wl,@var{option}' is not supported and was ignored} 并继续：没有可以把选项转交出去的对象，因为内建链接器没有可配置的行为。@option{-Wa,} 和 @option{-Wp,} 前缀的行为方式相同；其余 @option{-W} 选项遵循的规则见 @ref{Warning Options}。
+@end table
+
+@cindex 默认库
+@cindex @code{libc.a}
+除非给出 @option{-nostdlib}，默认库 @code{c} 会被追加到 @option{-l} 库列表的末尾，因此 @file{libc.a} 最后链接，排在所有用 @option{-l} 显式点名的库之后。如果命令行上已经点名了 @code{c}，则不再添加默认库。隐式的 @file{libc.a} 是可选的：没有构建好的 C 库的 sysroot 也能被容忍，因此全新的检出仍可链接独立程序；而找不到的显式 @option{-lc} 是一个错误（@samp{c23cc: error: cannot find -lc}）。
+
+@cindex 兼容归档
+@cindex @code{-lm}
+@cindex @code{-lpthread}
+sysroot 还附带空的兼容归档 @file{libm.a}、@file{libpthread.a}、@file{librt.a}、@file{libdl.a}、@file{libutil.a}、@file{libresolv.a}、@file{libcrypt.a} 和 @file{libxnet.a}。这些库在其他系统上提供的一切在这里都是 @file{libc.a} 的一部分 —— 数学、线程和其他接口就在 C 库本身之中 —— 因此这些归档不含任何成员。它们的存在是为了让点名它们的构建命令行（例如 @option{-lm} 或 @option{-lpthread}）能链接成功，与 musl 一样：链接器读取每个空归档，但不从中取任何成员，所需的定义来自最后链接的隐式 @file{libc.a}。点名其他不存在归档的 @option{-l} 仍然是错误。
+
+@cindex 不支持的链接选项
+@cindex 动态链接
+可执行文件总是链接为静态、非 PIE 的二进制。在请求其他链接形式的 GCC 选项中，@option{-pie}、@option{-fPIE} 和 @option{-fpie} 被接受并给出警告，@samp{c23cc: warning: option '@var{option}' is not supported and was ignored (executables are linked as static, non-PIE binaries)}；@option{-fPIC} 和 @option{-fpic} 受支持，产生位置无关的目标代码（@pxref{Code Gen Options}）；@option{-rdynamic} 只是一个未知选项。@option{-shared} 构建共享库而不是可执行文件（@pxref{Shared Libraries}）。@option{-L@var{dir}} 扩展库搜索路径；它与其他目录选项一起描述（@pxref{Directory Options}）。
+
+@cindex 输出文件名
+@cindex @code{a.out}
+输出文件由 @option{-o @var{file}} 命名；没有它时，可执行文件写到当前目录的 @file{a.out}，所有者具有读、写和执行权限，组和其他用户具有读和执行权限（@file{C23/Driver/Main.lean}）。链接在 @option{-E}、@option{-S}、@option{-c} 和 @option{-fsyntax-only} 模式下被跳过。在 @option{-E}、@option{-S} 和 @option{-c} 模式下，@code{.o} 或 @code{.a} 输入是一个错误：@samp{c23cc: error: linker input file '@var{file}' unused because linking not done}。在 @option{-fsyntax-only} 模式下，目标文件像链接时一样被读取，但不写出可执行文件。
+
+@node Archive Member Extraction
+@subsection 归档成员提取
+@cindex 归档，成员提取
+@cindex @code{.a} 文件
+
+静态归档由 @file{C23/Link/Ar.lean} 读取：GNU 归档格式（@code{!<arch>} 魔数、60 字节的成员头、@code{/} 符号索引和 @code{//} 长名表）被解析，归档加载时每个成员都被读作可重定位目标文件。哪些成员参与链接在符号解析期间决定（@file{C23/Link/Resolve.lean}）：链接器先加载所有普通目标文件，然后反复从左到右扫过各归档，选出每个定义了仍未定义符号的成员，直到一整轮没有选出任何新东西。
+
+因此，只有当成员定义了没有任何已加载目标文件或成员定义过的符号时，它才会被提取。其定义全部由别处提供的成员永远不会被加载，因此归档内的重复定义不会导致 @samp{multiple definition} 错误。弱未定义引用（在输入目标文件中被标记为 weak 的符号引用）从不拉入归档成员，并解析到地址零。当最后一轮扫过之后仍有强未定义引用时，报告第一个：@samp{:0:0: error: undefined reference to `@var{name}'}。
+
+@node Duplicate Definitions
+@subsection 重复定义
+@cindex 重复定义
+@cindex 弱符号
+
+同一符号名的两个强定义是一个错误，@samp{:0:0: error: multiple definition of `@var{name}'}（@file{C23/Link/Layout.lean}）。弱定义无论顺序如何都会被强定义覆盖；如果某名字只有弱定义，则先加载的胜出。
+
+@node Built-in Startup Code
+@subsection 内建启动代码
+@cindex 启动代码
+@cindex @code{_start}
+@cindex @code{crt1.o}
+
+当 sysroot 中没有 @file{crt1.o}（或根本没有配置 sysroot）时，驱动程序改为链接一个编译器内建的最小启动例程（@file{C23/Driver/Main.lean}）。它把帧指针清零，从初始栈的顶端加载 @code{argc}，根据栈布局计算 @code{argv} 和 @code{envp}，对齐栈，以 @code{argc}、@code{argv} 和 @code{envp} 调用 @code{main}，最后把 @code{main} 的返回值传给 @code{exit_group} 系统调用（编号 231）。与完整的 @file{crt1.o} 不同，它不初始化任何 C 库状态（@pxref{Program Startup and Termination}）。
+
+@node Shared Libraries
+@subsection 共享库
+@cindex 共享库
+@cindex @option{-shared}
+@cindex @code{ET_DYN}
+@cindex 动态链接
+
+@option{-shared} 构建共享库而不是可执行文件：链接器写出宿主动态加载器可以映射的 @code{ET_DYN} 映像（@file{C23/Elf/Dyn.lean}），而不是普通链接产生的静态 @code{ET_EXEC} 可执行文件。这种链接与可执行文件链接有三点不同：
+
+@itemize @bullet
+@item
+不链接启动代码和 C 库：跳过 @file{crt1.o} 和隐式的 @option{-lc}，因此未定义符号是预期内且被允许的。解析结束后仍未定义的每个符号都成为动态导入，在共享库被加载时（或在链接了它的程序运行时）由加载器解析。@option{-l} 选项被接受但忽略。
+
+@item
+@option{-shared} 蕴含 @option{-fPIC}：输入必须是位置无关的，因为共享库链接器无法对未按位置无关方式编译的代码应用文本重定位。
+
+@item
+输出由 @option{-o @var{file}} 命名（没有它时为 @file{a.out}），并使用通常的共享库权限。
+@end itemize
+
+@option{-Wl,-soname,@var{name}} 选项（也可写作 @option{-Wl,-soname=@var{name}}）把 @var{name} 记录为共享库的 @code{DT_SONAME}；不给出时不写 @code{DT_SONAME}。@option{-shared} 不能与 @option{-static} 组合：@samp{c23cc: error: cannot mix '-shared' with '-static' (a shared library cannot be linked statically)}。
+
+产出的共享库带有加载器所需的动态节（@code{DT_HASH}、@code{DT_STRTAB}、@code{DT_SYMTAB}、@code{DT_RELA}、带 @code{DT_PLTREL} 和 @code{DT_PLTRELSZ} 的 @code{DT_JMPREL}，以及按需的 @code{DT_SONAME}），并以 @code{DT_FLAGS}@code{ BIND_NOW} 链接：所有重定位都在加载时解析，没有惰性绑定。对导入符号的函数调用经过过程链接表（@code{.plt}、带 @code{R_X86_64_JUMP_SLOT} 条目的 @code{.rela.plt}）；对导入符号的数据引用使用 @code{.rela.got} 中的 @code{R_X86_64_GLOB_DAT} 条目。线程局部变量使用 initial-exec 模型（@code{R_X86_64_TPOFF64}）。

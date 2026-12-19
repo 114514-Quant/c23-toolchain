@@ -1,0 +1,95 @@
+@c doc/zh_CN/invoke-preprocessor.texi —— 中文版，译自 doc/invoke-preprocessor.texi
+@node Preprocessor Options
+@section 预处理器选项
+@cindex 预处理器选项
+@cindex 命令行宏
+@cindex 宏，在命令行上定义
+
+@command{c23cc} 的 C 预处理器不是一个独立的程序：在每种模式下，预处理器都会在每个 @code{.c} 输入解析之前运行（@file{C23/Driver/Main.lean}）。没有独立的预处理器命令。因此本节的选项在所有模式下都生效，而不仅限于 @option{-E}；@option{-E}（在预处理之后停止）在 @ref{Overall Options} 中描述，其输出的形式在 @ref{Preprocessor Output} 中描述。控制头文件搜索的选项 @option{-I}、@option{-isystem} 和 @option{-nostdinc} 在 @ref{Directory Options} 中描述。
+
+在命令行上定义或取消宏的选项只有 @option{-D} 和 @option{-U}。
+
+@table @code
+@item -D@var{name}
+@itemx -D@var{name}=@var{definition}
+@opindex D
+在处理任何输入文件的第一行之前，把 @var{name} 预定义为类对象宏；该定义对指令以及之后包含的每个头文件可见。只接受上面所示的连接拼写：选项与其实参必须构成一个命令行实参（@file{C23/Driver/Options.lean}，@code{parseArgs}）。写成两个实参的 @samp{-D @var{name}} 不会定义 @var{name}：裸的 @option{-D} 被解析为一个名字为空的定义而被静默忽略，而 @var{name} 被当作输入文件名，于是驱动程序以 @samp{c23cc: error: unsupported input file '@var{name}'} 失败，退出状态为 1。
+
+没有 @samp{=} 时，宏被定义为值 @code{1}。有 @samp{=} 时，@emph{第一个} @samp{=} 之后的文本就是定义，后续的 @samp{=} 字符属于定义本身，因此 @option{-D@var{name}=a=b} 把 @var{name} 定义为 @code{a=b}；空定义（@option{-D@var{name}=}）把 @var{name} 定义为空的替换列表。名字按原样使用：不做修剪，也不检查它是否是标识符。名字为空（@option{-D=@var{value}}）或不可用（例如 @option{-D3X=1}）的定义会被接受但永远无法引用，类函数形式的拼写（如 @option{-DF(@var{x})=1}）同样没有效果，因此类函数宏无法在命令行上定义。
+
+@var{definition} 的内容在使用前先做记号化，如同出现在翻译阶段 3 中一样：执行行拼接，注释替换为空白，字符串和字符字面量必须在实参内闭合（@file{C23/PP/Directive.lean}，@code{macroOfString}）。无法记号化的定义会被错误诊断拒绝（例如 @samp{:1:3: error: unterminated literal}）并以退出状态 1 结束。
+
+@item -U@var{name}
+@opindex U
+取消 @var{name} 的任何定义，无论是实现预定义的，还是先前的 @option{-D} 提供的（@file{C23/PP/Directive.lean}，@code{initialMacros}）。只接受连接拼写；写成两个实参的 @samp{-U @var{name}} 会把 @var{name} 当作输入文件名，像 @samp{-D @var{name}} 一样失败。取消一个未定义的名字会被静默接受。
+@end table
+
+每个输入文件使用的宏表按固定顺序构建（@file{C23/PP/Directive.lean} 中的 @code{initialMacros}）；相同的命令行定义会为每个输入文件安装：
+
+@enumerate
+@item
+首先安装预定义宏（@file{C23/PP/Types.lean} 中的 @code{predefinedMacros}；该列表在 @ref{Predefined Macros} 中有文档）。
+@item
+然后按命令行顺序安装 @option{-D} 定义。安装一个定义会替换之前安装的同名宏：后一个同名的 @option{-D} 获胜（@samp{-D@var{foo}=1 -D@var{foo}=2} 最终 @code{foo} 为 @code{2}），而 @option{-D} 一个预定义宏的名字会静默覆盖预定义值（@samp{-D__STDC__=0} 使 @code{__STDC__} 展开为 @code{0}），尽管源文件中同名 @code{#define} 会被诊断。
+@item
+命令行对四个动态内建宏 @code{__FILE__}、@code{__LINE__}、@code{__DATE__} 和 @code{__TIME__} 的定义会先安装，但这四个宏随后会作为动态内建宏再次安装，并在每次使用时动态替换（@ref{Predefined Macros}），因此对这些名字的 @option{-D} 没有效果。
+@item
+最后应用所有 @option{-U} 选项。因为这发生在所有定义之后，即使同名的 @option{-D} 在命令行上出现得更晚，@option{-U} 也会移除该宏：@samp{-U@var{foo} -D@var{foo}=1} 与 @samp{-D@var{foo}=1 -U@var{foo}} 都使 @code{foo} 保持未定义。@option{-U} 可以移除预定义宏；对四个动态内建宏没有可观察的效果。
+@end enumerate
+
+命令行定义也会算作 @code{#define} 良性重定义规则中的先前定义：之后对 @var{name} 的、替换列表相同的 @code{#define} 是静默的，而不同的则被诊断为 @samp{'@var{name}' macro redefined}，编译失败（@ref{Macro Expansion}）。
+
+以下选项来自其他 C 编译器的预处理器，@command{c23cc} 也实现了它们（@file{C23/Driver/Options.lean}，@code{parseArgs}；@file{C23/PP/Directive.lean}，@code{preprocessCore}）。
+
+@table @code
+@item -include @var{file}
+@itemx -imacros @var{file}
+@opindex include
+@opindex imacros
+在任何输入文件的第一行之前处理 @var{file}，如同它被 @code{#include "@var{file}"} 包含一样；该文件像 @code{"..."} 包含一样搜索（输入文件所在目录，然后是引号目录和系统目录）。使用 @option{-imacros} 时，@var{file} 中定义的宏生效，但其非指令记号被丢弃；使用 @option{-include} 时，这些记号成为输出的一部分。这两个选项可以重复使用，并按命令行顺序生效，因此 @option{-imacros @var{a} -include @var{b}} 先处理 @var{a}。找不到文件是错误（@samp{'@var{file}' file not found}），退出状态 1。
+
+@item -P
+@opindex P
+为兼容性而接受；没有效果，因为预处理输出本来就不包含行标记（@pxref{Preprocessor Output}）。
+
+@item -dM
+@itemx -dD
+@itemx -dI
+@opindex dM
+@opindex dD
+@opindex dI
+使用 @option{-E} 时，@option{-dM} 输出最终的宏表而不是预处理后的记号：每个宏一行 @code{#define}，按名字排序，类函数宏连同其形参列表一起显示。@option{-dD} 在输出中保留 @code{#define} 和 @code{#undef} 行（否则它们会被移除），@option{-dI} 保留 @code{#include} 行（它隐含 @option{-dD}，与 GCC 相同）。
+
+@item -undef
+@opindex undef
+不预定义实现相关和目标相关的宏；只有以 @code{__STDC} 为前缀的标准宏（@code{__STDC__}、@code{__STDC_VERSION__}、@code{__STDC_HOSTED__}）保留预定义。
+
+@item -H
+@opindex H
+把用到的每个头文件的名字打印到标准错误，采用 GCC 的格式：每层 @code{#include} 嵌套一个 @samp{.}，后跟一个空格和指令中书写的头文件名（@file{C23/PP/Directive.lean}，@code{PPConfig} 的字段 @code{showIncludes}）。
+@end table
+
+依赖生成选项按 GCC 的语义实现（@file{C23/Driver/Main.lean}，@code{compileC}）：
+
+依赖生成选项按 GCC 的语义实现（@file{C23/Driver/Main.lean}，@code{compileC}）：
+
+@table @code
+@item -M
+@itemx -MM
+不是编译，而是为每个输入文件写一条 make 规则：以目标文件名（@option{-o} 实参，或把扩展名替换为 @code{.o} 的输入名）作为目标，后跟输入文件以及它传递包含的每个头文件。@option{-MM} 省略系统头文件（在 @option{-isystem} 目录或 sysroot 中找到的头文件）。规则写到标准输出，或写到 @option{-MF} 指定的文件。
+
+@item -MD
+@itemx -MMD
+与 @option{-M} / @option{-MM} 类似，但编译正常进行，规则在编译的同时写入一个 @file{.d} 文件：该文件是 @option{-MF} 指定的文件，或者是把扩展名替换为 @code{.d} 的 @option{-o} 文件名。
+
+@item -MF @var{file}
+@itemx -MT @var{target}
+@itemx -MQ @var{target}
+@itemx -MP
+@itemx -MG
+@option{-MF @var{file}} 指定依赖输出文件（与 @option{-M} / @option{-MM} 一起使用时取代标准输出）。@option{-MT @var{target}} 替换默认目标；实参按空白切分，因此 @option{-MT '@var{a} @var{b}'} 指定两个目标。@option{-MQ @var{target}} 把整个实参作为一个目标，并为 make 加引号（@code{$} 加倍，@code{#}、空格和制表符用反斜杠转义），因此 @option{-MQ '@var{a} @var{b}'} 生成单个目标 @code{@var{a}\ @var{b}}。@option{-MP} 为除主文件之外的每个依赖添加一个伪目标（@code{@var{dep}:}）。@option{-MG} 把找不到的头文件当作生成的文件：它被记录为依赖（按 @code{#include} 中的写法）而不是错误，预处理继续进行。
+
+@item -Wp,-MD,@var{file}
+@itemx -Wp,-MMD,@var{file}
+GCC 自己的驱动会自行处理的那两种透传拼写被识别，行为如同带 @option{-MF @var{file}} 的 @option{-MD} / @option{-MMD}。任何其他 @option{-Wp,@var{preargs}} 实参仍被接受但不传给预处理器；驱动程序报告 @samp{c23cc: warning: pass-through option '@var{option}' is not supported and was ignored}，因此 @option{-Wp,-D@var{foo}=1} 不会定义 @code{foo}。
+@end table

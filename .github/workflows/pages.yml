@@ -1,0 +1,45 @@
+name: manual
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y texinfo groff
+      - name: Build HTML manuals and man pages
+        run: |
+          set -eu
+          makeinfo --html -o site doc/c23.texi
+          mkdir -p site/man
+          for m in doc/*.1; do groff -mandoc -Thtml "$m" > "site/man/$(basename "$m").html"; done
+          if [ -f doc/zh_CN/c23.texi ]; then
+            makeinfo --html -o site/zh_CN doc/zh_CN/c23.texi
+            mkdir -p site/zh_CN/man
+            for m in doc/zh_CN/*.1; do
+              [ -f "$m" ] || continue
+              groff -k -mandoc -Thtml "$m" > "site/zh_CN/man/$(basename "$m").html"
+            done
+          fi
+          touch site/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

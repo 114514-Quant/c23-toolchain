@@ -1,0 +1,6 @@
+i8: -56 ovf=1
+u8: 4 ovf=1
+i16: 24464 ovf=1
+i64: -15 ovf=0
+evals=2 r=42
+wrapped=1 u=3

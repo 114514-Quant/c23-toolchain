@@ -1,0 +1,256 @@
+@c doc/libc-threads.texi -- Threads.
+@node Threads
+@chapter Threads
+@cindex threads
+@cindex @code{<pthread.h>}
+@cindex thread control block
+
+The header @code{<pthread.h>} declares the POSIX-style threading interface
+provided by the C library.  The implementation lives in
+@file{libc/src/thread/core/} (portable logic), @file{libc/arch/x86_64/tls.s}
+(thread pointer access) and @file{libc/arch/x86_64/clone.s} (thread
+creation and teardown).  Threads share the whole address space; each
+thread carries a @dfn{thread control block} (TCB) that also serves as its
+TLS block anchor.
+
+@menu
+* Thread Basics::          @code{pthread_self}, @code{pthread_equal}, @code{__c23_gettid}
+* Thread Creation::        @code{pthread_create}, @code{pthread_join}, @code{pthread_detach}
+* Thread Termination::     @code{pthread_exit} and process exit
+* Thread Attributes::      @code{pthread_attr_*}
+* Thread-Specific Data::   @code{pthread_key_*}, @code{pthread_getspecific}
+* Once-Only Initialization::  @code{pthread_once}
+* Scheduling Yield::       @code{sched_yield}
+* TLS ABI::                Layout of the TLS block and the TCB
+* Thread Limitations::     Unimplemented facilities
+@end menu
+
+@node Thread Basics
+@section Thread Basics
+@cindex @code{pthread_self}
+@cindex @code{__c23_gettid}
+
+@deftypefun pthread_t pthread_self (void)
+Returns the handle of the calling thread.  The handle is the address of
+the thread's TCB, so it is unique among @emph{live} threads; after a
+thread has been joined and its stack unmapped, a later thread may reuse
+the same address.
+@end deftypefun
+
+@deftypefun int pthread_equal (pthread_t @var{t1}, pthread_t @var{t2})
+Returns nonzero if @var{t1} and @var{t2} refer to the same thread.
+@end deftypefun
+
+@deftypefun int __c23_gettid (void)
+Returns the kernel thread id (the @code{tid} the kernel assigned) of the
+calling thread.  The main thread's id is the process id.
+@end deftypefun
+
+@deftypefun volatile int __c23_threads_started
+A counter of threads that have been started in the process besides
+the main thread.  It is intended for diagnostics and is not part of
+POSIX.
+@end deftypefun
+
+@node Thread Creation
+@section Thread Creation
+@cindex thread creation
+@cindex @code{pthread_create}
+
+@deftypefun int pthread_create (pthread_t *restrict @var{thread}, const pthread_attr_t *restrict @var{attr}, void *(*@var{start})(void *), void *restrict @var{arg})
+Starts a new thread running @code{@var{start}(@var{arg})}.  On success it
+stores the new thread's handle in @code{*@var{thread}} and returns 0; on
+failure it returns an error number and the contents of
+@code{*@var{thread}} are undefined: @code{ENOMEM} when the stack/TLS/TCB
+region cannot be mapped, @code{EAGAIN} when the thread itself cannot be
+created (for example at the system thread limit).
+
+The new thread's stack and TLS block are carved out of one anonymous
+@code{mmap} region, laid out as stack (lowest addresses), TLS block
+(copied from the @code{PT_TLS} image and zero-extended to
+@code{p_memsz}), and the TCB (highest addresses).  The default stack
+size is 2 MiB; @code{pthread_attr_setstacksize} selects another size,
+with @code{PTHREAD_STACK_MIN} as the lower bound.  New threads are
+joinable unless @var{attr} says otherwise.
+@end deftypefun
+
+@deftypefun int pthread_join (pthread_t @var{thread}, void **@var{retval})
+Waits for @var{thread} to terminate and stores its return value in
+@code{*@var{retval}} when @var{retval} is not null.  The wait is a futex
+sleep on the target's @code{tid} field, which the kernel clears
+(@code{CLONE_CHILD_CLEARTID}) at thread exit.  After the join the
+thread's stack and TCB are unmapped, so the handle becomes invalid.
+Joining the calling thread returns @code{EDEADLK}; joining a detached
+thread returns @code{EINVAL}; a null handle returns @code{ESRCH}.  A
+handle that was already joined is invalid: the thread's region was
+unmapped by the first join, so using it again is undefined.
+@end deftypefun
+
+@deftypefun int pthread_detach (pthread_t @var{thread})
+Marks @var{thread} as detached.  A detached thread releases its entire
+region (stack, TLS, TCB) as soon as it exits, so its handle must not be
+joined or used again afterwards.
+@end deftypefun
+
+@node Thread Termination
+@section Thread Termination
+@cindex thread termination
+@cindex @code{pthread_exit}
+
+@deftypefun void pthread_exit (void *@var{retval})
+Terminates the calling thread.  First the thread-specific-data
+destructors are run: up to @code{PTHREAD_DESTRUCTOR_ITERATIONS} rounds,
+in each round every set value whose key has a destructor is passed to it
+and the slot is cleared, until no destructor-eligible value remains.
+@var{retval} then becomes the thread's join value; it is @emph{not} the
+process exit status.  The process exits with status 0 when the @emph{last}
+thread terminates: the thread that takes the live-thread count to 0 calls
+@code{exit(0)}, so @code{atexit} handlers run and stdio is flushed.  If
+the main thread calls @code{pthread_exit} while other threads are still
+running, only the main thread ends; the other threads keep running and
+the main stack stays mapped.
+@end deftypefun
+
+Returning from the start function is equivalent to calling
+@code{pthread_exit} with the return value.  When the @emph{main} thread
+returns from @code{main} the process exits normally with the return
+value of @code{main}; @code{atexit}
+handlers run in that path.
+
+@node Thread Attributes
+@section Thread Attributes
+@cindex thread attributes
+
+A @code{pthread_attr_t} is an opaque object; the library views it as an
+array of seven @code{long} words.  @code{pthread_attr_init} sets the
+defaults (joinable, default stack size), @code{pthread_attr_destroy} is
+a no-op, and the object may be reused after either.
+
+@deftypefun int pthread_attr_setstacksize (pthread_attr_t *@var{attr}, size_t @var{stacksize})
+Sets the stack size used by threads created with @var{attr}.  Sizes
+below @code{PTHREAD_STACK_MIN} are rejected with @code{EINVAL}.
+@end deftypefun
+
+@deftypefun int pthread_attr_getstacksize (const pthread_attr_t *restrict @var{attr}, size_t *restrict @var{stacksize})
+Stores the configured stack size in @code{*@var{stacksize}}; 0 means the
+default.
+@end deftypefun
+
+@deftypefun int pthread_attr_setdetachstate (pthread_attr_t *@var{attr}, int @var{detachstate})
+Selects @code{PTHREAD_CREATE_JOINABLE} (the default) or
+@code{PTHREAD_CREATE_DETACHED}; anything else is @code{EINVAL}.
+@end deftypefun
+
+@deftypefun int pthread_attr_getdetachstate (const pthread_attr_t *restrict @var{attr}, int *restrict @var{detachstate})
+Stores the current detach state.
+@end deftypefun
+
+@node Thread-Specific Data
+@section Thread-Specific Data
+@cindex thread-specific data
+@cindex @code{pthread_key_create}
+
+@deftypefun int pthread_key_create (pthread_key_t *@var{key}, void (*@var{destructor})(void *))
+Allocates a key from a table of @code{PTHREAD_KEYS_MAX} slots and
+returns 0, or @code{EAGAIN} when the table is full.  The destructor is
+invoked at thread exit as described under @code{pthread_exit}.
+@end deftypefun
+
+@deftypefun int pthread_key_delete (pthread_key_t @var{key})
+Frees a key.  It does not run destructors and does not touch per-thread
+values.  Deleting a dead or out-of-range key returns @code{EINVAL}.
+@end deftypefun
+
+@deftypefun int pthread_setspecific (pthread_key_t @var{key}, const void *@var{value})
+Associates @var{value} with @var{key} in the calling thread.  Using a
+deleted key returns @code{EINVAL}.
+@end deftypefun
+
+@deftypefun void *pthread_getspecific (pthread_key_t @var{key})
+Returns the calling thread's value for @var{key}, or null if none was
+set.
+@end deftypefun
+
+Values live in the thread's TCB, so lookup needs no lock; the key table
+itself is protected by a futex-based spin lock built from the internal
+atomic primitives.
+
+@node Once-Only Initialization
+@section Once-Only Initialization
+@cindex once-only initialization
+@cindex @code{pthread_once}
+
+@deftypefun int pthread_once (pthread_once_t *@var{once_control}, void (*@var{init_routine})(void))
+Calls @var{init_routine} exactly once for the given
+@code{pthread_once_t}, even under concurrent calls from several threads.
+The control object is a small state machine (not started / running /
+done); late arrivals sleep on a futex while the initialization runs.
+Always returns 0.
+@end deftypefun
+
+@node Scheduling Yield
+@section Scheduling Yield
+@cindex scheduling, yielding the processor
+
+@deftypefun int sched_yield (void)
+Yields the processor to another runnable thread via the
+@code{sched_yield} system call; returns 0 on success and @code{-1} with
+@code{errno} set on failure.
+@end deftypefun
+
+@node TLS ABI
+@section TLS ABI
+@cindex TLS, thread-local storage
+@cindex thread pointer
+
+The TLS model is the traditional @code{fs}-based x86-64 layout: the
+thread pointer (accessible as @code{%fs:0}) points at the TCB, and the
+TLS block sits @emph{below} it (negative offsets from the thread
+pointer), matching the @code{TLS_DTV_AT_TP} variant of the ABI used by
+@file{libc/src/internal/thread.h}.
+
+@itemize @bullet
+@item
+At startup @code{__libc_start_main} (@file{libc/src/process/start.c})
+walks the auxiliary vector for @code{AT_PHDR}/@code{AT_PHENT}/@code{AT_PHNUM},
+finds the @code{PT_TLS} program header and records the TLS image
+address, file size, memory size and alignment in
+@code{__c23_tls_image}/@code{__c23_tls_filesz}/@code{__c23_tls_memsz}/@code{__c23_tls_align}.
+@item
+The main thread's block is one @code{mmap} of TLS block plus
+@code{PTHREAD_TCB_SIZE}; the TCB is placed at the top and its first word
+holds its own address.  The @code{PT_TLS} image is copied in and the
+rest zeroed, the @code{tid} is obtained with
+@code{set_tid_address}, and the thread pointer is installed with
+@code{arch_prctl(ARCH_SET_FS)}.
+@item
+@code{pthread_create} builds the same layout for each new thread and
+passes the TCB address to @code{clone} with @code{CLONE_SETTLS}.
+@end itemize
+
+Language-level thread-local storage builds on this layout: a
+@code{thread_local} (or @code{__thread}) variable lives in the
+@code{PT_TLS} segment, so the main thread and every @code{pthread_create}
+thread each see their own copy, initialized from the segment image.
+
+The linker-side symbols @code{__init_array_start}/@code{__init_array_end}
+and @code{__fini_array_start}/@code{__fini_array_end} are declared weak
+in @file{libc/arch/x86_64/crt1.s}; until the linker provides strong
+definitions the ranges are empty, so @code{.init_array} constructors do
+not run and no @code{.fini_array} runner is registered.
+
+@node Thread Limitations
+@section Thread Limitations
+@cindex threads, limitations
+
+@itemize @bullet
+@item
+@code{pthread_detach} racing with thread exit can leak the thread's
+region instead of unmapping it; the handle must not be used after
+detaching an exiting thread.
+@item
+Stack-address attributes (@code{pthread_attr_getstack} and friends),
+per-thread signal masks and cancellation (@code{pthread_cancel}) are
+not implemented.
+@end itemize
+

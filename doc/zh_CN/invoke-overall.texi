@@ -1,0 +1,221 @@
+@c doc/zh_CN/invoke-overall.texi —— 中文版，译自 doc/invoke-overall.texi
+@node Overall Options
+@section 总体选项
+@cindex 总体选项
+@cindex 编译阶段，控制
+@cindex 输入文件
+
+这里描述的选项从整体上控制 @command{c23cc} 对输入文件做什么：编译进行到哪一步，输出写到哪里。@command{c23cc} 的调用形式为
+
+@smallexample
+c23cc [@option{option}]@dots{} @var{file}@dots{}
+@end smallexample
+
+@noindent
+每个 @var{file} 都是一个输入文件名；每个以 @samp{-} 开头的实参都被解析为选项（@file{C23/Driver/Options.lean}，@code{parseArgs}）。输入文件的后缀决定其含义（@ref{Input File Types}）；@option{-x @var{language}} 选项（@ref{x Options}）可以覆盖它。
+
+整个工具链在单个进程中运行。预处理、解析、语义分析、降级为中间表示、优化、代码生成、汇编和链接全部由 @command{c23cc} 本身完成，它从不执行另一个程序（@file{C23/Driver/Main.lean}）。因此下面的模式选项并不在多个独立的驱动程序之间做选择；它们只选择流水线在哪里停止、写出什么。当 @option{-E}、@option{-S} 和 @option{-c} 中的多个出现在同一条命令行上时，最后一个生效：@command{c23cc -E -S -c t.c} 把 @file{t.c} 编译为目标文件，而 @command{c23cc -S -E t.c} 写出预处理后的输出。
+
+@menu
+* Input File Types::
+* Output File Names::
+* Exit Status::
+* Unsupported Overall Options::
+@end menu
+
+@node Input File Types
+@subsection 输入文件类型
+@cindex 输入文件类型
+@cindex 文件名后缀
+@cindex 汇编输入，不预处理
+
+@table @code
+@item @var{file}.c
+C 源代码。该文件被预处理、解析、语义分析、降级为中间表示（每次编译都会对中间表示做验证）、优化，并翻译为汇编（@file{C23/Driver/Main.lean}，@code{compileC}）。
+
+@item @var{file}.s
+汇编语言。该文件被直接汇编；它@emph{不会}被预处理。没有 @code{.S} 后缀：汇编文件从不经过预处理器，因此不存在“预处理汇编”输入类型。
+
+@item @var{file}.o
+目标文件。仅在链接时接受；在 @option{-c}、@option{-S} 或 @option{-E} 下它是错误（@ref{Output File Names}）。
+
+@item @var{file}.a
+归档（静态库）。与 @code{.o} 一样，仅在链接时接受。
+@end table
+
+任何其他后缀都会被拒绝：
+
+@smallexample
+c23cc: error: unsupported input file 't.txt'
+@end smallexample
+
+@noindent
+退出状态为 1。这包括 GCC 接受但本实现不接受的后缀，例如 @code{.S} 或 @code{.i}。
+
+单独一个 @samp{-}（标准输入）也不接受：以 @samp{-} 开头的实参被解析为选项，因此 @samp{-} 作为未知选项被拒绝（@ref{Unsupported Overall Options}）。@option{-x} 选项（@ref{x Options}）可以覆盖后缀。
+
+如果指定的输入文件不存在，失败将作为未捕获异常而不是诊断报告：
+
+@smallexample
+uncaught exception: no such file or directory (error code: 2)
+  file: missing.c
+@end smallexample
+
+@table @code
+@item -c
+@opindex c
+@cindex 编译而不链接
+编译并汇编输入，但不链接。每个 C 源输入产出一个目标文件，命名方式见 @ref{Output File Names}；汇编输入同样被汇编为目标文件。链接阶段被完全跳过，因此 @code{.o} 和 @code{.a} 输入会被作为错误拒绝（@ref{Output File Names}），而不是被使用。
+
+@item -E
+@opindex E
+@cindex 仅预处理
+仅预处理。每个 C 源输入的预处理记号流被写出；不执行编译、汇编和链接。输出保留源文件的逻辑行结构：每个逻辑源行对应一行输出，记号之间在需要处以单个空格分隔（@file{C23/PP/Print.lean}，@code{printTokens}）。不发出行号标记。注释被删除，宏被展开。另见 @ref{Preprocessor Output}。@option{-E} 只影响 @code{.c} 输入；与 @option{-E} 一起给出的 @code{.s} 输入仍会被汇编，并且由于不执行链接，所得目标被丢弃而不写出任何输出。
+
+@item -S
+@opindex S
+@cindex 生成汇编输出
+在代码生成之后停止，写出汇编语言输出，每个输入一个 @code{.s} 文件，命名方式见 @ref{Output File Names}。不执行汇编和链接。@code{.s} 输入与 @option{-S} 一起给出时被逐字复制到 @code{.s} 输出；如果输入名为 @file{t.s}，输出同名，因此该文件被以相同内容原地重写。
+
+@item -fsyntax-only
+@opindex fsyntax-only
+
+@anchor{x Options}
+@item -x @var{language}
+@itemx -x none
+@opindex x
+指定后续输入文件的语言：@option{-x c} 把后面的每个输入都当作 C 源代码（无论其后缀是什么），@option{-x assembler} 当作汇编，@option{-x none} 结束覆盖，使后续输入重新按后缀分类。与 GCC 不同，该覆盖适用于本次调用的@emph{所有}输入文件，而不仅是该选项之后的文件：驱动记录最后一个 @option{-x} 实参并把它应用于每个输入（@file{C23/Driver/Options.lean}，字段 @code{xLang}）。接受的语言是 @samp{c}、@samp{none} 和 @samp{assembler}；其他任何实参都会被拒绝，报 @samp{c23cc: error: language '@var{lang}' not recognized (supported: c, none, assembler)}。
+
+@item -save-temps
+@opindex save-temps
+@cindex 中间文件，保留
+保留编译的中间文件：预处理输出写到输出名（后缀替换为 @code{.i}），汇编写到输出名（后缀替换为 @code{.s}），两者都位于 @option{-o} 输出旁边（未给出 @option{-o} 时在当前工作目录）。编译随后正常进行，因此最终也会产出 @code{.o} 或可执行文件。与 GCC 不同，中间文件以@emph{输出}文件命名，而不是以输入文件命名：@command{c23cc -c -o build/out.o -save-temps t.c} 写出 @file{build/out.i} 和 @file{build/out.s}。
+
+@item -pipe
+@opindex pipe
+为 GCC 兼容性而接受；它没有效果，因为工具链本来就在单个进程中运行，各阶段之间从不写临时文件。
+
+在语义分析之后停止。不产出任何输出文件；唯一的输出是标准错误上的诊断，包括警告，其打印方式与完整编译完全相同（@ref{Warning Options}）。
+
+@item -o @var{file}
+@opindex o
+@cindex 输出文件，指定
+把输出写到 @var{file}。该名称按原样使用，无论本次调用产出什么输出：@option{-c} 时的目标文件、@option{-S} 时的汇编文件、@option{-E} 时的预处理输出，以及链接时的可执行文件。@option{-o} 后面必须以单独实参的形式跟 @var{file}；作为最后一个命令行实参的 @option{-o} 会被作为未知选项拒绝。如果多次给出 @option{-o}，最后一个生效。@option{-o} 与 @option{-c}、@option{-S} 或 @option{-E} 以及多个输入文件一起使用是错误（@ref{Output File Names}）。
+
+@item -v
+@opindex v
+@cindex 详细输出
+在编译之前把进度信息打印到标准错误：正在使用的 sysroot，形式为
+
+@smallexample
+c23cc: sysroot: @var{directory}
+@end smallexample
+
+@noindent
+或在找不到 sysroot 时为 @samp{c23cc: sysroot: <none>}。警告和错误无论是否给出 @option{-v} 都会打印（@ref{Warning Options}）；@option{-v} 只增加 sysroot 这一行。sysroot 的搜索顺序见 @ref{Directory Options} 和 @ref{Environment Variables}。
+
+@item --version
+@opindex version
+@cindex 版本信息
+把版本信息打印到标准输出并以状态 0 退出：
+
+@smallexample
+c23cc (lean-c23) 0.1
+There is NO WARRANTY, to the extent permitted by law.
+@end smallexample
+
+@noindent
+第一行是 @samp{@var{program} (@var{package}) @var{version}}，即 GNU 编码标准（@option{--version} 一节）要求的形式；最后一行是它要求的担保免责声明。不打印版权行或许可声明：仓库没有写明版权持有者或许可证，因此不虚构它们的文本（@file{C23/Driver/Options.lean}，@code{versionText}）。
+
+不需要输入文件；如果给出了输入文件，它们被忽略。@option{--version} 优先于所有其他有实际效果的选项：命令行解析最先发生，因此命令行上任何位置的未知选项仍会被拒绝，但 @option{--version} 在检查任何输入文件之前、在找到 sysroot 之前、在任何输入被编译或链接之前被检查（@file{C23/Driver/Main.lean}）。
+
+@item --help
+@opindex help
+@cindex 帮助，用法摘要
+把用法摘要打印到标准输出并以状态 0 退出。摘要以 @samp{Usage: c23cc [options] file...} 开头，按类别列出选项，顺序与本手册的选项类别一致（总体、C 方言、警告、优化与代码生成、预处理器与目录、链接器），并以缺陷报告地址结尾：
+
+@smallexample
+Report bugs to: https://github.com/114514-Quant/c23-toolchain/issues
+@end smallexample
+
+@noindent
+与 @option{--version} 一样，不需要输入文件，也不编译任何输入。@option{--help} 是一个立即选项：它在命令行解析之前就被处理，因此即使在同时含有未识别选项的命令行上也能工作（@file{C23/Driver/Main.lean}）。
+@end table
+
+@node Output File Names
+@subsection 输出文件名
+@cindex 输出文件名
+@cindex a.out
+
+输出文件名的选择如下（@file{C23/Driver/Main.lean}，@code{outputFor}）：
+
+@itemize @bullet
+@item
+如果给出 @option{-o @var{file}}，@var{file} 按原样用作本次调用的输出。
+
+@item
+在 @option{-c} 下，输出是输入文件的基名、后缀替换为 @code{.o}，写在当前工作目录，而不是输入文件所在目录：@command{c23cc -c sub/deep.c} 写出 @file{deep.o}。
+
+@item
+在 @option{-S} 下，输出是文件基名、后缀替换为 @code{.s}。
+
+@item
+在 @option{-E} 下，除非给出 @option{-o}，输出写到标准输出。
+
+@item
+链接时，除非给出 @option{-o @var{file}}，可执行文件写到 @file{a.out}。
+@end itemize
+
+@option{-c}、@option{-S} 或 @option{-E} 与多个输入文件以及 @option{-o} 一起使用是错误：
+
+@smallexample
+c23cc: error: cannot specify -o with -c, -S or -E and multiple source files
+@end smallexample
+
+@noindent
+有多个输入且没有 @option{-o} 时，每个输入产出自己的输出文件：@command{c23cc -c t.c t2.c} 写出 @file{t.o} 和 @file{t2.o}。有 @option{-E} 且没有 @option{-o} 时，所有输入的预处理输出按输入顺序写到标准输出。
+
+@option{-o} 选项后面必须以单独实参的形式跟文件名；作为最后一个命令行实参的 @option{-o} 被作为未知选项拒绝。如果多次给出 @option{-o}，最后一个生效。
+
+目标文件和归档输入在不执行链接时总是被拒绝：
+
+@smallexample
+c23cc: error: linker input file 't.o' unused because linking not done
+@end smallexample
+
+@noindent
+这是错误而不是警告，对 @option{-c}、@option{-S} 和 @option{-E} 一视同仁。
+
+@node Exit Status
+@subsection 退出状态
+@cindex 退出状态
+
+@command{c23cc} 在请求的操作成功完成时以状态 0 退出，否则以状态 1 退出。失败包括未知选项、没有输入文件、不受支持的输入文件、非链接模式下的链接器输入，以及编译期间发出的任何诊断。诊断以如下形式写到标准错误
+
+@smallexample
+@var{file}:@var{line}:@var{column}: error: @var{message}
+@end smallexample
+
+@noindent
+例如
+
+@smallexample
+e.c:1:24: error: use of undeclared identifier 'undeclared_fn'
+@end smallexample
+
+缺失的输入文件不作为诊断报告；它以未捕获异常和退出状态 1 失败（@ref{Input File Types}）。
+
+@node Unsupported Overall Options
+@subsection 不支持的总体选项
+@cindex 不支持的选项
+
+每个以 @samp{-} 开头且不被识别的实参都作为未知选项被拒绝，例如 @option{-Zfoo}：
+
+@smallexample
+c23cc: error: unknown option '-Zfoo'
+@end smallexample
+
+@noindent
+退出状态为 1（@ref{Exit Status}）。错误不打印用法摘要；用法摘要是 @option{--help} 打印的内容（@ref{Overall Options}）。
+
+本实现为 GCC 兼容性而接受但未实现的选项从不被静默忽略：未知的 @option{-W@var{name}} 产生一条 @samp{unknown warning option} 警告，未知的 @option{-f} 或 @option{-m} 选项产生一条 @samp{unrecognized command-line option} 警告；然后编译继续进行（@ref{Warning Options}）。有几个选项被接受且无警告地不做任何事，因为它们描述的是唯一受支持的配置：@option{-static}、@option{-pthread}、@option{-m64} 和 @option{-march=x86-64}（带 @option{-v2}、@option{-v3} 和 @option{-v4} 后缀）。本实现@emph{已}实现的方言、警告和优化选项在覆盖其类别的各节中描述；见 @ref{C Dialect Options}、@ref{Warning Options}、@ref{Optimize Options} 和 @ref{Code Gen Options}。

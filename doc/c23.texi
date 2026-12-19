@@ -1,0 +1,168 @@
+\input texinfo  @c -*-texinfo-*-
+@c doc/c23.texi -- master file (owned by DOC-INTEGRATE)
+@comment %**start of header
+@setfilename c23.info
+@documentencoding UTF-8
+@documentlanguage en
+@settitle Using the lean-c23 C23 Toolchain
+@comment %**end of header
+
+@c Separate index for command-line options (GCC style).
+@defcodeindex op
+
+@copying
+This manual documents lean-c23, a self-contained C23 toolchain for x86_64
+Linux written in Lean 4.  The toolchain consists of the compiler driver
+@command{c23cc} (preprocessor, compiler, assembler and linker), the
+archiver @command{c23ar}, a C library and the standard headers; programs
+it produces depend only on Linux system calls.
+
+Published by the lean-c23 project.
+@end copying
+
+@dircategory Software development
+@direntry
+* c23: (c23).                  Using the lean-c23 C23 toolchain.
+@end direntry
+
+@titlepage
+@title Using the lean-c23 C23 Toolchain
+@page
+@vskip 0pt plus 1filll
+@insertcopying
+@end titlepage
+@contents
+
+@ifnottex
+@node Top
+@top Using the lean-c23 C23 Toolchain
+
+This manual describes how to use the lean-c23 C23 toolchain: the
+compiler driver @command{c23cc}, the archiver @command{c23ar}, the C
+library and the standard headers, and the x86-64 Linux target they
+produce code for.
+
+@menu
+* Overview::
+* Getting Started::
+* Standards::
+* Invoking c23cc::
+* Warning Options for Format Strings::
+* Invoking c23ar::
+* C Implementation-Defined Behavior::
+* Preprocessor::
+* C Extensions::
+* Inline Asm::
+* Ext Attributes::
+* C Library::
+* Atomic Operations::
+* Threads::
+* Thread Synchronization::
+* Bounds-Checking Interfaces::
+* Annex K Input/Output and Other Functions::
+* POSIX Extensions::
+* POSIX Unistd::
+* POSIX File Status and Directories::
+* POSIX Process and Signal Extensions::
+* POSIX Time Extensions::
+* POSIX Supplementary Interfaces::
+* x86-64 Linux Target::
+* The Assembler::
+* The Linker::
+* Known Limitations::
+* Reporting Bugs::
+* Option Index::
+* Concept Index::
+@end menu
+@end ifnottex
+
+@include overview.texi
+@include quickstart.texi
+@include standards.texi
+@include c23-features.texi
+@include invoke.texi
+@include invoke-overall.texi
+@include invoke-dialect.texi
+@include invoke-diagnostics.texi
+@include invoke-warning.texi
+@include invoke-debug.texi
+@include invoke-optimize.texi
+@include invoke-preprocessor.texi
+@include invoke-assembler.texi
+@include invoke-link.texi
+@include invoke-directory.texi
+@include invoke-codegen.texi
+@include invoke-developer.texi
+@include invoke-machine.texi
+@include invoke-env.texi
+@include invoke-warning-format.texi
+@include c23ar.texi
+@include impl.texi
+@include impl-translation.texi
+@include impl-environment.texi
+@include impl-identifiers.texi
+@include impl-characters.texi
+@include impl-integers.texi
+@include impl-floating.texi
+@include impl-arrays.texi
+@include impl-hints.texi
+@include impl-structs.texi
+@include impl-qualifiers.texi
+@include impl-preprocessing.texi
+@include impl-library.texi
+@include impl-library-stdio.texi
+@include impl-library-util.texi
+@include impl-architecture.texi
+@include impl-locale.texi
+@include pp.texi
+@include pp-macros.texi
+@include extensions.texi
+@include ext-asm.texi
+@include ext-attributes.texi
+@include libc.texi
+@include libc-basic.texi
+@include libc-fenv-signal.texi
+@include libc-ctype-locale.texi
+@include libc-math-exact.texi
+@include libc-math-explog.texi
+@include libc-math-trig.texi
+@include libc-misc.texi
+@include libc-stdio.texi
+@include libc-printf.texi
+@include libc-scanf.texi
+@include libc-conv.texi
+@include libc-stdlib.texi
+@include libc-string.texi
+@include libc-time.texi
+@include libc-wchar.texi
+@include libc-atomic.texi
+@include libc-threads.texi
+@include libc-threads-sync.texi
+@include libc-annexk.texi
+@include libc-annexk-io.texi
+@include libc-posix-stdio.texi
+@include libc-posix-unistd.texi
+@include libc-posix-fs.texi
+@include libc-posix-proc.texi
+@include libc-posix-time.texi
+@include libc-posix-extra.texi
+@include target.texi
+@include target-abi.texi
+@include target-syscall.texi
+@include asm.texi
+@include asm-insns.texi
+@include link.texi
+@include limitations.texi
+@include bugs.texi
+
+@node Option Index
+@unnumbered Option Index
+
+@printindex op
+
+@node Concept Index
+@unnumbered Concept Index
+
+@printindex cp
+
+@bye

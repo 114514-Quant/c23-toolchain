@@ -1,0 +1,25 @@
+day 1: ada#1 deposit 200: 100 -> 300
+day 2: ada#1 withdraw 30: 300 -> 270
+day 3: ada#1 fee 5: 270 -> 265
+day 4: ada#1 withdraw 500: 265 -> 265 (declined)
+day 4: bo#2 deposit 75: 50 -> 125
+day 5: bo#2 interest 0: 125 -> 131
+day 6: cyd#3 deposit 10: 0 -> 10
+day 7: cyd#3 withdraw 15: 10 -> 10 (declined)
+== accounts ==
+ada#1 balance=265 tx=3 declined=1 deposits=1 fees=1 interest=0 largest_deposit=200
+bo#2 balance=131 tx=2 declined=0 deposits=1 fees=0 interest=1 largest_deposit=75
+cyd#3 balance=10 tx=1 declined=1 deposits=1 fees=0 interest=0 largest_deposit=10
+== ranking ==
+  1. ada 265
+  2. bo 131
+  3. cyd 10
+== chronology ==
+  day 1 #101 deposit 200
+  day 2 #102 withdraw 30
+  day 3 #103 fee 5
+  day 4 #104 withdraw 500 x
+  day 4 #105 deposit 75
+  day 5 #106 interest 0
+  day 6 #107 deposit 10
+  day 7 #108 withdraw 15 x

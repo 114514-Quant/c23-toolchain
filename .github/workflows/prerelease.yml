@@ -1,0 +1,154 @@
+name: prerelease
+# Builds the complete toolchain from main and publishes it as a GitHub prerelease. Only the newest
+# prerelease is kept: after a successful publish every other prerelease and its tag are deleted.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: prerelease
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Name this build
+        run: |
+          stamp=$(date -u +%Y%m%d-%H%M)
+          echo "TAG=build-$stamp-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          echo "PKG=c23-toolchain-$stamp-${GITHUB_SHA::7}-x86_64-linux" >> "$GITHUB_ENV"
+      - name: Install elan (the Lean version comes from lean-toolchain)
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o "$RUNNER_TEMP/elan-init.sh"
+          sh "$RUNNER_TEMP/elan-init.sh" -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - run: sudo apt-get update && sudo apt-get install -y texinfo
+      - uses: actions/cache@v4
+        with:
+          path: .lake
+          key: lake-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json') }}-${{ hashFiles('**/*.lean') }}
+          restore-keys: |
+            lake-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json') }}-
+      - name: Build c23cc, c23ar and c23-objdump
+        run: lake build c23cc c23ar c23-objdump
+      - name: Build the C library with c23cc
+        run: python3 scripts/build_libc.py --cc c23cc | tee libc-build.json
+      - name: Package
+        run: |
+          set -eu
+          d="dist/$PKG"
+          rm -rf dist
+          mkdir -p "$d/bin" "$d/libexec/c23" "$d/share/man/man1" "$d/share/info"
+          install -m 755 .lake/build/bin/c23cc "$d/libexec/c23/c23cc"
+          install -m 755 .lake/build/bin/c23ar .lake/build/bin/c23-objdump "$d/bin/"
+          cp -a build/sysroot "$d/sysroot"
+          cat > "$d/bin/c23cc" <<'SH'
+          #!/bin/sh
+          # c23cc launcher: use the bundled sysroot unless C23_SYSROOT is set (an explicit --sysroot= still wins).
+          self=$(readlink -f -- "$0" 2>/dev/null || printf '%s' "$0")
+          prefix=$(dirname -- "$(dirname -- "$self")")
+          if [ -z "${C23_SYSROOT+set}" ]; then C23_SYSROOT=$prefix/sysroot; export C23_SYSROOT; fi
+          exec "$prefix/libexec/c23/c23cc" "$@"
+          SH
+          chmod 755 "$d/bin/c23cc"
+          cp doc/*.1 "$d/share/man/man1/"
+          makeinfo --no-split -o "$d/share/info/c23.info" doc/c23.texi || echo "::warning::info manual (en) did not build"
+          if [ -f doc/zh_CN/c23.texi ]; then
+            mkdir -p "$d/share/man/zh_CN/man1"
+            for m in doc/zh_CN/*.1; do [ -f "$m" ] && cp "$m" "$d/share/man/zh_CN/man1/"; done
+            makeinfo --no-split -o "$d/share/info/c23.zh_CN.info" doc/zh_CN/c23.texi || echo "::warning::info manual (zh_CN) did not build"
+          fi
+          {
+            echo "c23-toolchain prerelease build for x86_64 Linux"
+            echo
+            echo "Source: $(git log -1 --format=%s)"
+            echo "Public commit: $GITHUB_SHA   Built: $(date -u '+%F %H:%M UTC')   Lean: $(cat lean-toolchain)"
+            echo
+            echo "Usage:"
+            echo "  export PATH=\"\$PWD/$PKG/bin:\$PATH\""
+            echo "  c23cc -O1 hello.c -o hello && ./hello"
+            echo
+            echo "Layout:"
+            echo "  bin/c23cc            launcher (sets C23_SYSROOT to ../sysroot unless already set)"
+            echo "  bin/c23ar, bin/c23-objdump"
+            echo "  libexec/c23/c23cc    the compiler driver itself"
+            echo "  sysroot/             include/, lib/crt1.o, lib/libc.a (the C library, compiled by c23cc)"
+            echo "  share/man, share/info"
+            echo
+            echo "Programs built by c23cc are static executables that depend only on Linux system calls."
+            echo "Getting started: https://114514-quant.github.io/c23-toolchain/Getting-Started.html"
+            echo "Manual: https://114514-quant.github.io/c23-toolchain/"
+          } > "$d/README"
+      - name: Smoke test the package
+        run: |
+          set -eu
+          export PATH="$PWD/dist/$PKG/bin:$PATH"
+          t=$(mktemp -d)
+          cat > "$t/hello.c" <<'C'
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <string.h>
+          static int cmp(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
+          int main(void) {
+            int v[] = {5, 3, 9, 1};
+            qsort(v, 4, sizeof v[0], cmp);
+            char *s = malloc(32);
+            snprintf(s, 32, "%d %d %d %d", v[0], v[1], v[2], v[3]);
+            printf("hello from c23cc: %s (__STDC_VERSION__ %ld)\n", s, (long)__STDC_VERSION__);
+            return strcmp(s, "1 3 5 9") != 0;
+          }
+          C
+          c23cc --version | tee smoke.txt
+          (cd "$t" && c23cc -v -O1 hello.c -o hello) 2> "$t/cc.err" || { cat "$t/cc.err"; exit 1; }
+          grep 'sysroot:' "$t/cc.err" | sed "s#$PWD/dist/##" | tee -a smoke.txt
+          grep -q "sysroot: .*/$PKG/sysroot\$" "$t/cc.err"
+          "$t/hello" | tee -a smoke.txt
+          file "$t/hello" | sed "s#$t/##" | tee -a smoke.txt
+          mkdir "$t/elsewhere" && ln -s "$PWD/dist/$PKG/bin/c23cc" "$t/elsewhere/c23cc"
+          (cd "$t" && ./elsewhere/c23cc hello.c -o hello2 && ./hello2 > /dev/null)
+          echo "symlinked launcher: ok" | tee -a smoke.txt
+      - name: Archive
+        run: |
+          set -eu
+          cd dist
+          tar --owner=0 --group=0 --numeric-owner -czf "$PKG.tar.gz" "$PKG"
+          sha256sum "$PKG.tar.gz" > "$PKG.tar.gz.sha256"
+          cat "$PKG.tar.gz.sha256"
+      - name: Publish the prerelease and delete all older ones
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          {
+            echo "Automated build of \`main\` at $GITHUB_SHA."
+            echo
+            echo "- Source: $(git log -1 --format=%s)"
+            echo "- Lean: \`$(cat lean-toolchain)\`; C library: $(python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); print("%d/%d sources compiled by c23cc" % (s["compiled"], s["sources"]))' libc-build.json)"
+            echo "- Only the newest prerelease is kept; the next build replaces this one."
+            echo
+            echo "Unpack, then \`export PATH=\"\$PWD/$PKG/bin:\$PATH\"\` and use \`c23cc\` like \`cc\`. See \`README\` in the archive."
+            echo
+            echo '```'
+            cat smoke.txt
+            cat "dist/$PKG.tar.gz.sha256"
+            echo '```'
+          } > notes.md
+          gh release create "$TAG" "dist/$PKG.tar.gz" "dist/$PKG.tar.gz.sha256" \
+            --prerelease --target "$GITHUB_SHA" --title "Prerelease $TAG" --notes-file notes.md
+          gh release list --limit 200 --json tagName,isPrerelease --jq '.[] | select(.isPrerelease) | .tagName' |
+            while read -r t; do
+              [ "$t" = "$TAG" ] || gh release delete "$t" --cleanup-tag --yes
+            done
+          gh api "repos/$GH_REPO/git/matching-refs/tags/build-" --jq '.[].ref' | sed 's#^refs/tags/##' |
+            while read -r t; do
+              [ "$t" = "$TAG" ] || gh api -X DELETE "repos/$GH_REPO/git/refs/tags/$t"
+            done

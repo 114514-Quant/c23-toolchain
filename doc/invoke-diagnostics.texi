@@ -1,0 +1,157 @@
+@c doc/invoke-diagnostics.texi -- DOC-INV-WARN
+@node Diagnostic Message Formatting Options
+@section Diagnostic Message Formatting Options
+@cindex diagnostics, format of
+@cindex diagnostic messages
+@cindex error messages, format of
+@cindex warnings, format of
+
+@command{c23cc} writes every diagnostic to standard error, one per line,
+in a fixed textual format.  There is no color, no source line excerpt and
+no caret pointing at the offending column; the message is the whole
+diagnostic (@file{C23/Core/Basic.lean}).  The format is
+
+@menu
+* Diagnostic Location Fields::
+* Diagnostic Severity Words::
+* Diagnostic Error Handling::
+* Driver Error Messages::
+* Unrecognized Diagnostic Options::
+@end menu
+
+
+@smallexample
+@var{file}:@var{line}:@var{column}: @var{severity}: @var{message}
+@end smallexample
+
+@noindent
+where @var{severity} is the single word @code{error} or @code{warning}
+(the diagnostic renderer also knows the word @code{note}, but no compiler
+stage currently produces a note).  A typical error looks like this:
+
+@smallexample
+bad.c:1:24: error: use of undeclared identifier 'x'
+@end smallexample
+
+The same renderer produces all compiler diagnostics, from the
+preprocessor through semantic analysis, code generation and the
+assembler; only the message text differs between stages
+(@file{C23/Core/Basic.lean}).
+
+@node Diagnostic Location Fields
+@subsection Diagnostic Location Fields
+@cindex diagnostic location
+@cindex line numbers in diagnostics
+@cindex column numbers in diagnostics
+
+The three fields before the severity word identify the source position
+the diagnostic refers to (@file{C23/Core/Basic.lean}):
+
+@table @code
+@item @var{file}
+The file name exactly as it was spelled on the @command{c23cc} command
+line; the compiler does not absolutize it and does not print a second
+copy of the path.  Diagnostics produced by the built-in startup code use
+the pseudo file name @code{<builtin _start>}.
+
+@item @var{line}
+The 1-based line number of the offending token.  Line splices
+(backslash-newline) advance the line counter, so a diagnostic on a
+spliced line reports the line the token ends on.
+
+@item @var{column}
+The 1-based column, counted in characters from the beginning of the
+line; tab characters are not expanded and no attempt is made to align
+with a text editor's notion of a column.  The column counter resets to 1
+after each newline and after each line splice.
+@end table
+
+A location whose fields were never set renders with an empty file name
+and zeroes, i.e. as @samp{:0:0:}; the location structure defaults to
+line 0 and column 0 to mean ``unknown'' (@file{C23/Core/Basic.lean}).
+
+@node Diagnostic Severity Words
+@subsection Diagnostic Severity Words
+@cindex severity of diagnostics
+
+@table @code
+@item error
+The compilation of the current input file fails.  Every error is fatal:
+see @ref{Diagnostic Error Handling}.
+
+@item warning
+The compilation continues.  Warnings are produced by the @code{#warning}
+preprocessing directive (@pxref{Preprocessing Directives}) and by the
+compiler stages through the warning-option state
+(@file{C23/Core/LangOpts.lean}); see @ref{Warning Options} for how
+@option{-w} and the @option{-W} options turn them off, promote them to
+errors, or limit their number.
+@end table
+
+@node Diagnostic Error Handling
+@subsection Diagnostic Error Handling
+@cindex exit status of c23cc
+@cindex stopping at the first error
+
+Compilation does not stop at the first error.  The parser recovers at
+statement and declaration boundaries and keeps parsing, and when the
+parse of a translation unit produced an error the semantic analysis
+still runs on the recovered syntax tree, so the diagnostics of the
+stages that ran---preprocessor, lexer, parser and semantic
+analysis---are collected and printed together, and one compilation can
+print several diagnostics (@file{C23/Driver/Main.lean}).  The
+number of printed diagnostics is limited the way GCC's
+@option{-fmax-errors} limits them: @option{-fmax-errors=@var{n}} keeps
+the first @var{n} diagnostics, @option{-Wfatal-errors} keeps only the
+first one (@file{C23/Core/LangOpts.lean}, @code{WarnOpts.truncate}).  When
+several input files are compiled in one invocation,
+the first file whose compilation fails ends the whole invocation; later
+input files are not processed.
+
+The exit status reflects this: @command{c23cc} exits with status 0 when
+the invocation completed successfully and with status 1 as soon as any
+error diagnostic was printed, including errors in command line parsing
+(@file{C23/Driver/Main.lean}).
+
+@node Driver Error Messages
+@subsection Driver Error Messages
+@cindex driver error messages
+@cindex c23cc: error
+
+Errors detected by the driver itself---command line parse errors, missing
+input files, unsupported input file types, linker problems---are printed
+with the prefix @samp{c23cc: error:} instead of a source location
+(@file{C23/Driver/Main.lean}):
+
+@smallexample
+c23cc: error: no input files
+c23cc: error: unknown option '-Zfoo'
+c23cc: error: unsupported input file 'extra.txt'
+c23cc: error: cannot specify -o with -c, -S or -E and multiple source files
+@end smallexample
+
+Diagnostics that carry a source location (preprocessor, compiler and
+assembler errors) are printed without this prefix, in the
+@var{file}:@var{line}:@var{column}: @code{error:} format described above.
+
+@node Unrecognized Diagnostic Options
+@subsection Options for Diagnostic Formatting
+@cindex diagnostic formatting options, absence of
+
+@command{c23cc} has no options for reformatting, coloring, relocating or
+renaming diagnostics.  Options of the GCC
+@option{-fdiagnostics-@var{...}} family (for example
+@option{-fdiagnostics-color=always} or
+@option{-fdiagnostics-show-caret}) are not silently ignored: each one
+produces a @code{c23cc: warning: unrecognized command-line option}
+warning on standard error, and compilation continues.  The one
+diagnostic-limiting option that @emph{is} implemented is
+@option{-fmax-errors=@var{n}} (@pxref{Diagnostic Error Handling}).
+
+The driver itself can also print warnings, before any compilation
+starts, for command-line options it recognizes but does not implement
+(unknown @option{-W} options, @option{-fPIE} and friends, the
+dependency-generation options @option{-M} and friends).  They use the
+same @samp{c23cc: warning:} prefix, they never affect the exit status,
+and they are described with the option families they belong to
+(@pxref{C Dialect Options}).

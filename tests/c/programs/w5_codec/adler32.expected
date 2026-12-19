@@ -1,0 +1,10 @@
+adler32 check values
+  (empty)          00000001  ok
+  a                00620062  ok
+  abc              024D0127  ok
+  Wikipedia        11E60398  ok
+  message digest   29750586  ok
+adler32: 5/5 check values correct
+chunked: whole C8F125BB, chunks of 7 C8F125BB, match
+codec 060901FF vs codeC 05E901DF, differ: yes
+adler32: all checks passed

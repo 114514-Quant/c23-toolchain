@@ -1,0 +1,188 @@
+@c doc/libc-annexk.texi -- C23 Annex K bounds-checking interfaces (owner: PH3-ANNEXK-STR)
+@node Bounds-Checking Interfaces
+@chapter 边界检查接口
+@cindex Annex K
+@cindex bounds-checking interfaces
+@cindex @code{__STDC_WANT_LIB_EXT1__}
+
+只有当程序在包含标准头文件之前把 @code{__STDC_WANT_LIB_EXT1__} 定义为
+@code{1} 时，C23 附录 K 的可选边界检查接口才会由这些标准头文件声明；
+若该宏未定义或定义为 @code{0}，则下述任何名字都不会被声明。
+
+@section 类型、宏与约束处理器
+@cindex @code{errno_t}
+@cindex @code{rsize_t}
+@cindex @code{RSIZE_MAX}
+@cindex @code{set_constraint_handler_s}
+
+@code{errno_t} 即 @code{int}；@code{rsize_t} 即 @code{size_t}
+（@code{unsigned long}）；@code{RSIZE_MAX} 为 @code{SIZE_MAX >> 1}
+（@file{include/bits/annexk_errno_t.h}、@file{annexk_rsize_t.h}、
+@file{annexk_rsize_max.h}）。
+
+@deftypefun constraint_handler_t set_constraint_handler_s (constraint_handler_t @var{handler})
+把 @var{handler} 设为每次运行时约束违例时调用的函数，并返回先前注册
+的处理器。空的 @var{handler} 恢复默认处理器
+@code{abort_handler_s}。该处理器由所有线程共享
+（@file{libc/src/annexk/constraint.c}）。
+@end deftypefun
+
+@deftypefun void abort_handler_s (const char *restrict @var{msg}, void *restrict @var{ptr}, errno_t @var{error})
+把 @var{msg} 写入标准错误流并调用 @code{abort}。
+@end deftypefun
+
+@deftypefun void ignore_handler_s (const char *restrict @var{msg}, void *restrict @var{ptr}, errno_t @var{error})
+不做任何事情直接返回；随后发生违例的函数返回其错误指示。
+@end deftypefun
+
+@section @code{<string.h>} 的字符串与内存函数
+@cindex @code{memcpy_s}
+@cindex @code{memmove_s}
+@cindex @code{strcpy_s}
+@cindex @code{strncpy_s}
+@cindex @code{strcat_s}
+@cindex @code{strncat_s}
+@cindex @code{strtok_s}
+@cindex @code{strnlen_s}
+@cindex @code{memset_s}
+@cindex @code{strerror_s}
+@cindex @code{strerrorlen_s}
+
+@code{<string.h>} 的边界检查函数实现于
+@file{libc/src/annexk/string/str_s.c}。每个函数都检查其条款规定的
+运行时约束，通过已注册的约束处理器恰好报告一次违例，执行标准针对该
+违例所规定的输出，并返回非零的 @code{errno_t}：空指针返回
+@code{EINVAL}，大小违例返回 @code{ERANGE}。
+
+@deftypefun errno_t memcpy_s (void *restrict @var{s1}, rsize_t @var{s1max}, const void *restrict @var{s2}, rsize_t @var{n})
+把 @var{n} 个字节从 @var{s2} 复制到 @var{s1}（K.3.7.1.1）。当
+@var{s1} 或 @var{s2} 为空（不复制任何内容，即 @var{n} @code{== 0}
+且 @var{s2} 为空，不算违例）、@var{s1max} 或 @var{n} 超过
+@code{RSIZE_MAX}、@var{n} 超过 @var{s1max}，或两个区域重叠时，发生
+运行时约束违例。违例时目标被清零（当 @var{s1} 非空且 @var{s1max}
+有效时，清零 @var{s1} 指向的 @var{s1max} 个字节）。
+@end deftypefun
+
+@deftypefun errno_t memmove_s (void *@var{s1}, rsize_t @var{s1max}, const void *@var{s2}, rsize_t @var{n})
+把 @var{n} 个字节从 @var{s2} 复制到 @var{s1}，正确处理重叠区域
+（K.3.7.1.2）。除允许重叠外，约束与 @code{memcpy_s} 相同。
+@end deftypefun
+
+@deftypefun errno_t strcpy_s (char *restrict @var{s1}, rsize_t @var{s1max}, const char *restrict @var{s2})
+把以空字符结尾的字符串 @var{s2}（含终止符）复制到 @var{s1}
+（K.3.7.1.4）。当任一指针为空、@var{s1max} 超过 @code{RSIZE_MAX}，
+或 @var{s2} 的长度不小于 @var{s1max} 时发生违例；违例时
+@code{@var{s1}[0]} 被置为 @code{'\0'}。
+@end deftypefun
+
+@deftypefun errno_t strncpy_s (char *restrict @var{s1}, rsize_t @var{s1max}, const char *restrict @var{s2}, rsize_t @var{n})
+从 @var{s2} 复制至多 @var{n} 个字符到 @var{s1}（K.3.7.1.5）。截断
+是一种错误：当能放入 @var{n} 的字符不能同时放入 @var{s1max} 时
+（即当 @code{strnlen_s(@var{s2}, @var{n}) >= @var{s1max}} 时），该
+调用是违例，且 @code{@var{s1}[0]} 被置为 @code{'\0'}。
+@end deftypefun
+
+@deftypefun errno_t strcat_s (char *restrict @var{s1}, rsize_t @var{s1max}, const char *restrict @var{s2})
+把字符串 @var{s2} 追加到 @var{s1} 中以空字符结尾的字符串之后
+（K.3.7.3.1）。当 @var{s1} 在 @var{s1max} 个元素内不含终止符、任一
+指针为空、某个大小超过 @code{RSIZE_MAX}、结果放不下，或对象重叠时
+发生违例；违例时 @code{@var{s1}[0]} 被置为 @code{'\0'}。
+@end deftypefun
+
+@deftypefun errno_t strncat_s (char *restrict @var{s1}, rsize_t @var{s1max}, const char *restrict @var{s2}, rsize_t @var{n})
+把 @var{s2} 的至多 @var{n} 个字符追加到 @var{s1}（K.3.7.3.2）。当
+@var{n} 超过 @var{s2} 的长度时追加整个 @var{s2}；适用与
+@code{strcat_s} 相同的违例情形。
+@end deftypefun
+
+@deftypefun char *strtok_s (char *restrict @var{s1}, rsize_t *restrict @var{s1max}, const char *restrict @var{s2}, char **restrict @var{ptr})
+把 @var{s1} 切分为由 @var{s2} 中字符分隔的标记，搜索状态由调用者通过
+@var{ptr} 持有（K.3.7.1.7）。返回时 @code{*@var{s1max}} 保存缓冲区中
+从 @code{*@var{ptr}} 到其最终空终止符之间剩余的元素个数。首次调用时
+@var{s1} 与 @code{*@var{ptr}} 均为空、@var{s1max}、@var{s2} 或
+@var{ptr} 为空、@code{*@var{s1max}} 大于 @code{RSIZE_MAX}，或字符串
+未在 @code{*@var{s1max}} 个元素内终止，都是违例并返回空指针。
+@end deftypefun
+
+@deftypefun size_t strnlen_s (const char *@var{s}, size_t @var{smax})
+返回 @var{s} 的长度，但至多 @var{smax} 个元素（K.3.7.4.6）。空的
+@var{s} 返回 0 且不算违例。
+@end deftypefun
+
+@deftypefun errno_t memset_s (void *@var{s}, rsize_t @var{smax}, int @var{c}, rsize_t @var{n})
+把 @var{c} 存入 @var{s} 的前 @var{n} 个字节（K.3.7.4.1）。当
+@var{n} 超过 @var{smax} 时，函数在报告违例之前仍会把 @var{c} 存入
+前 @var{smax} 个字节，因此调用者不能依赖该错误来跳过敏感数据的擦除。
+@end deftypefun
+
+@deftypefun errno_t strerror_s (char *@var{s}, rsize_t @var{smax}, errno_t @var{errnum})
+把 @var{errnum} 的消息复制到 @var{s}（K.3.7.4.4）。当消息放不下时，
+存储的字符串被截断并以 @code{"..."} 结尾，函数返回 @code{ERANGE}
+（截断不是运行时约束违例）；空的 @var{s} 或零的 @var{smax} 是违例，
+返回 @code{EINVAL}。
+@end deftypefun
+
+@deftypefun size_t strerrorlen_s (errno_t @var{errnum})
+返回 @var{errnum} 消息未截断的长度（K.3.7.4.5）。
+@end deftypefun
+
+@section @code{<wchar.h>} 的宽字符串函数
+@cindex @code{wcscpy_s}
+@cindex @code{wcsncpy_s}
+@cindex @code{wmemcpy_s}
+@cindex @code{wmemmove_s}
+@cindex @code{wcscat_s}
+@cindex @code{wcsncat_s}
+@cindex @code{wcstok_s}
+@cindex @code{wcsnlen_s}
+
+@code{<wchar.h>} 的宽字符串函数（K.3.9.2）与 @code{<string.h>} 的
+函数逐元素对应，实现于 @file{libc/src/annexk/wchar_str/wstr_s.c}：
+
+@ftable @code
+@item wcscpy_s
+K.3.9.2.1，类似 @code{strcpy_s}。
+@item wcsncpy_s
+K.3.9.2.2，类似 @code{strncpy_s}。
+@item wmemcpy_s
+K.3.9.2.3，类似 @code{memcpy_s}。
+@item wmemmove_s
+K.3.9.2.4，类似 @code{memmove_s}。
+@item wcscat_s
+K.3.9.2.5，类似 @code{strcat_s}。
+@item wcsncat_s
+K.3.9.2.6，类似 @code{strncat_s}。
+@item wcstok_s
+K.3.9.2.7，类似 @code{strtok_s}。
+@item wcsnlen_s
+K.3.9.2.8，类似 @code{strnlen_s}。
+@end ftable
+
+@section @code{<stdlib.h>} 的函数
+@cindex @code{getenv_s}
+@cindex @code{bsearch_s}
+@cindex @code{qsort_s}
+
+@deftypefun errno_t getenv_s (size_t *restrict @var{len}, char *restrict @var{value}, rsize_t @var{maxsize}, const char *restrict @var{name})
+把环境变量 @var{name} 的值复制到 @var{value}（K.3.6.2）。
+@code{*@var{len}} 总是接收该值含终止符的未截断长度，变量未设置时为
+0（找不到变量不算违例）。以空的 @var{value} 和 0 的 @var{maxsize}
+调用是一次纯粹的长度查询。空的 @var{name} 或 @var{len} 是违例，
+返回 @code{EINVAL}；放不下的值是违例，返回 @code{ERANGE}。
+@end deftypefun
+
+@deftypefun void *bsearch_s (const void *@var{key}, const void *@var{base}, rsize_t @var{nmemb}, rsize_t @var{size}, int (*@var{compar}) (const void *, const void *, void *), void *@var{context})
+在 @var{base} 中对 @var{key} 做二分查找（K.3.6.3.1）。@var{compar}
+以 @code{@var{compar}(@var{key}, @var{element}, @var{context})} 的
+形式调用；负结果表示键排在元素之前。@var{key}、@var{base} 或
+@var{compar} 为空，或 @var{nmemb} 或 @var{size} 大于
+@code{RSIZE_MAX}，是违例，返回空指针。
+@end deftypefun
+
+@deftypefun errno_t qsort_s (void *@var{base}, rsize_t @var{nmemb}, rsize_t @var{size}, int (*@var{compar}) (const void *, const void *, void *), void *@var{context})
+用 @var{compar} 对 @var{base} 排序，@var{compar} 的第三个实参是调用
+者的 @var{context}（K.3.6.4.1）。@var{base} 或 @var{compar} 为空且
+@var{nmemb} 非零，或 @var{nmemb} 或 @var{size} 大于
+@code{RSIZE_MAX}，是违例，返回 @code{EINVAL} 或 @code{ERANGE}；对
+零个元素排序会成功。
+@end deftypefun

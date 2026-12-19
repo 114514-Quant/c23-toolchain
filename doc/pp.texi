@@ -1,0 +1,555 @@
+@c doc/pp.texi -- DOC-PP
+@node Preprocessor
+@chapter The Preprocessor
+@cindex preprocessor
+@cindex preprocessing
+
+The preprocessor of @command{c23cc} runs inside the compiler itself: there is no
+separate @command{cpp} program, and preprocessing is never delegated to another
+process.  The preprocessor consumes the token stream produced by the lexer, executes
+the preprocessing directives of C23, expands macros, and hands the result---the
+preprocessing tokens of the whole translation unit after phase 4---to the parser
+(@file{C23/PP/Directive.lean}).
+
+@command{c23cc -E} stops the translation after preprocessing and writes the
+preprocessed translation unit (@pxref{Preprocessor Output}).  The command-line
+options that affect the preprocessor are listed in @ref{Preprocessor Options}; the
+directories searched for headers are described in @ref{Directory Options}.
+
+@menu
+* Preprocessing Directives::
+* Header Search::
+* Preprocessor Output::
+* Macro Expansion::
+* Predefined Macros::
+@end menu
+
+@node Preprocessing Directives
+@section Preprocessing Directives
+@cindex directives
+@cindex null directive
+
+@menu
+* Directive Line Syntax::
+* Trigraphs::
+* Conditional Inclusion::
+* Preprocessor Arithmetic::
+* Include Directives::
+* The embed Directive::
+* Diagnostic and Control Directives::
+@end menu
+
+@node Directive Line Syntax
+@subsection Directive Line Syntax
+@cindex directive syntax
+@cindex digraphs
+
+A preprocessing directive is a logical source line whose first token is the
+punctuator @code{#} (or the digraph @code{%:}), optionally preceded by white space,
+followed by the directive name (@file{C23/PP/Directive.lean}).  The directive name is
+either a preprocessing token (for example @code{include}) or a digit sequence---the
+latter selects the line-marker form @code{# @var{number} ["@var{file}"]} of
+@code{#line} (@pxref{Diagnostic and Control Directives}).  A directive occupies one
+logical line; a directive cannot be continued onto the next line.  (By contrast, an
+invocation of a function-like macro on a text line may continue onto following lines
+while its argument list is still open.)
+
+The directives listed below are recognized.  Any other directive name is an error
+when the line is active:
+
+@table @code
+@item #include
+Include a header (@pxref{Include Directives}).
+
+@item #embed
+Embed the bytes of a binary resource (@pxref{The embed Directive}).
+
+@item #define
+@itemx #undef
+Define or remove a macro (@pxref{Macro Expansion}).
+
+@item #if
+@itemx #ifdef
+@itemx #ifndef
+@itemx #elif
+@itemx #elifdef
+@itemx #elifndef
+@itemx #else
+@itemx #endif
+Conditional inclusion (@pxref{Conditional Inclusion}).
+
+@item #line
+Set the reported line number and file name (@pxref{Diagnostic and Control Directives}).
+
+@item #error
+@itemx #warning
+Emit a diagnostic (@pxref{Diagnostic and Control Directives}).
+
+@item #pragma
+Implementation-dependent directive; only @code{#pragma once} has an effect
+(@pxref{Once-Only Headers}).
+@end table
+
+The @dfn{null directive}---a @code{#} followed by nothing but white space---has no
+effect and produces no output.  The directives @code{#ident} and @code{#sccs} are
+accepted and ignored.
+
+Inside a group that is skipped because an enclosing conditional is false, only
+conditional directives are processed; every other directive is ignored without being
+diagnosed, even a malformed one.  In particular, a @code{#define} or an
+@code{#include} inside a skipped group has no effect and a missing header there is
+not an error.
+
+@node Trigraphs
+@subsection Trigraphs
+@cindex trigraphs
+@cindex character translation
+
+The nine trigraph sequences of C23---@code{??=}, @code{??/}, @code{??'},
+@code{??(}, @code{??)}, @code{??!}, @code{??<}, @code{??>} and
+@code{??-}---are replaced by the corresponding character
+(@code{#}, @code{\}, @code{^}, @code{[}, @code{]}, @code{|},
+@code{@{}, @code{@}} and @code{~}) before tokenization.  The translation
+is @emph{off} by default, in the @option{-std=gnu*} and @option{-std=c23}
+modes; it is enabled by the @option{-trigraphs} option and in the strict
+ISO modes @option{-std=c11} and @option{-std=c17}, matching GCC's
+behavior.  When the translation is off, a @code{??} sequence is left
+untouched and tokenizes as two @code{?} punctuators (or as part of the
+@code{?} of a conditional expression).
+
+With @option{-Wtrigraphs} the compiler warns about each @code{??}
+sequence that would form a trigraph but is left alone because the
+translation is off (@samp{trigraph ??@var{X} ignored}); the warning is
+not enabled by @option{-Wall}, as in GCC.
+
+@node Conditional Inclusion
+@subsection Conditional Inclusion
+@cindex conditional inclusion
+@cindex #ifdef
+
+The conditional directives @code{#if}, @code{#ifdef}, @code{#ifndef},
+@code{#elif}, @code{#elifdef}, @code{#elifndef}, @code{#else} and @code{#endif}
+control which parts of the source are processed (@file{C23/PP/CondFrame} in
+@file{C23/PP/Directive.lean}).  The directives maintain a stack of conditional
+groups:
+
+@itemize @bullet
+@item
+@code{#if @var{expr}} evaluates the controlling expression (@pxref{Preprocessor
+Arithmetic}) and activates the group iff the enclosing group is active and the value
+is nonzero.
+
+@item
+@code{#ifdef @var{name}} and @code{#ifndef @var{name}} test whether the macro
+@var{name} is defined; a macro name must follow the directive, and a missing name is
+an error in an active group.
+
+@item
+@code{#elif @var{expr}}, @code{#elifdef @var{name}} and @code{#elifndef @var{name}}
+start an alternative branch.  The branch is taken iff no earlier branch of the same
+conditional was taken, the enclosing group is active, and the condition holds.
+@code{#elifdef} and @code{#elifndef} (new in C23) test macro definition like
+@code{#ifdef} and @code{#ifndef}; like those directives they require a macro name
+when the branch is evaluated.
+
+@item
+@code{#else} activates the group iff no earlier branch was taken and the enclosing
+group is active.
+
+@item
+@code{#endif} closes the conditional.
+@end itemize
+
+An @code{#elif}, @code{#elifdef}, @code{#elifndef} or @code{#else} after an
+@code{#else} of the same conditional is an error, as is @code{#endif} without a
+matching @code{#if}; a conditional still open at the end of the file is reported as
+@w{@samp{unterminated conditional directive}}.  Conditional directives nest; the
+innermost enclosing conditional decides whether a line is processed.
+
+The controlling expression of an @code{#if} or @code{#elif} is evaluated after
+@code{defined} and the @code{__has_@var{}} queries have been replaced
+(@pxref{Preprocessor Arithmetic}); in a skipped group the expression is not evaluated
+at all, so it may contain anything.
+
+@node Preprocessor Arithmetic
+@subsection Preprocessor Arithmetic
+
+The controlling expression of @code{#if} and @code{#elif} is evaluated by
+@file{C23/PP/IfExpr.lean} with 64-bit two's-complement arithmetic: both
+@code{intmax_t} and @code{uintmax_t} are 64 bits wide on this target.
+
+@itemize @bullet
+@item
+Before evaluation, @code{defined @var{x}} and @code{defined(@var{x})} are replaced by
+@code{1} or @code{0} according to whether the macro @var{x} is defined, and the
+queries @code{__has_include(@dots{})}, @code{__has_embed(@dots{})} and
+@code{__has_c_attribute(@dots{})} are replaced by their values (@pxref{Header
+Existence Queries}).  The remaining tokens are then macro-expanded; a @code{defined}
+operator must not be produced by that expansion.
+
+@item
+After expansion, every remaining identifier evaluates to 0, except @code{true}
+(1) and @code{false} (0).
+
+@item
+Integer constants may be written in decimal, hexadecimal (@code{0x}), binary
+(@code{0b}) or octal (leading @code{0}) form, may contain @code{'} digit separators,
+and may carry the suffixes @code{u}, @code{U}, @code{l}, @code{L}, @code{wb}
+and @code{WB} in any combination.  The @code{l}/@code{L} and
+@code{wb}/@code{WB} suffixes are accepted and ignored; @code{u}/@code{U}
+(at most one) makes the constant unsigned, and a constant with two
+@code{u}/@code{U} suffixes is rejected.  A constant whose value does not
+fit in signed 64 bits is treated as unsigned regardless of its base; a
+value too large even for @code{uintmax_t} wraps modulo @math{2^64}.
+
+@item
+The usual arithmetic conversions apply: if either operand of an arithmetic or
+bitwise operation is unsigned, both operands are treated as unsigned and the result
+is unsigned.  Comparisons, @code{!}, @code{&&}, @code{||} and @code{?:} yield the
+signed values 0 and 1.  Thus @code{-1 < 0u} is false, because @code{0u} makes the
+comparison unsigned.
+
+@item
+Division or remainder by zero is an error, as is the signed overflow
+@code{INT64_MIN / -1}.  A shift count is clamped to 64: a count of 64 or more
+(including a negative count) acts as a shift by 64.
+
+@item
+Character constants have the value of type @code{int}: a plain character constant
+with a value in 128..255 is negative because @code{char} is signed, while a prefixed
+constant (@code{u8}, @code{u}, @code{U}, @code{L}) in that range is non-negative.
+A multi-character constant folds its bytes left to right, so @code{'ab'} is
+@math{97*256+98}.
+
+@item
+The operators of C are available with their usual precedence and associativity,
+including the unary @code{+}, @code{-}, @code{!} and @code{~}, and the conditional
+operator @code{?:}.  @code{&&}, @code{||} and @code{?:} evaluate only the operands
+they need.
+@end itemize
+
+A malformed expression, a division by zero or extra tokens after the expression are
+diagnosed as errors; the compilation stops.
+
+@node Include Directives
+@subsection Include Directives
+@cindex #include
+@cindex computed includes
+
+The @code{#include} directive processes the named header in place of the directive
+line.  It takes one of the two forms
+
+@example
+#include "@var{file}"
+#include <@var{file}>
+@end example
+
+@noindent
+or, as a @dfn{computed include}, an operand that is not directly a header name is
+macro-expanded and the expansion must then have one of the two forms:
+
+@example
+#define HDR "aux/comp.h"
+#include HDR
+@end example
+
+The search for @var{file} follows the rules of @ref{Header Search}: the quoted form
+starts with the directory of the file containing the directive, the angle form does
+not.  An absolute header name (one that starts with @code{/}) is used as given and
+is not searched for.  If the header cannot be found, the directive is an error
+(@w{@samp{'@var{file}' file not found}}); otherwise the file is tokenized and
+processed exactly like the including file, and its tokens are inserted at the point
+of the directive.  Files may be nested up to @strong{200} levels of inclusion below
+the main source file; deeper nesting is rejected with
+@w{@samp{include nested too deeply}}.
+
+@node The embed Directive
+@subsection The embed Directive
+@cindex #embed
+@cindex binary resource
+
+@code{#embed} (C23) expands to the bytes of a binary resource as a comma-separated
+list of decimal integer constants, one per byte:
+
+@example
+static const unsigned char data[] = @{
+#embed "d.bin" limit(2)
+@};
+@end example
+
+@noindent
+with a two-byte file @file{d.bin} holding the bytes @code{x} and @code{y} this
+expands to @code{@{120,121@}}.  The resource is located with the same search rules
+as @code{#include} (@pxref{Header Search}) and may be a computed operand like the
+@code{#include} operand.
+
+The directive accepts the following parameters, each written as
+@code{@var{name}(@var{tokens})} after the resource:
+
+@table @code
+@item limit(@var{n})
+Use at most the first @var{n} bytes of the resource.  The operand is either a single
+integer-constant token (decimal, hexadecimal, binary or octal spelling; @code{u} and
+@code{l} suffixes are accepted) or a constant expression evaluated with the rules of
+@code{#if} (@pxref{Preprocessor Arithmetic}).  The operand is @emph{not}
+macro-expanded; @code{limit(LIMIT)} where @code{LIMIT} is a macro is an error
+(@w{@samp{invalid embed limit}}).
+
+@item if_empty(@var{tokens})
+If the resource is empty (or @code{limit} selects zero bytes), the directive expands
+to @var{tokens} (macro-expanded) instead of nothing.
+
+@item prefix(@var{tokens})
+@itemx suffix(@var{tokens})
+@var{Tokens} (macro-expanded) are placed before / after the embedded bytes.
+@end table
+
+No other parameters are recognized: the implementation-defined (vendor) parameters
+permitted by C23 are not supported, and an unknown parameter is an error
+(@w{@samp{unknown #embed parameter '@var{name}'}}).  A parameter without a
+parenthesized argument list is also an error.
+
+@node Diagnostic and Control Directives
+@subsection Diagnostic and Control Directives
+@cindex #error
+@cindex #line
+
+@table @code
+@item #error @var{message}
+Aborts the compilation with the error
+@w{@samp{@var{file}:@var{line}:@var{col}: error: @var{message}}}, where @var{message}
+is the text after the directive name.  The tokens of the message are not
+macro-expanded.
+
+@item #warning @var{message}
+Prints @w{@samp{@var{file}:@var{line}:@var{col}: warning: #warning @var{message} [-Wcpp]}} to
+standard error and continues; the compilation is not affected.
+
+@item #line @var{n} ["@var{file}"]
+Sets the line number reported for the following line to @var{n} and, if a file name
+is given, the file name reported by @code{__FILE__} and in diagnostics.  The operands
+are macro-expanded before use, @var{n} must be an integer constant in the range
+1..2147483647, and at most two operands may follow the directive name.  The
+line-marker form @code{# @var{n} ["@var{file}"]} (a digit sequence where the
+directive name would be) is accepted as a synonym.
+@end table
+
+@code{#pragma} is recognized but has no effect except @code{#pragma once}
+(@pxref{Once-Only Headers}); every other pragma, including the @code{STDC} pragmas
+of C23 such as @code{#pragma STDC FP_CONTRACT}, is silently ignored.  Likewise, the
+@code{_Pragma("@var{string}")} operator is accepted in text lines: the operator
+sequence is removed from the output, but the pragma it names is never executed, so
+@code{_Pragma("once")} has no effect either.
+
+@node Header Search
+@section Header Search
+@cindex header search
+@cindex include search paths
+
+The preprocessor searches for a header named by @code{#include}, @code{#embed} or a
+@code{__has_include} query in a list of directories built from the command line
+(@file{C23/Driver/Main.lean}, function @code{ppConfig}):
+
+@itemize @bullet
+@item
+the directories given with @option{-I@var{dir}} (in command-line order);
+
+@item
+the directories given with @option{-isystem @var{dir}} (in command-line order);
+
+@item
+the system include directory of the sysroot, @file{@var{sysroot}/include}, unless
+@option{-nostdinc} is given.  The sysroot is selected with @option{--sysroot} or the
+environment variable @env{C23_SYSROOT} (@pxref{Directory Options}).
+@end itemize
+
+The quoted and the angle form search this list in different orders:
+
+@itemize @bullet
+@item
+@code{#include "@var{file}"} searches, in order: the directory of the file containing
+the directive; the directory of the main source file; the @option{-I} directories;
+the @option{-isystem} directories; the sysroot include directory.
+
+@item
+@code{<@var{file}>} searches, in order: the directory of the main source file; the
+@option{-I} directories; the @option{-isystem} directories; the sysroot include
+directory.
+Unlike most C compilers, the angle form does @emph{not} search the directory of the
+including file, and the directory of the main source file is searched for both forms.
+@end itemize
+
+A @code{__has_include} or @code{__has_embed} query uses the same directories, but
+never the directory of the file containing the query: the quoted form searches the
+main source file's directory, the @option{-I} directories, the @option{-isystem}
+directories and the sysroot directory, in that order, and the angle form searches the
+@option{-isystem} directories, the sysroot directory, the main source file's
+directory and the @option{-I} directories, in that order.
+
+@menu
+* Once-Only Headers::
+* Header Existence Queries::
+@end menu
+
+@node Once-Only Headers
+@subsection Once-Only Headers
+@cindex pragma once
+@cindex include guard
+@cindex once-only headers
+
+The directive @code{#pragma once} inside a header marks that header: a later
+@code{#include} that resolves to the @emph{same file} is skipped silently.  The mark
+is kept on the resolved path of the file, so the same file reached through different
+relative paths---or once through the quoted and once through the angle form---is
+still included only once.  @code{#pragma once} is an alternative to the classic
+include-guard idiom:
+
+@example
+#ifndef PP_GUARD_H
+#define PP_GUARD_H
+/* ... body of the header ... */
+#endif
+@end example
+
+@noindent
+which needs no directive support and works with any C compiler.
+
+@node Header Existence Queries
+@subsection Header Existence Queries
+@cindex __has_include
+@cindex __has_embed
+@cindex __has_c_attribute
+@cindex __has_attribute
+@cindex __has_builtin
+@cindex header existence queries
+
+The three queries of C23 are recognized in @code{#if} and @code{#elif} lines and
+replaced by integer constants before the controlling expression is evaluated
+(@pxref{Preprocessor Arithmetic}); they may also be produced by macro expansion:
+
+@table @code
+@item __has_include("@var{file}")
+@itemx __has_include(<@var{file}>)
+Expands to 1 if the header can be found by the search rules of @ref{Header Search},
+and to 0 otherwise.
+
+@item __has_embed("@var{file}")
+@itemx __has_embed(<@var{file}>)
+Expands to @code{__STDC_EMBED_NOT_FOUND__} (0) if the file cannot be found or read,
+to 1 if it is found and non-empty, and to @code{__STDC_EMBED_EMPTY__} (2) if it is
+found and empty.  Embed parameters written after the resource, as in
+@code{__has_embed("d.bin" limit(2))}, are accepted and ignored: the result depends
+only on whether the resource exists and is empty.
+
+@item __has_c_attribute(@var{attr})
+Expands to 1 for the standard attributes @code{deprecated}, @code{fallthrough},
+@code{maybe_unused}, @code{nodiscard}, @code{noreturn}, @code{reproducible} and
+@code{unsequenced}, and to 0 for any other name (including vendor attributes with a
+namespace prefix).
+@end table
+
+Two GNU extensions are recognized in the same positions and replaced the same way:
+
+@table @code
+@item __has_attribute(@var{attr})
+Expands to 1 for every attribute the compiler recognizes---the standard C23
+attributes of @code{__has_c_attribute} plus the GNU attributes accepted by
+@code{__attribute__} (@pxref{Attribute Syntax})---and to 0 for any other name.
+
+@item __has_builtin(@var{name})
+Expands to 1 when @var{name} is a @code{__builtin_} function the compiler
+implements, so that a call to it compiles, and to 0 otherwise.  The recognized
+names are @code{__builtin_va_start}, @code{__builtin_va_end},
+@code{__builtin_va_copy}, @code{__builtin_alloca}, @code{__builtin_expect},
+@code{__builtin_unreachable}, @code{__builtin_trap},
+@code{__builtin_constant_p}, @code{__builtin_add_overflow},
+@code{__builtin_sub_overflow}, @code{__builtin_mul_overflow},
+@code{__builtin_bswap16}, @code{__builtin_bswap32}, @code{__builtin_bswap64},
+@code{__builtin_clz}, @code{__builtin_ctz}, @code{__builtin_popcount},
+@code{__builtin_inf}, @code{__builtin_inff}, @code{__builtin_infl},
+@code{__builtin_huge_val}, @code{__builtin_huge_valf},
+@code{__builtin_huge_vall}, @code{__builtin_nan}, @code{__builtin_nanf},
+@code{__builtin_nanl}, @code{__builtin_nans}, @code{__builtin_nansf},
+@code{__builtin_nansl}, and every name beginning with @code{__atomic_},
+@code{__c11_atomic_} or @code{__sync_}.  Names the compiler does not implement
+expand to 0, so a guard such as @code{#if __has_builtin(__builtin_popcountll)}
+correctly selects a fallback: among the names GCC implements but this compiler
+does not are the @code{ll} forms @code{__builtin_clzll},
+@code{__builtin_ctzll} and @code{__builtin_popcountll} and the
+@code{__builtin_frame_address}/@code{__builtin_return_address} pair.
+@end table
+
+A query without a parenthesized operand is an error
+(@w{@samp{'__has_include' requires a parenthesized operand}}).
+
+@node Preprocessor Output
+@section Preprocessor Output
+@cindex preprocessor output
+@cindex -E output
+
+@command{c23cc -E} runs the preprocessor only and writes the preprocessed
+translation unit to standard output, or to the file named by @option{-o}
+(@pxref{Preprocessor Options}).  The output is produced by
+@file{C23/PP/Print.lean} from the preprocessing tokens of the whole translation
+unit---directives executed, macros expanded, headers included inline---and has the
+following shape:
+
+@itemize @bullet
+@item
+Each logical source line becomes one output line: a newline is written before the
+first token of every logical line.  Blank lines, and lines whose tokens all expand
+away, produce no output line at all.
+
+@item
+No line markers (@code{# @var{line} "@var{file}"} annotations, as emitted by other
+compilers) are generated.  The line-marker form is accepted on input
+(@pxref{Diagnostic and Control Directives}) but never written to the output.
+
+@item
+Tokens are separated by a single space where the source had white space between
+them, and otherwise printed without separation---except that a space is inserted
+wherever printing two tokens adjacently could form a different token: between two
+identifiers or numbers, between two punctuators, and between a number and one of the
+punctuators @code{.}, @code{+} or @code{-}.
+
+@item
+The bytes of a @code{#embed} appear as a comma-separated list of decimal integer
+constants (@pxref{The embed Directive}).
+@end itemize
+
+For example, the input
+
+@example
+#include "inc/answer.h"
+int value = ANSWER;
+@end example
+
+@noindent
+with @file{inc/answer.h} containing @code{#define ANSWER 40} produces
+
+@example
+int value = 40;
+@end example
+
+@noindent
+and the input
+
+@example
+#define EMPTY
+EMPTY
+int x = 1;
+#if 0
+this is skipped
+#endif
+int y = 2;
+@end example
+
+@noindent
+produces the two lines
+
+@example
+int x = 1;
+int y = 2;
+@end example
+
+

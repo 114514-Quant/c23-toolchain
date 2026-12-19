@@ -1,0 +1,162 @@
+@c doc/libc-posix-fs.texi -- POSIX File Status and Directories.
+@node POSIX File Status and Directories
+@chapter POSIX 文件状态与目录
+
+头文件 @code{<fcntl.h>}、@code{<sys/stat.h>} 和 @code{<dirent.h>} 提供库的 POSIX 文件控制层：打开文件并操作描述符标志、获取文件状态、修改权限与时间戳，以及遍历目录。实现位于 @file{libc/src/posix/fs/fcntl.c}、@file{libc/src/posix/fs/stat.c} 和 @file{libc/src/posix/fs/dirent.c}；每个函数都是对 @file{libc/src/internal/syscall.h} 中原始 x86-64 Linux 系统调用的薄封装，中间没有任何 glibc 式的缓冲或缓存。
+
+@menu
+* Shared Type Definitions::     @code{mode_t}、@code{off_t} 与保护宏
+* File Control Header::         @code{<fcntl.h>}：打开标志与 @code{fcntl} 命令
+* Opening Files::               @code{open}、@code{openat} 与 @code{creat}
+* Descriptor Control::          @code{fcntl}
+* Record Locks::                @code{F_GETLK}/@code{F_SETLK}/@code{F_SETLKW} 与 @code{struct flock}
+* File Status Header::          @code{<sys/stat.h>}：@code{struct stat} 与模式宏
+* Status Functions::            @code{stat}、@code{fstat}、@code{lstat}、@code{fstatat}
+* Permissions and Timestamps::  @code{mkdir} 族、@code{chmod} 族、@code{umask}
+* Device and Time Functions::   @code{mkfifo}、@code{mknod}、@code{utimensat} 族
+* Directory Header Definitions::  @code{<dirent.h>}：@code{DIR} 与 @code{struct dirent}
+* Directory Iteration::         @code{opendir}、@code{readdir}、@code{closedir}
+* Directory Sorting::           @code{scandir} 与 @code{alphasort}
+@end menu
+
+@node Shared Type Definitions
+@section 共享类型定义
+
+@cindex shared type definitions
+@cindex @code{mode_t}
+@cindex @code{off_t}
+
+POSIX 要求若干 typedef 出现在不止一个头文件中（@code{mode_t} 同时在 @code{<fcntl.h>} 与 @code{<sys/stat.h>} 中，@code{off_t} 在全部三个中）。这些头文件就底层类型达成一致，并通过形如 @code{__C23_DEFINED_@var{name}} 的保护宏相互协调——与 @code{<sys/types.h>} 使用的约定相同：每个定义都包在
+
+@example
+#ifndef __C23_DEFINED_mode_t
+#define __C23_DEFINED_mode_t
+typedef unsigned int mode_t;
+#endif
+@end example
+
+@noindent
+之中，因此这些头文件可以按任意顺序、单独或一起包含，而类型恰好只定义一次。这些类型都取 LP64/x86-64 的自然宽度：@code{mode_t} 是 @code{unsigned int}，@code{off_t} 是 @code{long}（64 位），@code{ino_t}、@code{dev_t}、@code{nlink_t} 是 @code{unsigned long}，而 @code{uid_t}、@code{gid_t} 是 @code{unsigned int}。
+
+@node File Control Header
+@section 文件控制头文件
+
+@cindex file control header
+@cindex @code{<fcntl.h>}
+
+@code{<fcntl.h>} 以取自内核 @code{<asm/fcntl.h>} 的 Linux x86-64 ABI
+值定义打开标志与 @code{fcntl} 命令（@file{include/fcntl.h}）。这是有意
+为之：这些值不加变换地传给 @code{SYS_openat} 和 @code{SYS_fcntl}，因此
+任何翻译层都不会与内核产生偏差。访问模式是由 @code{O_ACCMODE} 选择的
+@code{O_RDONLY} (0)、@code{O_WRONLY} (1) 与 @code{O_RDWR} (2)；创建与
+行为标志是 @code{O_CREAT}、@code{O_EXCL}、@code{O_NOCTTY}、
+@code{O_TRUNC}、@code{O_APPEND}、@code{O_NONBLOCK}、@code{O_DSYNC}、
+@code{O_SYNC}（@code{O_RSYNC} 等于 @code{O_SYNC}）、@code{O_DIRECTORY}、
+@code{O_NOFOLLOW} 与 @code{O_CLOEXEC}。
+
+@code{*at()} 函数接受一个目录文件描述符，@code{AT_FDCWD}（-100）选择当前工作目录；@code{AT_SYMLINK_NOFOLLOW}、@code{AT_SYMLINK_FOLLOW}、@code{AT_REMOVEDIR} 与 @code{AT_EMPTY_PATH} 携带 Linux @code{at} 函数族的标志语义。
+
+@node Opening Files
+@section 打开文件
+
+@cindex opening files
+@cindex @code{open}
+@cindex @code{openat}
+@cindex @code{creat}
+
+@code{open} 与 @code{openat} 是可变参数函数：第三个实参是 @code{mode_t} 文件模式，给出 @code{O_CREAT} 或 @code{O_TMPFILE} 时必须提供，否则必须省略。实现用 @code{va_arg} 读取模式并直接发起 @code{SYS_openat}（@file{libc/src/posix/fs/fcntl.c}）；@code{open} 传入 @code{AT_FDCWD}。@code{creat(path, mode)} 恰好等价于 @code{open(path, O_CREAT|O_WRONLY|O_TRUNC, mode)}。失败时这些函数返回 -1，@code{errno} 设为内核的错误。
+
+@node Descriptor Control
+@section 描述符控制
+
+@cindex descriptor control
+@cindex @code{fcntl}
+
+@code{fcntl(fd, cmd, ...)} 支持命令 @code{F_DUPFD}、@code{F_GETFD}、@code{F_SETFD}、@code{F_GETFL} 与 @code{F_SETFL}，外加 Linux 特有的 @code{F_DUPFD_CLOEXEC}。@code{F_DUPFD} 与 @code{F_DUPFD_CLOEXEC} 把描述符复制到不小于第三个实参的最小空闲编号上；@code{_CLOEXEC} 形式总是给新描述符设置 @code{FD_CLOEXEC}，无论原描述符的 @code{FD_CLOEXEC} 状态如何。@code{F_GETFD} 与 @code{F_SETFD} 操作每描述符标志（只有 @code{FD_CLOEXEC} 一个）；@code{F_GETFL} 与 @code{F_SETFL} 读取并修改打开文件状态标志，因此文件打开后仍可切换 @code{O_APPEND} 与 @code{O_NONBLOCK}。
+
+@node Record Locks
+@section 记录锁
+
+@cindex record locks
+@cindex @code{struct flock}
+@cindex @code{F_SETLK}
+
+@code{F_GETLK}（5）、@code{F_SETLK}（6）与 @code{F_SETLKW}（7）以指向 @code{struct flock} 的指针为第三个实参，结构采用 @file{include/fcntl.h} 定义的 Linux x86-64 布局：
+
+@example
+struct flock @{
+    short l_type;    /* F_RDLCK (0), F_WRLCK (1) or F_UNLCK (2) */
+    short l_whence;  /* SEEK_SET, SEEK_CUR or SEEK_END           */
+    off_t l_start;   /* offset from l_whence                     */
+    off_t l_len;     /* 0 means "to end of file"                 */
+    pid_t l_pid;     /* F_GETLK: lock holder, else ignored       */
+@};
+@end example
+
+@code{F_SETLK} 尝试设置或清除（@code{l_type} = @code{F_UNLCK}）结构所描述的锁，当另一个进程持有冲突锁时失败，@code{errno} = @code{EAGAIN}。@code{F_SETLKW} 是阻塞变体：它等待冲突锁释放（或信号到达）。@code{F_GETLK} 从不设置锁：如果锁可以放置，它把 @code{l_type} 覆写为 @code{F_UNLCK}；否则把第一个冲突锁的信息（包括 @code{l_pid}）填入结构。这些命令以不变的 Linux ABI 值传给 @code{SYS_fcntl}，因此锁由内核跨进程强制执行。文件描述符关闭或进程退出时锁被释放；锁不会被子进程继承。
+
+@node File Status Header
+@section 文件状态头文件
+
+@cindex file status header
+@cindex @code{struct stat}
+@cindex @code{S_ISREG}
+
+@code{<sys/stat.h>} 以精确的 Linux x86-64 内核布局定义 @code{struct stat}（@file{include/sys/stat.h}），共 144 字节，除内核自己的 @code{__pad0} 和末尾三个保留 long 之外没有其他填充：@code{st_dev}、@code{st_ino}、@code{st_nlink}、@code{st_mode}、@code{st_uid}、@code{st_gid}、@code{st_rdev}、@code{st_size}、@code{st_blksize}、@code{st_blocks}，然后是三个 @code{struct timespec} 字段 @code{st_atim}、@code{st_mtim}、@code{st_ctim}。与 glibc 兼容的写法 @code{st_atime}、@code{st_mtime} 与 @code{st_ctime} 以宏的形式提供，对应 timespec 字段的秒部分。由于缓冲区由内核直接填充，这个布局若有不匹配将破坏内存，而不只是返回错误的值。
+
+文件类型用 @code{S_IS*} 宏从 @code{st_mode} 中提取（@code{S_ISREG}、@code{S_ISDIR}、@code{S_ISCHR}、@code{S_ISBLK}、@code{S_ISFIFO}、@code{S_ISLNK}、@code{S_ISSOCK}），它们建立在 @code{S_IF*} 类型值之上；权限位 @code{S_IRWXU} 至 @code{S_IXOTH} 以及 set-user-ID 与 set-group-ID 位 @code{S_ISUID}、@code{S_ISGID}、@code{S_ISVTX} 原样使用 Linux 的值。
+
+@node Status Functions
+@section 状态函数
+
+@cindex status functions
+@cindex @code{stat}
+@cindex @code{fstatat}
+
+@code{stat}、@code{fstat}、@code{lstat} 与 @code{fstatat} 填充一个 @code{struct stat}（@file{libc/src/posix/fs/stat.c}）。@code{stat} 与 @code{lstat} 分别是带与不带 @code{AT_SYMLINK_NOFOLLOW} 的 @code{fstatat(AT_FDCWD, @dots{})}；@code{fstat} 使用 @code{SYS_fstat}。它们都把调用者的缓冲区直接交给内核，这正是下面的结构布局必须与内核逐字节一致的原因。
+
+@node Permissions and Timestamps
+@section 权限与时间戳
+
+@cindex permissions
+@cindex @code{mkdir}
+@cindex @code{chmod}
+@cindex @code{umask}
+
+@code{mkdir}、@code{mkdirat}、@code{chmod}、@code{fchmod}、@code{fchmodat} 与 @code{umask} 是 @code{SYS_mkdir}、@code{SYS_mkdirat}、@code{SYS_chmod}、@code{SYS_fchmod}、@code{SYS_fchmodat} 与 @code{SYS_umask} 的直接封装。@code{umask} 永不失败并返回先前的掩码；掩码从进程继承，并作用于该进程中每一次 @code{O_CREAT} 打开与 @code{mkdir}。
+
+@node Device and Time Functions
+@section 设备与时间函数
+
+@cindex @code{mkfifo}
+@cindex @code{utimensat}
+
+@code{mkfifo}、@code{mkfifoat}、@code{mknod} 与 @code{mknodat} 通过 @code{SYS_mknodat} 创建 FIFO 与设备节点；创建 FIFO 以外的设备节点通常需要特权，非特权调用者会得到 @code{EPERM}。@code{utimensat} 与 @code{futimens} 通过 @code{SYS_utimensat} 设置访问与修改时间；times 实参为 @code{NULL} 时把文件时间设为当前时间。
+
+@node Directory Header Definitions
+@section 目录头文件定义
+
+@cindex directory header definitions
+@cindex @code{<dirent.h>}
+@cindex @code{struct dirent}
+
+@code{<dirent.h>} 定义 @code{struct dirent}，字段有 @code{d_ino}（inode 号）、@code{d_off}、@code{d_reclen}、@code{d_type} 与 @code{d_name[256]}。@code{d_type} 取 @code{DT_*} 值之一：@code{DT_UNKNOWN}、@code{DT_FIFO}、@code{DT_CHR}、@code{DT_DIR}、@code{DT_BLK}、@code{DT_REG}、@code{DT_LNK}、@code{DT_SOCK}。@code{DIR} 是不透明类型；其布局为 @file{libc/src/posix/fs/dirent.c} 私有，其中保存描述符、@code{getdents64} 缓冲区和读取游标。
+
+@node Directory Iteration
+@section 目录遍历
+
+@cindex directory iteration
+@cindex @code{opendir}
+@cindex @code{readdir}
+
+@code{opendir} 以 @code{open(name,
+O_RDONLY|O_DIRECTORY|O_CLOEXEC)} 打开目录并返回 @code{DIR}，其 @code{dirfd} 就是该描述符；@code{fdopendir} 接管一个已打开的描述符（此后调用者不得再独立使用它）。@code{readdir} 逐个返回目录项，包括 @code{.} 与 @code{..}，缓冲区耗尽时用 @code{SYS_getdents64} 重新填充；返回的 @code{struct dirent} 归 @code{DIR} 所有，会被下一次调用覆写。@code{rewinddir} 从第一个目录项重新开始遍历，@code{dirfd} 暴露底层描述符，@code{closedir} 关闭它。由于 @code{readdir} 的结果在同一个 @code{DIR} 的下一次操作之前有效，需要保留名字的程序必须自行复制。
+
+@node Directory Sorting
+@section 目录排序
+
+@cindex directory sorting
+@cindex @code{scandir}
+@cindex @code{alphasort}
+
+@code{scandir(dir, &list, sel, cmp)} 读取整个目录，收集 @code{sel} 返回非零的目录项，用 @code{cmp} 排序并返回数目；每个目录项都是单独分配的 @code{struct dirent}，调用者要释放数组及其元素。@code{alphasort} 是惯用比较函数，对 @code{d_name} 做 @code{strcmp}。@code{sel} 传 @code{NULL} 表示选择所有目录项；@code{cmp} 传 @code{NULL} 表示保持目录顺序。

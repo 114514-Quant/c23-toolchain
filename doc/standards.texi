@@ -1,0 +1,312 @@
+@c doc/standards.texi -- DOC-STANDARDS
+@node Standards
+@chapter Standards
+@cindex standards
+@cindex ISO C standard
+@cindex conformance
+
+This chapter describes which dialect of C the toolchain implements, how
+it advertises that dialect to programs, which optional features of the
+standard are provided, and how the implementation is checked against the
+standard.  The compiler and the library are developed together, so the
+two are described as one implementation: what the preprocessor defines
+in @file{C23/PP/Types.lean} and what the headers in @file{include/}
+declare are parts of the same contract.
+
+@menu
+* C23 Language Features::
+@end menu
+
+@section The Implemented Standard
+@cindex ISO C 9899:2024
+@cindex C23
+@cindex C17
+@cindex C11
+@cindex __STDC_VERSION__
+@cindex __STRICT_ANSI__
+
+The toolchain implements ISO/IEC 9899:2024, informally known as C23, and
+the two previous revisions ISO/IEC 9899:2018 (C17) and ISO/IEC 9899:2011
+(C11).  The revision is chosen with @option{-std=}; the default is
+@option{-std=gnu23}, that is, C23 with the GNU extensions described in
+@ref{C Extensions}.  @xref{C Dialect Options}, for every accepted
+spelling.
+
+@multitable @columnfractions 0.46 0.27 0.27
+@headitem Option @tab @code{__STDC_VERSION__} @tab @code{__STRICT_ANSI__}
+@item @option{-std=c23}, @option{-std=c2x}, @option{-std=iso9899:2024} @tab @code{202311L} @tab defined
+@item @option{-std=gnu23}, @option{-std=gnu2x} (default) @tab @code{202311L} @tab not defined
+@item @option{-std=c17}, @option{-std=c18}, @option{-std=iso9899:2017}, @option{-std=iso9899:2018} @tab @code{201710L} @tab defined
+@item @option{-std=gnu17}, @option{-std=gnu18} @tab @code{201710L} @tab not defined
+@item @option{-std=c11}, @option{-std=c1x}, @option{-std=iso9899:2011} @tab @code{201112L} @tab defined
+@item @option{-std=gnu11}, @option{-std=gnu1x} @tab @code{201112L} @tab not defined
+@end multitable
+
+@noindent
+@code{__STDC__} is @code{1} in every mode (@file{C23/PP/Types.lean},
+@code{predefinedMacrosFor}; @file{C23/Core/LangOpts.lean},
+@code{CStd.stdcVersion}).  @code{__STRICT_ANSI__} also makes the library
+headers hide the POSIX and BSD names they would otherwise declare
+(@pxref{POSIX Process and Signal Extensions}).
+
+The C11 and C17 modes are not just different macro values: where C23
+changed the language, the compiler applies the rules of the selected
+revision, as GCC does with the same option.  For example, in C11 and C17
+mode:
+
+@itemize @bullet
+@item
+a function declared with empty parentheses, @code{int f();}, has no
+prototype, and old-style function definitions with an identifier list
+are accepted; in C23 mode @code{int f();} means @code{int f(void)} and
+old-style definitions are syntax errors;
+@item
+@code{bool}, @code{true}, @code{false}, @code{nullptr},
+@code{constexpr}, @code{static_assert}, @code{alignas},
+@code{alignof} and @code{thread_local} are ordinary identifiers.  The
+C11 keywords @code{_Bool}, @code{_Static_assert}, @code{_Alignas},
+@code{_Alignof} and @code{_Thread_local} are available, and the C11
+headers provide the lowercase spellings as macros: @code{bool},
+@code{true} and @code{false} in @code{<stdbool.h>}, @code{alignas} and
+@code{alignof} in @code{<stdalign.h>}, @code{static_assert} in
+@code{<assert.h>}, @code{thread_local} in @code{<threads.h>};
+@code{nullptr} and @code{constexpr} have no counterpart;
+@item
+digit separators (@code{1'000}) and @code{u8} character constants are
+not recognized, and @code{auto} is only a storage-class specifier;
+@item
+binary constants, @code{[[@dots{}]]} attributes, @code{typeof} and
+@code{_BitInt} are accepted as extensions; @option{-pedantic} reports
+them and @option{-pedantic-errors} rejects them (for example
+@samp{ISO C does not support '[[]]' attributes before C23}).  GCC
+behaves the same way, except that in the ISO modes it does not know the
+keyword @code{typeof} at all (only @code{__typeof__}).
+@end itemize
+
+C99 and earlier are not supported: @option{-std=c99}, @option{-std=gnu99},
+@option{-std=c89}, @option{-std=c90}, @option{-ansi} and the
+corresponding @option{-std=iso9899:@var{year}} spellings are rejected
+with an error that lists the accepted values, and @command{c23cc} exits
+with status 1.  The test suites @file{tests/c/p2/c11} and
+@file{tests/c/p2/std} check the C11 and C17 modes against
+@command{gcc -std=c11} and @command{gcc -std=c17} (with
+@option{-pedantic-errors} for programs that must be rejected).
+
+@section Hosted and Freestanding Programs
+@cindex hosted implementation
+@cindex freestanding
+@cindex __STDC_HOSTED__
+
+The implementation declares itself hosted: @code{__STDC_HOSTED__} is
+defined to @code{1} in @file{C23/PP/Types.lean}.  By default the driver
+links each program against the C library archive @code{libc.a} and the
+startup file @code{crt1.o} taken from the configured system root, so a
+plain @command{c23cc hello.c} produces a hosted executable with a
+@code{main} entry point.  @xref{Program Startup and Termination}, for
+what the startup code does before @code{main} is called.
+
+Two options relax this.  @option{-nostartfiles} omits @code{crt1.o} but
+still links @code{libc.a}; @option{-nostdlib} omits both: no startup
+code and no library is linked, and even libraries named with explicit
+@option{-l} options are ignored, so the link receives only the files
+named on the command line.  Conversely, on a normal link where the
+configured sysroot does not provide @code{crt1.o} (or where there is no
+sysroot at all), the driver supplies a minimal builtin @code{_start}
+that calls @code{main} and exits with its return value through the
+@code{exit_group} system call; it does not flush the @code{stdio}
+streams.  This behavior is implemented in
+@file{C23/Driver/Main.lean}.
+
+Freestanding use does not change the preprocessor: all headers shipped
+in @file{include/} remain available, and the predefined macros keep the
+same values.  The subset of the library that does not require the
+kernel or the runtime environment, such as @code{stdint.h},
+@code{stddef.h}, @code{limits.h}, and @code{stdbit.h}, works in
+freestanding programs; headers that declare operating-system services,
+such as @code{stdio.h}, still compile but their functions are only
+usable when @code{libc.a} is linked.
+
+@section Optional Feature Status
+@cindex optional features
+@cindex feature test macros
+
+C23 makes several features optional and requires the implementation to
+define a macro when an optional feature is absent.  The preprocessor
+defines exactly one of these macros (@file{C23/PP/Types.lean}), in every
+@option{-std=} mode:
+
+@table @code
+@item __STDC_NO_COMPLEX__
+Defined to @code{1}: complex types are not supported.  The header
+@code{complex.h} refuses to be included and issues a diagnostic to that
+effect (see below).
+@end table
+
+The following macros are @emph{not} defined, with the consequences
+shown:
+
+@table @code
+@item __STDC_NO_ATOMICS__
+Not defined: @code{_Atomic} types and qualifiers and the operations of
+@code{<stdatomic.h>} are supported (@pxref{Atomic Operations}).
+
+@item __STDC_NO_THREADS__
+Not defined: @code{<threads.h>} is provided on top of the POSIX thread
+library (@pxref{Threads}), and @code{thread_local} objects have real
+thread storage duration, one instance per thread (@pxref{TLS ABI}).
+
+@item __STDC_NO_VLA__
+Not defined: variable-length arrays are supported.  A program may
+declare arrays with a runtime-computed size in block scope.
+
+@item __STDC_IEC_559__
+@itemx __STDC_IEC_60559_BFP__
+@itemx __STDC_IEC_60559_DFP__
+Not defined.  The binary floating-point types do follow IEEE 754 in
+layout and arithmetic on the x86-64 target, and @file{float.h} reports
+this through the C23 macros @code{FLT_IS_IEC_60559},
+@code{DBL_IS_IEC_60559}, and @code{LDBL_IS_IEC_60559}, all defined to
+@code{1} in @file{include/float.h}; but the implementation does not
+claim full IEC 60559 conformance, so the conformance macros themselves
+are left undefined.  Decimal floating-point types are not supported
+(see below), which is why
+@code{__STDC_IEC_60559_DFP__} is undefined.
+
+@item __STDC_ISO_10646__
+Not defined: the implementation makes no claim about the encoding
+represented by @code{wchar_t} beyond what the target uses.
+
+@item __STDC_LIB_EXT1__
+Defined as @code{201112L}: the bounds-checking interfaces of Annex K
+are provided (@pxref{Bounds-Checking Interfaces} and @ref{Annex K
+Input/Output and Other Functions}).  As the standard requires, they are
+declared only when the program defines @code{__STDC_WANT_LIB_EXT1__} to
+@code{1} before including the header.
+@end table
+
+@code{__STDC_UTF_16__} and @code{__STDC_UTF_32__} are defined to
+@code{1}: @code{char16_t} uses UTF-16 and @code{char32_t} uses UTF-32
+as their encoding.
+
+@file{include/float.h} defines @code{FLT_ROUNDS} to the constant
+@code{1} (round-to-nearest) and @code{FLT_EVAL_METHOD} to @code{0};
+@code{FLT_RADIX} is @code{2}.  The macros @code{FLT_HAS_SUBNORM},
+@code{DBL_HAS_SUBNORM}, and @code{LDBL_HAS_SUBNORM} are all @code{1}.
+
+The largest bit width accepted for a bit-precise integer type is
+reported as @code{BITINT_MAXWIDTH} in @file{include/limits.h}, with the
+value @code{64}: @code{_BitInt(N)} is valid for @code{N} up to 64.
+
+@subsection Annexes F, G, H, and K
+@cindex Annex F
+@cindex Annex G
+@cindex Annex H
+@cindex Annex K
+
+Annex F (IEC 60559 floating-point arithmetic) is partially followed:
+the binary types have IEEE 754 representation and @file{include/float.h}
+reports @code{*_IS_IEC_60559} as @code{1}, but the conformance macros
+of C23 are not defined, and rounding-mode control through @code{FLT_ROUNDS} is not reflected at run
+time, although @file{include/fenv.h} provides @code{fesetround} and the
+library implements it for the x86-64 control registers.  Annex G
+(complex) does not
+apply because complex types are absent.  Annex H (language-independent
+arithmetic) is not addressed.  Annex K (bounds-checking interfaces) is
+provided in full, including the runtime-constraint handlers
+(@pxref{Bounds-Checking Interfaces}).
+
+@subsection Decimal Floating Point
+@cindex decimal floating point
+
+Decimal floating-point types are not supported.  The C23 suffixes
+@code{df}, @code{dd}, and @code{dl} on floating constants are rejected
+by the lexer with a diagnostic about an invalid numeric constant, and
+no decimal @code{float.h} macros are defined.
+
+@section Unsupported Features
+@cindex unsupported features
+@cindex diagnostics for missing features
+
+A few C23 features are absent.  Where the standard requires a
+diagnostic, the toolchain provides one; where a header would be
+included, the header itself refuses.
+
+@itemize @bullet
+@item
+Complex types.  The type specifier @code{_Complex} (and
+@code{__complex__}) is rejected with @samp{error: not supported: this
+type specifier}, and including @file{include/complex.h} stops with:
+
+@example
+<complex.h>: this toolchain does not support complex types (__STDC_NO_COMPLEX__ is defined)
+@end example
+
+@item
+Decimal floating types.  @code{_Decimal32}, @code{_Decimal64} and
+@code{_Decimal128} are rejected like @code{_Complex}, and the constant
+suffixes @code{df}, @code{dd} and @code{dl} are rejected as an invalid
+numeric constant (see above).
+
+@item
+Bit-precise integer types wider than 64 bits.  @code{_BitInt(@var{N})}
+with @var{N} greater than @code{BITINT_MAXWIDTH} (64) is rejected with
+@samp{error: _BitInt width must be between 1 and 64}.
+
+@end itemize
+
+@section Mapping of C23 Clauses to This Manual
+@cindex clause mapping
+@cindex manual organization
+
+The table below maps the clauses of ISO/IEC 9899:2024 to the chapters
+of this manual where the corresponding behavior is documented.
+
+@multitable @columnfractions 0.30 0.70
+@headitem Clause @tab Where documented
+@item 5 (Environment) @tab @ref{Overview}, @ref{x86-64 Linux Target}
+@item 6.1 (Lexical elements) @tab @ref{Preprocessor}, @ref{C23 Language Features}
+@item 6.2 (Types) @tab @ref{C23 Language Features}, @ref{C Implementation-Defined Behavior}
+@item 6.4 (Lexical grammar) @tab @ref{Preprocessor}
+@item 6.7 (Declarations) @tab @ref{C23 Language Features}
+@item 6.8 (Statements) @tab @ref{C23 Language Features}
+@item 7 (Library) @tab @ref{C Library}
+@item 7.x headers @tab @ref{C Library} and the per-header sections it contains
+@item Annex F/G/H/K @tab the section Optional Feature Status above
+@end multitable
+
+@section How Conformance Is Checked
+@cindex test suite
+@cindex conformance testing
+
+The toolchain is validated by a test suite under @file{tests/c},
+organized into suites such as @file{tests/c/lang} (language),
+@file{tests/c/pp} (preprocessor), @file{tests/c/libc} (library), and
+@file{tests/c/neg} (rejected programs).  Each test is a @code{.c} file
+with metadata in leading @code{// KEY: value} comments: the feature
+under test, the mode (@code{run}, @code{compile}, @code{compile-fail},
+or @code{pp}), the expected exit status, and an oracle policy.  The
+expected output of a @code{run} test is stored beside it in a
+@code{.expected} file.  The runner is @file{scripts/run_tests.py}; the
+format and the metadata keys are defined there.
+
+Expected outputs are not written by hand: @file{scripts/validate_tests.py}
+checks each expected file against an oracle compiler, either a system
+GCC invoked with @option{-std=c2x -fno-builtin -no-pie} or the bundled
+Clang 15 together with the runtime shim in @file{tests/oracle_rt}, so
+that the behavior recorded in the suite is the behavior a conforming
+implementation produces, not the behavior this toolchain happens to
+have.
+
+Regression protection is a ratchet: @file{reports/ratchet.json} records
+the set of passing test identifiers for the plain compiler and for the
+compiler against the host library, and @file{scripts/verify_task.py}
+re-runs the suite and fails if any previously passing test stops
+passing; for changes to the optimizer and the code generator it also
+re-runs the compiler's list with @option{-O1} and @option{-O2}.  New
+tests may be added freely; removing one from the ratchet requires an
+explicit update to @file{reports/ratchet.json}.
+
+The machine-readable feature catalog in @file{spec/catalog/} lists the
+implemented C23 features with the clause of the standard each one
+comes from; it is the source used when deciding what a new test should
+cover.

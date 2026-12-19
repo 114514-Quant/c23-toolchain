@@ -1,0 +1,330 @@
+@c doc/libc-posix-time.texi -- POSIX Time Extensions.
+@node POSIX Time Extensions
+@chapter POSIX 时间、select、poll 与内存映射
+
+@cindex POSIX time
+@cindex clock_gettime
+@cindex select
+@cindex poll
+@cindex mmap
+
+在 ISO C 之外，本库还提供真实程序用于睡眠、等待文件描述符以及管理内存的
+POSIX 子集：@code{<time.h>} 扩展（@file{include/bits/posix_time.h}）、
+@code{<sys/time.h>}、@code{<sys/select.h>}、@code{<poll.h>} 与
+@code{<sys/mman.h>}（@file{include/sys/}、@file{include/poll.h}）。
+这些实现是对 Linux x86-64 系统调用（@file{libc/src/posix/}）的薄封装；
+每个结构与宏都是 Linux 内核的 ABI 值，因此参数原样传入内核。
+
+这些声明是 @emph{POSIX 扩展}，不属于 ISO C：只有当
+@code{__C23_POSIX_VISIBLE} 被设置时（@file{include/bits/features.h}），
+头文件才会暴露它们，即在默认的 @code{gnu23} 方言下、在
+@code{-std=gnu11}/@code{gnu17}/@code{gnu23} 下，或在严格 ISO 模式下程序
+在包含任何头文件之前定义了 @code{_POSIX_C_SOURCE}、@code{_XOPEN_SOURCE}、
+@code{_GNU_SOURCE}、@code{_DEFAULT_SOURCE} 或 @code{_BSD_SOURCE} 时。
+使用这些函数的可移植源码应当先定义 @code{_DEFAULT_SOURCE}（或
+@code{_GNU_SOURCE}），与 glibc 的做法完全一致。
+
+@node POSIX Clocks and Sleeping
+@section POSIX 时钟与睡眠
+
+@cindex CLOCK_REALTIME
+@cindex CLOCK_MONOTONIC
+@cindex nanosleep
+@cindex clock_nanosleep
+
+头文件 @code{<time.h>}（经 @file{include/bits/posix_time.h}）定义了
+内核时钟 id 以及访问时钟和睡眠的函数。这些 id 就是 Linux 的取值，并与 C23
+的 @code{TIME_*} 基值一一对应（@pxref{Time Base Constants}）：
+
+@table @code
+@item CLOCK_REALTIME
+展开为 @code{0}。自 1970-01-01 起的墙钟时间；可设置。
+
+@item CLOCK_MONOTONIC
+展开为 @code{1}。自某个未指定起点起的单调时间；永不倒退。
+
+@item CLOCK_PROCESS_CPUTIME_ID
+展开为 @code{2}。进程的 CPU 时间消耗。
+
+@item CLOCK_THREAD_CPUTIME_ID
+展开为 @code{3}。调用线程的 CPU 时间消耗。
+@end table
+
+@deftp {Type} clockid_t
+标识时钟的 @code{int} typedef，供 @code{clock_gettime}、
+@code{clock_getres} 和 @code{clock_nanosleep} 使用。
+@end deftp
+
+@deftypefun int clock_gettime (clockid_t @var{clk}, struct timespec *@var{tp})
+把时钟 @var{clk} 的当前时间存入 @code{*@var{tp}} 并返回 0。
+时钟 id 未知时返回 @math{-1} 并把 @code{errno} 置为 @code{EINVAL}。该调用
+是 @code{SYS_clock_gettime} 的直接封装（@file{libc/src/posix/time/clock.c}），
+因此 @code{CLOCK_REALTIME} 与 @code{CLOCK_MONOTONIC} 具有纳秒级内核
+分辨率；CPU 时间时钟同样由内核提供。
+@end deftypefun
+
+@deftypefun int clock_getres (clockid_t @var{clk}, struct timespec *@var{res})
+把时钟 @var{clk} 的分辨率存入 @code{*@var{res}} 并返回 0，
+否则返回 @math{-1} 并把 @code{errno} 置为 @code{EINVAL}。
+@end deftypefun
+
+@deftypefun int nanosleep (const struct timespec *@var{req}, struct timespec *@var{rem})
+让调用者至少休眠 @code{*@var{req}} 这段时间（@code{tv_nsec}
+必须在 @code{[0, 999999999]} 内）并返回 0。若信号中断了休眠，则返回
+@math{-1} 并把 @code{errno} 置为 @code{EINTR}，且当 @var{rem} 不是
+@code{NULL} 时把剩余时间存入 @code{*@var{rem}}；超出范围的
+@code{tv_nsec} 返回 @math{-1} 并置 @code{EINVAL}。
+@end deftypefun
+
+@deftypefun int clock_nanosleep (clockid_t @var{clk}, int @var{flags}, const struct timespec *@var{req}, struct timespec *@var{rem})
+与 @code{nanosleep} 类似，但作用于时钟 @var{clk}。当
+@var{flags} 含有 @code{TIMER_ABSTIME}（@code{1}）时，@code{*@var{req}}
+是该时钟上的绝对时间而非时间间隔。与大多数库函数不同，本函数@emph{以返回值
+报告错误}：成功时返回 0，失败时返回正的错误编号（@code{EINTR}、
+@code{EINVAL}、@dots{}），与 POSIX 的规定完全一致；不使用 @code{errno}
+（@file{libc/src/posix/time/sleep.c}）。
+@end deftypefun
+
+@deftypefun void tzset (void)
+仅为源码兼容而存在，供在调用 @code{localtime_r} 或
+@code{strftime} 之前调用它的程序使用。本库只有单一的 UTC 时间刻度
+（@pxref{Date and Time}），没有可配置的时区状态，因此该函数什么也不做。
+@end deftypefun
+
+@node Reentrant Time Conversions
+@section 可重入时间转换
+
+@cindex reentrant time conversion
+@cindex gmtime_r
+@cindex localtime_r
+@cindex timegm
+
+可重入的日历时间转换由 @code{<time.h>} 与其 ISO C 对应函数一同
+声明，并共享同一实现（@file{libc/src/time/tm.c}）：
+
+@ftable @code
+@item struct tm *gmtime_r (const time_t *timer, struct tm *result)
+@itemx struct tm *localtime_r (const time_t *timer, struct tm *result)
+与 @code{gmtime} 类似，但把分解时间存入 @code{*@var{result}}
+而非静态缓冲区，使该调用在多线程中安全。由于本库只有单一的 UTC 时间刻度，
+@code{localtime_r} 与 @code{gmtime_r} 完全相同。两者都返回 @var{result}，
+当 @code{*@var{timer}} 无法表示时返回 @code{NULL}。
+
+@item char *asctime_r (const struct tm *tm, char *buf)
+@itemx char *ctime_r (const time_t *timer, char *buf)
+@code{asctime} 与 @code{ctime} 的可重入形式：26 字节的定长
+格式字符串写入调用者提供的 @var{buf} 中。@code{ctime_r(timer, buf)} 即
+@code{asctime_r(localtime_r(timer, &tmbuf), buf)}。
+
+@item time_t timegm (struct tm *tm)
+@code{gmtime_r} 的逆操作：把分解的 UTC 时间转换回
+@code{time_t}。与 @code{mktime} 一样，它会规范化 @code{*@var{tm}} 并接受
+超出范围的成员。
+@end ftable
+
+@node Timeval and gettimeofday
+@section timeval 与 gettimeofday
+
+@cindex struct timeval
+@cindex gettimeofday
+@cindex suseconds_t
+
+@code{<sys/time.h>}（@file{include/sys/time.h}）定义
+微秒级分辨率的时刻设施。
+
+@deftp {Type} suseconds_t
+有符号 @code{long} typedef（LP64），保存微秒计数。
+@end deftp
+
+@deftp {Structure} struct timeval
+@table @code
+@item time_t tv_sec
+自 1970-01-01 UTC 起的秒数。
+
+@item suseconds_t tv_usec
+微秒，@code{[0, 999999]}。
+@end table
+其布局即 Linux x86-64 内核布局（16 字节，@code{tv_sec} 位于
+偏移 0），因此 @code{struct timeval} 可以原样传给 @code{gettimeofday(2)}。
+@end deftp
+
+@deftypefun int gettimeofday (struct timeval *@var{tv}, void *@var{tz})
+把当前墙钟时间存入 @code{*@var{tv}} 并返回 0。@var{tz} 参数
+被 Linux 忽略（传 @code{0}）；该参数类型为 @code{void *}，调用者无需
+@code{struct timezone} 的定义。失败时返回 @math{-1} 并设置 @code{errno}。
+@end deftypefun
+
+作用于 @code{struct timeval} 的 BSD 定时器操作以宏的形式提供，
+与 glibc 相同：
+
+@ftable @code
+@item timerisset (tvp)
+当 @code{tvp} 保存非零时间时为真。
+
+@item timerclear (tvp)
+把 @code{tvp} 置为零时刻。
+
+@item timercmp (a, b, op)
+用关系运算符 @code{op} 比较 @code{a} 与 @code{b}，例如
+@code{timercmp (&a, &b, <)}。
+
+@item timeradd (a, b, result)
+@itemx timersub (a, b, result)
+把两个时间相加或相减，并把 @code{tv_usec} 规范化到
+@code{[0, 999999]}。
+@end ftable
+
+@node File Descriptor Sets
+@section 文件描述符集合
+
+@cindex fd_set
+@cindex select
+@cindex pselect
+
+@code{<sys/select.h>}（@file{include/sys/select.h}）定义
+同步 I/O 多路复用设施。
+
+@deftp {Type} fd_set
+一个文件描述符集合，以 16 个 @code{unsigned long} 字保存
+@code{FD_SETSIZE}（1024）个位——即 Linux 内核布局，可原样传给
+@code{select(2)}。描述符 @var{d} 是字 @var{d}/64 中的第 @var{d} 位，掩码为
+@code{1UL << (d % 64)}。
+@end deftp
+
+用惯用宏操作该集合：@code{FD_ZERO(set)} 清空它，
+@code{FD_SET(d, set)} 与 @code{FD_CLR(d, set)} 添加或移除描述符 @var{d}，
+@code{FD_ISSET(d, set)} 测试它。
+
+@deftypefun int select (int @var{nfds}, fd_set *@var{readfds}, fd_set *@var{writefds}, fd_set *@var{exceptfds}, struct timeval *@var{timeout})
+等待三个集合中任一描述符就绪、信号到达或超时到期。@var{nfds}
+是被测试的最大描述符加一；@code{NULL} 的 @var{timeout} 表示无限等待。返回时
+每个集合只包含就绪的描述符，返回值为其数量，超时为 0，或返回 @math{-1} 并
+设置 @code{errno}（@code{EINTR}、@code{EBADF}、@code{EINVAL}）。与 Linux
+系统调用一样，@code{select} 会把剩余时间写回 @code{*@var{timeout}}。
+@end deftypefun
+
+@deftypefun int pselect (int @var{nfds}, fd_set *@var{readfds}, fd_set *@var{writefds}, fd_set *@var{exceptfds}, const struct timespec *@var{timeout}, const void *@var{sigmask})
+接受 @code{timespec} 的 @code{select} 变体。@var{sigmask}
+是指向内核 ABI 布局信号集（8 字节，位 @var{i} = 信号 @var{i}+1，即
+@code{sigset_t} 使用的布局）的指针；@code{0} 表示信号掩码保持不变。该调用是
+@code{SYS_pselect6} 的封装（@file{libc/src/posix/time/select.c}）。
+@end deftypefun
+
+@node Polling File Descriptors
+@section 轮询文件描述符
+
+@cindex poll
+@cindex struct pollfd
+
+头文件 @code{<poll.h>}（@file{include/poll.h}）定义
+@code{poll} 接口。
+
+@deftp {Type} nfds_t
+一个 @code{unsigned long} typedef，统计
+@code{struct pollfd} 条目数。
+@end deftp
+
+@deftp {Structure} struct pollfd
+@table @code
+@item int fd
+文件描述符，或为负值以忽略该条目。
+
+@item short events
+请求的事件位。
+
+@item short revents
+返回的事件位，由 @code{poll} 设置。
+@end table
+该结构即 Linux 内核布局（8 字节：@code{int}、
+@code{short}、@code{short}）。
+@end deftp
+
+事件位为 Linux 的取值：@code{POLLIN}（@code{0x001}，有
+数据可读；@code{POLLRDNORM} 是其同义词）、@code{POLLPRI}（@code{0x002}）、
+@code{POLLOUT}（@code{0x004}，可写；@code{POLLWRNORM} 是
+同义词）、@code{POLLERR}（@code{0x008}）、@code{POLLHUP}（@code{0x010}）、
+@code{POLLNVAL}（@code{0x020}），以及 @code{POLLRDBAND}、
+@code{POLLWRBAND}。
+
+@deftypefun int poll (struct pollfd *@var{fds}, nfds_t @var{nfds}, int @var{timeout})
+至多等待 @var{timeout} 毫秒（@math{-1}：永远等待，0：立即
+返回），等待 @var{nfds} 个条目中任一发生事件，并设置每个条目的
+@code{revents}。@code{fd < 0} 的条目被忽略且得到 @code{revents = 0}；无效
+描述符得到 @code{POLLNVAL}。返回 @code{revents} 非零的条目数，超时为 0，
+或返回 @math{-1} 并设置 @code{errno}。
+@end deftypefun
+
+@node Memory Mappings
+@section 内存映射
+
+@cindex mmap
+@cindex mprotect
+@cindex sys/mman.h
+
+@code{<sys/mman.h>}（@file{include/sys/mman.h}）
+声明 POSIX 内存管理函数。它们全部是对 Linux x86-64 系统调用
+（@file{libc/src/posix/mman.c}）的直接封装；@code{PROT_*}、@code{MAP_*}、
+@code{MS_*} 与 @code{MADV_*} 宏即内核的取值：
+
+@table @code
+@item PROT_NONE / PROT_READ / PROT_WRITE / PROT_EXEC
+@code{0x0 / 0x1 / 0x2 / 0x4} —— 页保护。
+
+@item MAP_SHARED / MAP_PRIVATE / MAP_FIXED / MAP_ANONYMOUS
+@code{0x01 / 0x02 / 0x10 / 0x20}（@code{MAP_ANON} 是
+@code{MAP_ANONYMOUS} 的同义词）—— 映射标志。
+
+@item MS_ASYNC / MS_INVALIDATE / MS_SYNC
+@code{1 / 2 / 4} —— @code{msync} 标志。
+
+@item MADV_NORMAL / MADV_RANDOM / MADV_SEQUENTIAL / MADV_WILLNEED / MADV_DONTNEED
+@code{0} 到 @code{4} —— @code{madvise} 建议。
+
+@item MAP_FAILED
+@code{((void *) -1)}，@code{mmap}/@code{mremap} 的失败标记。
+@end table
+
+@deftypefun void *mmap (void *@var{addr}, size_t @var{length}, int @var{prot}, int @var{flags}, int @var{fd}, off_t @var{offset})
+映射 @var{fd} 从字节偏移 @var{offset} 起的 @var{length}
+字节；除非给出 @code{MAP_FIXED}，@var{addr} 仅是提示。返回映射地址，或返回
+@code{MAP_FAILED} 并设置 @code{errno}。
+@end deftypefun
+
+@deftypefun int munmap (void *@var{addr}, size_t @var{length})
+移除 @code{[@var{addr}, @var{addr}+@var{length})} 中的
+映射；@var{addr} 必须按页对齐。返回 0，或返回 @math{-1} 并设置
+@code{errno}。
+@end deftypefun
+
+@deftypefun int mprotect (void *@var{addr}, size_t @var{length}, int @var{prot})
+更改 @code{[@var{addr}, @var{addr}+@var{length})} 的
+保护；@var{addr} 必须按页对齐。返回 0，或返回 @math{-1} 并设置
+@code{errno}（范围未完全映射时为 @code{ENOMEM}）。
+@end deftypefun
+
+@deftypefun int msync (void *@var{addr}, size_t @var{length}, int @var{flags})
+冲刷映射的脏页；@code{MS_SYNC} 阻塞直到写回完成，
+@code{MS_ASYNC} 仅将其排入计划。返回 0，或返回 @math{-1} 并设置
+@code{errno}（同时给出 @code{MS_SYNC} 与 @code{MS_ASYNC} 时为
+@code{EINVAL}，或 @var{addr} 未对齐）。
+@end deftypefun
+
+@deftypefun int madvise (void *@var{addr}, size_t @var{length}, int @var{advice})
+向内核给出关于
+@code{[@var{addr}, @var{addr}+@var{length})} 的建议（@code{MADV_*}）。返回
+0，或返回 @math{-1} 并设置 @code{errno}（建议未知时为 @code{EINVAL}，范围
+未完全映射时为 @code{ENOMEM}）。
+@end deftypefun
+
+@deftypefun void *mremap (void *@var{old_address}, size_t @var{old_size}, size_t @var{new_size}, int @var{flags}, ...)
+把 @var{old_address} 处（@var{old_size} 字节）的映射扩展或收缩到
+@var{new_size} 字节。@code{MREMAP_MAYMOVE} 允许移动；@code{MREMAP_FIXED}
+要求第五个参数，即目标地址。返回（可能是新的）地址，或返回
+@code{MAP_FAILED} 并设置 @code{errno}。
+@end deftypefun
+
+这些函数构建于 @code{SYS_mmap}、@code{SYS_munmap}、
+@code{SYS_mprotect}、@code{SYS_msync}、@code{SYS_madvise} 与
+@code{SYS_mremap} 之上；@code{mmap} 与 @code{mremap} 直接返回内核的地址，
+并在设置 @code{errno} 后把负的错误值转换为 @code{MAP_FAILED}，其余函数使用
+@math{-1} 加 @code{errno} 的约定。

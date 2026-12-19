@@ -1,0 +1,72 @@
+@c doc/impl-environment.texi -- DOC-IMPL-ENV
+@node Environment implementation
+@section 环境实现
+@cindex 实现定义行为，环境
+@cindex 环境，实现定义行为
+
+本节说明 ISO/IEC 9899:2024 留作实现定义的与环境相关的行为（附录 J.3.3，编号按 N3220）。每一项先引用标准，再描述本实现的做法。
+
+@itemize @bullet
+@item
+@cite{翻译阶段 1 中物理源文件多字节字符与源字符集之间的映射（5.1.1.2）。}
+
+源文件按 UTF-8 解码：驱动程序在词法分析之前把整个文件读入为一个 UTF-8 字符串（@file{C23/Driver/Main.lean}）。因此源字符集就是 Unicode：每个 Unicode 标量值（U+0000 到 U+10FFFF，不含代理区）都是一个源字符，而基本源字符集的 96 个字符映射到各自的 ASCII 值。字节不构成有效 UTF-8 的文件在翻译开始之前即被拒绝；驱动程序在标准错误上打印 @samp{uncaught exception: Tried to read file '@var{file}' containing non UTF-8 data.} 并以状态 1 退出。没有字节序标记（BOM）处理：开头的 UTF-8 BOM 不会被剥离，U+FEFF 是一个普通的扩展源字符——与每个标量值不低于 U+0080 的字符一样，它被接受为标识符扩展字符（@file{C23/Lex/PPTok.lean}）——因此以 BOM 开头的源文件通常无法编译。不识别三合字符（trigraph）序列（C23 已删除三合字符），并且阶段 1 不改变行结构；行拼接属于阶段 2（@file{C23/Lex/PPTok.lean}）。
+
+@item
+@cite{在独立环境中程序启动时调用的函数的名字与类型（5.1.2.2）。}
+
+可执行文件的入口点是 ELF 入口符号 @code{_start}，即链接器的默认值（@file{C23/Link/Layout.lean}）。未链接默认启动代码（@option{-nostdlib} 或 @option{-nostartfiles}）的程序必须自行定义 @code{_start}；工具链不对它施加任何类型，因为控制流直接从内核进入该函数。当链接了内建启动代码时——在请求了启动文件但 sysroot 未提供 @file{crt1.o} 时驱动程序会使用它——入口函数名为 @code{main}，类型为 @code{int (int, char **, char **)}，与宿主环境中的签名相同；内建的 @code{_start} 按该顺序传递 @var{argc}、@var{argv} 和 @var{envp}（@file{C23/Driver/Main.lean}，@code{builtinStart}）。
+
+@item
+@cite{在独立环境中程序终止的效果（5.1.2.2）。}
+
+使用内建启动代码的终止是 @code{exit_group} 系统调用（x86-64 Linux 上编号 231），以 @code{main} 的返回值作为退出状态（@file{C23/Driver/Main.lean}）。不链接任何启动代码的程序自行完成终止（通常是原始系统调用）；工具链对此不做任何补充。
+
+@item
+@cite{main 函数的另一种定义方式（5.1.2.3.2）。}
+
+宿主启动代码通过 @code{int (*)(int, char **, char **)} 类型的指针调用 @code{main}（@file{libc/src/process/start.c}），因此 @code{main} 可以带第三个形参定义，按惯例命名为 @var{envp}，它接收环境字符串；除了 @code{int main(void)} 和 @code{int main(int argc, char *argv[])} 这两种标准形式之外，这是唯一可用的另一种形式。不支持任何其他形参列表；编译器把 @code{main} 当作普通函数对待。
+
+@item
+@cite{赋予 main 的 argv 实参所指向的字符串的值（5.1.2.3.2）。}
+
+@code{argv} 所指向的字符串正是 Linux 内核放置在初始进程栈上的实参字符串（System V AMD64 ABI）：@code{argv[0]} 是栈上的第一个字符串（按调用进程书写的程序名），@code{argv[1]} 到 @code{argv[@var{argc}-1]} 是按给定顺序排列的其余实参，@code{argv[@var{argc}]} 是空指针。启动代码原样传递它们（@file{libc/arch/x86_64/crt1.s}，@file{libc/src/process/start.c}）；库不做任何引号处理、展开或其他修改。
+
+@item
+@cite{构成交互设备的是什么（5.1.2.4）。}
+
+本实现不做任何设备检测：库中任何地方都没有 @code{isatty} 式的查询，三个标准流的缓冲方式在启动时即已固定——无论它们指向哪些文件，@code{stdin} 和 @code{stdout} 都是全缓冲（@code{_IOFBF}），@code{stderr} 不缓冲（@code{_IONBF}）（@file{libc/src/stdio/stdio.c}）。因此没有任何流被当作交互设备；当 @code{stdin} 和 @code{stdout} 连接到交互设备时应行缓冲的建议并未实现。程序可以用 @code{setvbuf} 自行选择行缓冲。
+
+@item
+@cite{程序在独立环境中能否拥有多个执行流（5.1.2.5）。}
+
+不能。独立程序完全不链接 libc 代码，因此无法创建线程。在宿主环境中，库提供 @code{<threads.h>}（@code{thrd_create} 及其同类，构建在本 libc 的 POSIX 线程之上）和 @code{<pthread.h>}，因此宿主程序可以拥有多个执行流；@code{__STDC_NO_THREADS__} 未被预定义（@file{C23/PP/Types.lean}，@file{include/threads.h}）。
+
+@item
+@cite{信号集合、它们的语义以及默认处置（7.14）。}
+
+@code{<signal.h>} 以 Linux 内核编号定义 Linux x86-64 信号集合（@file{include/signal.h}）：@code{SIGHUP} 1、@code{SIGINT} 2、@code{SIGQUIT} 3、@code{SIGILL} 4、@code{SIGTRAP} 5、@code{SIGABRT} 6、@code{SIGBUS} 7、@code{SIGFPE} 8、@code{SIGKILL} 9、@code{SIGUSR1} 10、@code{SIGSEGV} 11、@code{SIGUSR2} 12、@code{SIGPIPE} 13、@code{SIGALRM} 14、@code{SIGTERM} 15、@code{SIGCHLD} 17、@code{SIGCONT} 18、@code{SIGSTOP} 19、@code{SIGTSTP} 20、@code{SIGTTIN} 21、@code{SIGTTOU} 22、@code{SIGURG} 23、@code{SIGXCPU} 24、@code{SIGXFSZ} 25、@code{SIGVTALRM} 26、@code{SIGPROF} 27、@code{SIGWINCH} 28、@code{SIGIO} 29 以及 @code{SIGSYS} 31；@code{SIGIOT} 是 @code{SIGABRT} 的别名，@code{SIGPOLL} 是 @code{SIGIO} 的别名。信号编号 16 和 30 未定义。
+
+库把信号编号原样转发给内核（@file{libc/src/signal/signal.c} 直接构建在 @code{SYS_rt_sigaction} 和 @code{SYS_tgkill} 之上），因此语义就是 Linux 内核的语义。在程序入口，每个信号都处于内核默认处置（按内核的表，分别为终止、带核心转储的终止、忽略、停止或继续），因为启动代码（@file{libc/arch/x86_64/crt1.s}，@file{libc/src/process/start.c}）不安装任何处理器；@code{SIGKILL} 和 @code{SIGSTOP} 无法被捕获或更改。@code{signal} 通过 @code{SYS_rt_sigaction} 把 @var{handler} 安装为 @var{sig} 的处置，带 @code{SA_RESTORER} 标志、蹦床 @code{__c23_sigrestorer}（@file{libc/arch/x86_64/sigrestorer.s}）以及一个空的附加信号掩码（在其处理器运行期间内核仍会阻塞该信号本身）；它返回先前的处置，失败时返回 @code{SIG_ERR}。处理器在蹦床上运行于普通栈并返回，蹦床发出 @code{SYS_rt_sigreturn}。@code{raise} 用 @code{SYS_tgkill} 把 @var{sig} 发送给调用线程，失败时返回 @minus{}1。
+
+@item
+@cite{除 SIGFPE、SIGILL 和 SIGSEGV 之外对应于计算异常的信号值（7.14.1.1）。}
+
+没有。内核为计算异常引发的信号只有 @code{SIGFPE}（算术错误，如整数除以零）、@code{SIGILL}（非法指令）和 @code{SIGSEGV}（无效内存引用）；除通过 @code{raise} 之外，库自身不引发任何信号。@code{SIGBUS} 在 @code{<signal.h>} 中有定义，但从不由计算异常产生。
+
+@item
+@cite{程序启动时执行了 signal(sig, SIG_IGN); 等价操作的信号（7.14.1.1）。}
+
+没有。启动代码（@file{libc/arch/x86_64/crt1.s}，@file{libc/src/process/start.c}）不触碰信号处置；在程序入口，每个信号都处于内核默认处置。
+
+@item
+@cite{区域设置名集合以及 getenv 函数使用的环境列表的修改方法（7.24.4.6）。}
+
+环境是由全局变量 @code{environ} 指向的 @samp{name=value} 字符串数组，启动代码从进程环境块初始化它（@file{libc/src/process/start.c}）；名字的集合就是调用进程提供的集合——本实现不定义自己的集合。@code{getenv} 逐字节比较 @var{name}，区分大小写（@samp{C} 区域设置环境），并返回第一个匹配项的值的指针；当 @var{name} 是空指针或空字符串、环境列表为空、或没有匹配项时，它返回空指针（@file{libc/src/process/env.c}）。该列表也可以用 POSIX 函数 @code{setenv}、@code{unsetenv} 和 @code{putenv} 修改（@file{libc/src/posix/stdlib/env_posix.c}，在默认方言中于 @code{<stdlib.h>} 声明，仅在缺少 @code{_POSIX_C_SOURCE} 之类特性测试宏的严格 ISO 模式下隐藏）；@code{environ} 本身声明在 @code{<unistd.h>} 中。
+
+@item
+@cite{system 函数执行该字符串的方式（7.24.4.8）。}
+
+@code{system} 把命令字符串交给 @samp{/bin/sh -c} 执行：它用 @code{fork} 创建子进程，子进程经 @code{execve} 运行 @samp{/bin/sh}（实参为 @code{sh -c @var{command}}），父进程用 @code{wait4} 等待并返回原始的等待状态（用 @code{<sys/wait.h>} 的 @code{W*} 宏解码）；子进程无法创建或等待失败时返回 @minus{}1，@code{exec} 失败时子进程以状态 127 退出。@code{system(NULL)} 通过对 @samp{/bin/sh} 的 @code{access(X_OK)} 检查报告命令处理器是否可用，可用时返回非零值。按照 POSIX 2.9.2 的信号处理规则：子进程运行期间父进程忽略 @code{SIGINT} 和 @code{SIGQUIT}（子进程继承该忽略），父进程安装了处理函数的信号在子进程 @code{exec} 之前被重置为 @code{SIG_DFL}，而继承的 @code{SIG_IGN} 保持不变（@file{libc/src/posix/proc/system.c}）。
+
+@end itemize

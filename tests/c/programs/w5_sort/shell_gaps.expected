@@ -1,0 +1,7 @@
+shell    gaps: 1 2 4 8 16 32
+  shifts=1094 sorted=1 perm=1
+hibbard  gaps: 63 31 15 7 3 1
+  shifts=188 sorted=1 perm=1
+knuth    gaps: 13 4 1
+  shifts=260 sorted=1 perm=1
+fewest shifts: hibbard

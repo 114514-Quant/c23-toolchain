@@ -1,0 +1,322 @@
+@c doc/asm.texi -- The Assembler chapter (DOC-ASM)
+@node The Assembler
+@chapter 汇编器
+@cindex 汇编器
+@cindex 汇编语言
+@cindex @command{as}，内建
+
+c23cc 包含一个内建的 x86-64 汇编器，因此不需要 GNU @command{as} 这样的外部汇编器。凡是在必须把汇编变成可重定位目标文件的地方，驱动都会使用它：用 @option{-c} 编译 C 时，代码生成器的输出会在同一进程内被汇编；名为 @file{*.s} 的输入文件则被直接解析并汇编（@file{C23/Driver/Main.lean}）。GNU @command{as} 产生的目标文件也可以作为链接输入被接受。
+
+汇编器实现了本工具链的 C 库与运行时源码（@file{libc/arch/x86_64/*.s}）所用到的 AT&T 方言子集。本章描述解析器接受的输入语法（@file{C23/Asm/Parse.lean}）、它实现的伪指令，以及它写出的目标文件格式（@file{C23/Elf/Rel.lean}）。指令集在 @ref{Assembler Instruction Set} 中介绍。
+
+@menu
+* Assembler Input Syntax::
+* Assembler Directives::
+* Assembler Output Format::
+* Assembler Instruction Set::
+@end menu
+
+@node Assembler Input Syntax
+@section 汇编器输入语法
+@cindex 汇编输入语法
+@cindex 汇编语句
+@cindex 汇编注释
+
+汇编文件是行的序列。每行包含零个或多个以分号分隔的@dfn{语句}；语句可以是标号、带操作数的指令，或伪指令。助记符与操作数之间用空白分隔，操作数之间用逗号分隔。空行被忽略。
+
+@menu
+* Assembler Comments and Statements::
+* Assembler Labels and Symbol Names::
+* Assembler Operand Syntax::
+* Assembler Expression Syntax::
+* Assembler String Escapes::
+* Unsupported Assembler Features::
+@end menu
+
+@node Assembler Comments and Statements
+@subsection 汇编器注释与语句
+@cindex 汇编注释
+@cindex 语句分隔符
+
+@samp{#} 开始一条直到行尾的注释；它在解析前被剥去，字符串字面量中的除外。块注释 @samp{/* ... */} 在文件被切分成行之前移除，因此可以跨行。多条语句可以共用一行，以 @samp{;} 分隔；该分隔符同样只在字符串字面量之外生效。
+
+@smallexample
+  # whole-line comment
+  movq %rsp, %rbp;  /* block comment */  pushq %rbp
+@end smallexample
+
+@node Assembler Labels and Symbol Names
+@subsection 汇编器标号与符号名
+@cindex 标号
+@cindex 符号名
+@cindex 局部标号
+
+标号是一个后跟冒号的标识符，写在同一行中某条语句之前。只有当一行第一个冒号之前的文本是合法标识符（或数字局部标号）时，该行才被视为标号定义，因此像 @code{.string "a:b"} 这样的行不会被误认为标号。标识符由字母、数字、@samp{_}、@samp{.} 和 @samp{$} 组成，并以字母、@samp{_}、@samp{.} 或 @samp{$} 开头。仅由数字组成的标号是@dfn{数字局部标号}。
+
+@smallexample
+f:
+  ret
+1:  jmp 1f
+@end smallexample
+
+形如 @code{@var{n}f} 或 @code{@var{n}b} 的引用（@var{n} 为数字）指向该引用之后或之前最近的数字局部标号 @var{n}（@file{C23/Asm/Parse.lean}）。数字标号以该数字为名，作为局部符号出现在符号表中。
+
+以 @samp{.L} 开头的标识符是局部标号：除非声明为全局或弱符号，它们不会出现在符号表中。
+
+@node Assembler Operand Syntax
+@subsection 汇编器操作数语法
+@cindex AT&T 语法
+@cindex 操作数
+@cindex 寄存器
+
+汇编器使用 AT&T 语法：源操作数在前，目的操作数在后。立即数操作数以 @samp{$} 开头，是带可选符号的十进制整数，或是以 @code{0x} 前缀书写的十六进制整数（@code{$0x10}、@code{$-0x10}）；前导零不会选择八进制，因此 @code{$010} 是十进制值 10。不接受字符与符号立即数。寄存器操作数以 @samp{%} 开头；在内存操作数的基址/变址部分，寄存器名也可以不带 @samp{%} 书写。寄存器名遵循通常的 x86-64 拼写：@code{%al}--@code{%dil}、@code{%ax}--@code{%di}、@code{%eax}--@code{%edi}、@code{%rax}--@code{%rdi}，带 @samp{b}/@samp{w}/@samp{d} 后缀的窄形式 @code{%r8}--@code{%r15}，以及 @code{%xmm0}--@code{%xmm15}。
+
+内存操作数写作 @code{@var{disp}(@var{base},@var{index},@var{scale})} 或 @code{@var{symbol}+@var{disp}(@var{base},@var{index},@var{scale})}。任何成分都可以省略；空的基址表示没有基址寄存器，比例默认为 1，且必须是 1、2、4 或 8。基址 @code{%rip} 选择 RIP 相对寻址，编译器访问全局变量用的就是它：
+
+@smallexample
+  movl g(%rip), %eax        # RIP-relative
+  movl 4(%rax,%rbx,8), %ecx # base + index*scale + disp
+  movl sym, %eax            # absolute, needs a relocation
+@end smallexample
+
+内存操作数可以带写成段寄存器前缀的@dfn{段覆盖}：接受 @code{%fs:} 与 @code{%gs:}（@code{movq %fs:0, %rax}）；其他段寄存器不受支持。
+
+符号操作数可以在符号名之后带一个@dfn{重定位修饰符}，写作 @code{@@@var{mod}}，大小写不敏感：@code{v@@tpoff}（local-exec TLS 偏移）、@code{v@@gottpoff}、@code{v@@GOTPCREL} 与 @code{v@@PLT}。修饰符决定汇编器为该操作数发出的重定位类型（@pxref{Relocation Types}）。
+
+@node Assembler Expression Syntax
+@subsection 汇编器表达式语法
+@cindex 表达式
+
+地址表达式是一个符号名、一个普通整数，或是带符号整数偏移的符号，即 @code{@var{sym}+@var{off}} 或 @code{@var{sym}-@var{off}}。不支持其他运算符；特别地，没有一般算术运算，也没有 @code{.}-当前地址项（@file{C23/Asm/Parse.lean}）。
+
+@node Assembler String Escapes
+@subsection 汇编器字符串转义
+@cindex 字符串转义
+
+@code{.ascii}、@code{.asciz} 与 @code{.string} 的字符串字面量写在双引号中。识别的转义有 @samp{\n}、@samp{\t}、@samp{\r}、@samp{\\}、@samp{\"}、八进制 @samp{\@var{ooo}}（一至三个八进制数字）和十六进制 @samp{\x@var{HH}}（一至两个十六进制数字）；反斜杠后的任何其他字符表示其自身。
+
+@node Unsupported Assembler Features
+@subsection 不受支持的汇编器特性
+@cindex 不受支持的汇编器特性
+
+未在 @ref{Assembler Directives} 中列出的伪指令，只有当其参数语法与某个已知伪指令冲突时才会以 @code{invalid assembly} 被拒绝；完全未知的伪指令名会被静默跳过，这使得 GNU @command{as} 常见的样板代码（如 @code{.section .note.GNU-stack,"",@@progbits}）可以照常汇编。未实现宏定义。@code{.size} 只接受数字大小；表达式操作数被静默忽略，函数的大小改为由 @code{.Lfe.@var{symbol}} 结束标记计算（@pxref{Symbol Attribute Directives}）。
+
+@node Assembler Directives
+@section 汇编器伪指令
+@cindex 汇编器伪指令
+@cindex 伪指令
+
+下面列出的伪指令均已实现（@file{C23/Asm/Parse.lean}）。已知伪指令的参数格式错误是错误（@code{invalid assembly}，并附文件名与行号）。
+
+@menu
+* Section Selection Directives::
+* Symbol Attribute Directives::
+* Alignment Directives::
+* Debug Information Directives::
+* Data Definition Directives::
+@end menu
+
+@node Section Selection Directives
+@subsection 节选择伪指令
+@cindex @code{.section}
+@cindex @code{.text}
+@cindex @code{.data}
+
+@table @code
+@item .text
+@itemx .data
+@itemx .rodata
+@itemx .bss
+@itemx .tdata
+@itemx .tbss
+@itemx .init_array
+@itemx .fini_array
+切换到代码节、可写数据节、只读数据节、零初始化节、线程局部已初始化节、线程局部零初始化节、构造器节或析构器节。汇编器总是在目标文件中按此顺序发出四个基本节 @code{.text}、@code{.data}、@code{.rodata} 与 @code{.bss}，即使某节保持为空；其他节只在含有数据时才出现。
+
+@item .section @var{name}[@code{,}"@var{flags}"[@code{,}@@@var{type}]]
+切换到指定名称的节。上面八个名称也接受这种 GNU 形式。任何其他名称都会创建一个以该名字命名的真实节：可选的标志串选择节标志（@samp{a} 已分配、@samp{w} 可写、@samp{x} 可执行、@samp{T} 线程局部、@samp{M} 可合并、@samp{S} 字符串），可选的类型标记（@code{@@progbits}、@code{@@nobits}、@code{@@init_array}、@code{@@fini_array}、@code{@@note}；也接受用 @code{%} 代替 @code{@@}）选择节类型。本工具链自身源码用到的节（如 @code{.note.GNU-stack}）按其名称与标志发出。
+
+@item .section
+@itemx .pushsection @dots{}
+@itemx .popsection
+@itemx .previous
+@code{.pushsection} 的行为与 @code{.section} 相同，但会把前一个节压入栈中；@code{.popsection} 与 @code{.previous} 切回最近一次 @code{.pushsection} 保存的节。
+@end table
+
+@node Symbol Attribute Directives
+@subsection 符号属性伪指令
+@cindex @code{.globl}
+@cindex @code{.weak}
+@cindex @code{.local}
+@cindex @code{.set}
+@cindex @code{.type}
+@cindex @code{.size}
+
+@table @code
+@item .globl @var{symbol}
+@itemx .global @var{symbol}
+把 @var{symbol} 标记为全局（外部）符号。
+
+@item .weak @var{symbol}
+把 @var{symbol} 标记为弱符号。弱绑定在两者都声明时覆盖全局绑定。
+
+@item .local @var{symbol}
+把 @var{symbol} 标记为局部符号：即使它本应是全局或弱符号，它仍以 @code{STB_LOCAL} 留在符号表中。
+
+@item .set @var{alias}, @var{symbol}
+把 @var{alias} 定义为 @var{symbol} 的另一个名字：别名表示同一节和同一偏移。别名出现在符号表中各标号之后，绑定规则与标号相同。前向引用在整个文件解析完之后解析。
+@end table
+
+@noindent
+剩下两个伪指令接受符号的类型与大小：
+
+@table @code
+@item .type @var{symbol},@@function
+@itemx .type @var{symbol},@@object
+设置符号在符号表中的类型：@code{@@function}（或 @code{%function}）给出 @code{STT_FUNC}，@code{@@object}（或 @code{%object}）给出 @code{STT_OBJECT}，任何其他类型实参给出 @code{STT_NOTYPE}。@code{.tdata} 或 @code{.tbss} 节中没有 @code{.type} 伪指令的标号得到 @code{STT_TLS}。
+
+@item .size @var{symbol},@var{n}
+把 @var{n} 记为该符号在符号表中的大小。大小默认为 0。像 @code{.@var{-}f} 这样的表达式操作数会被忽略；汇编器改为从代码生成器发出的 @code{.Lfe.@var{symbol}} 结束标记计算函数的大小。
+@end table
+
+@node Alignment Directives
+@subsection 对齐伪指令
+@cindex @code{.align}
+@cindex @code{.balign}
+@cindex @code{.p2align}
+
+@table @code
+@item .align @var{n}
+@itemx .balign @var{n}
+把当前位置对齐到 @var{n} 字节；@var{n} 是字节数，不是 2 的幂。在可执行节（@code{.text}，或任何标志含 @samp{x} 的节）中，填充用单字节 @code{nop}（0x90）；其他地方用零字节。接受第二个填充实参但忽略之。
+
+@item .p2align @var{n}
+对齐到 @code{2^@var{n}} 字节，填充规则相同。
+@end table
+
+@node Debug Information Directives
+@subsection 调试信息伪指令
+@cindex @code{.file}
+@cindex @code{.loc}
+
+@table @code
+@item .file @var{n} "@var{name}"
+为行表登记编号为 @var{n}、名为 @var{name} 的源文件。
+
+@item .loc @var{file} @var{line} @var{column}
+记录当前节中接下来的代码起始于源文件 @var{file} 的第 @var{line} 行第 @var{column} 列。
+@end table
+
+@noindent
+当文件含有 @code{.file} 或 @code{.loc} 伪指令（或代码生成器的行标记）时，汇编器会发出 DWARF 行号信息：即 @code{.debug_line}、@code{.debug_info}、@code{.debug_abbrev} 与 @code{.debug_str} 节（@file{C23/Asm/Dwarf.lean}）。@option{-g} 选项使编译器发出这些标记（@pxref{Debugging Options}）。
+
+@node Data Definition Directives
+@subsection 数据定义伪指令
+@cindex @code{.byte}
+@cindex @code{.quad}
+@cindex @code{.asciz}
+@cindex 数据定义伪指令
+
+@table @code
+@item .byte @var{v}[@code{,}@var{v}@dots{}]
+每个值发出一个字节；值回绕到 8 位（二进制补码）。
+
+@item .short @var{v}[@code{,}@var{v}@dots{}]
+@itemx .word @var{v}[@dots{}]
+@itemx .value @var{v}[@dots{}]
+发出 2 字节小端值。
+
+@item .long @var{v}[@code{,}@var{v}@dots{}]
+发出 4 字节小端值。单个符号值 @code{.long @var{sym}} 会发出一个占位符和一个 @code{R_X86_64_32} 重定位。
+
+@item .quad @var{v}[@code{,}@var{v}@dots{}]
+发出 8 字节小端值。单个符号值 @code{.quad @var{sym}} 会发出一个 @code{R_X86_64_64} 重定位；数值则直接发出。
+
+@item .zero @var{n}
+@itemx .skip @var{n}
+发出 @var{n} 个零字节。在 @code{.bss} 中这只推进节的大小；@code{.bss} 中任何其他数据伪指令都是错误 @code{.bss can only contain zeros}。
+
+@item .ascii "@var{string}"
+发出 @var{string} 的字节，不带终止 NUL。
+
+@item .asciz "@var{string}"
+@itemx .string "@var{string}"
+发出 @var{string} 的字节，后跟一个 NUL 字节。
+@end table
+
+@node Assembler Output Format
+@section 汇编器输出格式
+@cindex 目标文件格式
+@cindex ELF
+
+汇编器通过 @file{C23/Elf/Rel.lean} 写出 ELF64 可重定位目标（@code{ET_REL}、@code{EM_X86_64}）。布局是约定俗成的：ELF 头、节数据，然后是节头表；第一个节头是强制的空表项。
+
+@menu
+* Object File Sections::
+* Symbol Table Layout::
+* Relocation Types::
+* Branch Relaxation::
+* GNU as Object Compatibility::
+@end menu
+
+@node Object File Sections
+@subsection 目标文件的节
+@cindex 节
+
+四个基本节 @code{.text}、@code{.data}、@code{.rodata} 与 @code{.bss} 总是按此顺序出现，其后是文件创建的任何命名节或 TLS 节，再后是 @code{.symtab}、@code{.strtab} 与 @code{.shstrtab}。@code{.bss} 的类型是 @code{SHT_NOBITS}，不占用文件空间。节标志遵循节的种类：@code{.text} 可执行且已分配，@code{.data} 与 @code{.bss} 可写且已分配，@code{.rodata} 只已分配。命名节只有在其标志含 @samp{a} 时才已分配，按其 @samp{w}/@samp{x} 标志决定可写或可执行，按其 @samp{T} 标志或 @code{.tdata}/@code{.tbss} 种类决定是否线程局部；@code{@@init_array} 与 @code{@@fini_array} 节分别得到 @code{SHT_INIT_ARRAY} 与 @code{SHT_FINI_ARRAY} 类型，@code{@@note} 得到 @code{SHT_NOTE}。每个有重定位的节后面都跟着一个类型为 @code{SHT_RELA}、表项 24 字节（@code{r_offset}、@code{r_info}、@code{r_addend}）的 @code{.rela.@var{sec}} 节，其中 @code{r_info} 把符号索引与重定位类型打包为 @code{@var{sym} << 32 | @var{type}}。
+
+@node Symbol Table Layout
+@subsection 符号表布局
+@cindex 符号表
+@cindex 节符号
+
+符号表以强制的空表项开始，然后每个输出节列出一个节符号（@code{STT_SECTION}，局部，以节命名），然后按程序顺序列出文件的标号，再后是 @code{.set} 别名，最后是被重定位引用的未定义符号（全局或弱）。文件中先写局部符号，再写全局与弱符号；@code{.symtab} 头在 @code{sh_info} 中记录第一个全局符号的索引，在 @code{sh_link} 中记录字符串表。每个表项是 24 字节的 @code{Elf64_Sym}。名字以 @samp{.L} 开头的标号除非声明为全局或弱符号，否则被省略。
+
+@node Relocation Types
+@subsection 重定位类型
+@cindex 重定位
+
+汇编器发出的 x86-64 重定位类型有（@file{C23/Core/Obj.lean}）：
+
+@table @code
+@item R_X86_64_64
+8 字节绝对重定位；由 @code{.quad @var{sym}} 产生。
+
+@item R_X86_64_PC32
+4 字节 PC 相对重定位；由 RIP 相对内存操作数（如 @code{@var{sym}(%rip)}）以及 @code{jmp} 和条件分支的长形式产生。
+
+@item R_X86_64_PLT32
+4 字节到 PLT 的 PC 相对重定位；由 @code{call @var{sym}} 和 @code{@var{sym}@@PLT} 产生。在静态链接中它的解析方式与 @code{R_X86_64_PC32} 相同。
+
+@item R_X86_64_32
+4 字节绝对重定位，零扩展；由 @code{.long @var{sym}} 产生。
+
+@item R_X86_64_32S
+4 字节绝对重定位，符号扩展；由含符号名的绝对内存操作数产生，如 @code{movl @var{sym}, %eax}。
+
+@item R_X86_64_TPOFF32
+4 字节 local-exec TLS 偏移；由 @code{@@tpoff} 操作数产生。链接器把它解析为符号相对线程指针的偏移。
+
+@item R_X86_64_GOTTPOFF
+由 @code{@@gottpoff} 操作数产生（经由 GOT 的 initial-exec TLS）。
+
+@item R_X86_64_REX_GOTPCRELX
+由 @code{@@GOTPCREL} 操作数产生（GOT 相对）。
+@end table
+
+@noindent
+@file{C23/Core/Obj.lean} 中其余的类型（动态、DTPMOD 与 DTPOFF 形式）由链接器与目标文件读取器产生，而不是由汇编器自身的 fixup 产生。
+
+汇编器能自行解析的 fixup 不产生重定位：指向同一节中局部标号的 PC 相对引用被折叠成常量；指向其他节中局部标号的引用变成针对该节节符号的重定位，标号的偏移被折叠进加数。
+
+@node Branch Relaxation
+@subsection 分支松弛
+@cindex 分支松弛
+
+@code{jmp} 与指向同一节中既非全局也非弱标号的条件分支，先以长形式（@code{E9} / @code{0F 80+@var{cc}}，带 32 位位移）发出，然后迭代到不动点，只要目标仍在有符号 8 位可达范围内，就缩短为 2 字节的 @code{rel8} 形式（@code{EB} / @code{70+@var{cc}}）。如果某个被缩短的分支在后续处理之后超出范围，汇编会以 @code{branch relaxation failed: @var{label} out of rel8 range} 失败。
+
+@node GNU as Object Compatibility
+@subsection 与 GNU as 目标文件的兼容性
+@cindex GNU as
+
+目标文件读取器接受 GNU @command{as} 产生的可重定位 ELF64 目标，因此这类文件可以与本工具链自己的目标一起链接。节按其 @code{sh_type} 分类，因此上述四个节名之外的节名都会被保留。格式错误的输入会以指名该文件的诊断被拒绝，例如 @code{@var{f}: not an ELF file}、@code{@var{f}: not a relocatable object (e_type = @var{n})} 或 @code{@var{f}: unsupported relocation type @var{n}}。

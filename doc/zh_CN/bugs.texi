@@ -1,0 +1,109 @@
+@c doc/bugs.texi -- DOC-LIMITS
+@node Reporting Bugs
+@chapter 报告缺陷
+
+在报告缺陷之前，请先查阅 @ref{Known Limitations}：许多表面上的缺陷其实是已有文档记载的限制，其中列出的失败测试领域也早已为人所知。如果你遇到的行为不在其中，本章将说明一份有用的缺陷报告应当包含哪些内容，以及如何准备这样一份报告。
+
+@menu
+* Checking Whether a Bug Is Known::
+* What to Put in a Bug Report::
+* Minimizing Test Cases::
+* Using an Oracle Compiler::
+* Writing a Repository Test Case::
+* Where to Send Bug Reports::
+@end menu
+
+@node Checking Whether a Bug Is Known
+@section 检查缺陷是否已知
+
+@cindex 已知缺陷
+@cindex 缺陷报告
+
+在撰写报告之前，请先逐项完成这份清单：
+
+@enumerate
+@item
+阅读 @ref{Known Limitations}。不支持的功能是按设计失败，而非偶然失败；限制一章列出了这些功能，因此在所列领域中的失败属于预期行为。
+@item
+查阅 @ref{Known Failing Test Areas} 中的已知失败测试领域。如果你的程序正是在这些领域中失败，那么该缺陷已被跟踪；仅仅复述一个已知失败的报告没有帮助。
+@item
+用最简单的命令行复现问题。如果增删一个被静默忽略的选项（@pxref{Silently Ignored Command-Line Options}）没有任何影响，那么问题不出在这个选项上。
+@item
+比较 @option{-O0} 与 @option{-O1} 的输出。记住 @option{-O2} 和 @option{-O3} 是在 @option{-O1} 的基础上启用更多优化，因此只在 @option{-O2} 或 @option{-O3} 下出现的失败可能是优化器缺陷而非前端缺陷（@pxref{Optimization Level Mapping}）。
+@end enumerate
+
+@node What to Put in a Bug Report
+@section 缺陷报告中应包含的内容
+
+一份缺陷报告应当包含足够的信息，使他人能够复现问题。请包含以下全部内容：
+
+@itemize @bullet
+@item
+编译器的确切版本字符串，来自 @command{c23cc --version}：
+
+@smallexample
+$ c23cc --version
+c23cc (lean-c23) 0.1
+There is NO WARRANTY, to the extent permitted by law.
+@end smallexample
+
+@item
+@strong{完整命令行}，包括你使用的每一个选项和所有输入文件的名称。
+@item
+同一条命令加上 @option{-v} 后的输出，它会打印驱动选择的系统根（sysroot）（@file{C23/Driver/Main.lean}，@code{defaultSysroot}：依次取 @option{--sysroot} 选项、@env{C23_SYSROOT} 环境变量、编译器旁边的 @file{build/sysroot} 目录）。头文件或库查找错误是最常见的依赖环境的失败，而 sysroot 一行能立即定位它。
+@item
+@strong{最小测试用例}（@pxref{Minimizing Test Cases}）。
+@item
+@strong{期望输出}与@strong{实际输出}，分开陈述。对于错误编译（miscompilation），分别给出程序在参照编译器（oracle compiler）和 @command{c23cc} 下的输出或退出状态；对于错误的诊断，给出你期望的诊断（如可能，引用 C23 条款）与你实际得到的诊断，或者说明没有产生任何诊断。
+@item
+对于生成错误代码的缺陷，附上 @command{c23cc --emit-ir} 与 @command{c23cc -S} 产生的@strong{IR 与汇编}，它们能显示行为在哪一个流水线阶段出现分歧（@pxref{Minimizing Test Cases}）。
+@end itemize
+
+@node Minimizing Test Cases
+@section 缩小测试用例
+
+@cindex 缩小测试用例
+
+把失败的程序缩减到仍能展示问题的最小源代码。附有十行测试用例的报告通常会有人处理；附有上千行程序的报告往往无人问津。实用步骤：
+
+@itemize @bullet
+@item
+逐个删除函数、声明和头文件，每删一处就重新编译，直到再删除任何东西都会改变行为为止。
+@item
+把复杂表达式换成仍能保留失败现象的更简单表达式（例如，把一个计算得到的值换成它所产生的常量）。
+@item
+如果问题是缺失或错误的诊断，使用 @option{-fsyntax-only}；这会完全跳过代码生成，使报告与后端无关。
+@item
+如果程序能编译但运行结果不对，用 @command{c23cc --emit-ir} 转储 IR，用 @command{c23cc -S} 转储汇编。如果 IR 已经不对，缺陷在前端（解析器、语义分析器、IR 降级）；如果 IR 正确而汇编不对，缺陷在代码生成或寄存器分配；如果两者看起来都正确，缺陷可能在汇编器、链接器或运行时库。
+@item
+如果失败涉及某个库函数，检查一个只调用该函数的小程序是否以同样方式失败；如果是，缺陷在库中，而不在你的程序里。
+@end itemize
+
+@node Using an Oracle Compiler
+@section 使用参照编译器
+
+@cindex 参照编译器
+@cindex gcc
+@cindex clang
+
+对于输出错误的缺陷，将 @command{c23cc} 与一个成熟的编译器对比。仓库自带的测试套件就是这样系统地做的：@file{scripts/validate_tests.py} 用 GCC（系统 @command{gcc} 加 glibc，@option{-std=c2x}）或 Lean 工具链自带的 clang 编译每个测试，并检查测试记录的期望输出与参照编译器的实际输出一致。你也可以手动使用同样的思路：
+
+@smallexample
+gcc -std=c2x -fno-builtin -no-pie t.c -o t-gcc && ./t-gcc
+c23cc t.c -o t-c23cc && ./t-c23cc
+diff <(./t-gcc) <(./t-c23cc)
+@end smallexample
+
+如果两者不一致，期望输出就是参照编译器产生的结果——除非程序依赖标准留作未指定的行为，此时参照编译器并不权威。要检查的是已有测试的期望而不是你自己的程序时，对测试文件或目录运行 @command{python3 scripts/validate_tests.py}；当测试记录的 @file{.expected} 文件与参照编译器不一致时，它报告 @code{mismatch}，当参照编译器本身无法编译该测试时（例如 clang 15 缺少某些 C23 特性），它报告 @code{unsupported}。
+
+@node Writing a Repository Test Case
+@section 编写仓库测试用例
+
+如果可以，请把复现用例按仓库自带的格式附上，这样它就能直接加入 @file{tests/c} 和棘轮（ratchet）。该格式记录在 @file{scripts/run_tests.py} 的文件头和 @file{docs/DESIGN.md}（测试文件格式一节）中。简而言之：一个测试是 @file{tests/c/@dots{}} 下的一个 @file{.c} 文件，带有 @code{// KEY: value} 形式的元数据头（@code{FEATURES}、@code{MODE}、@code{EXIT}、@code{FILES}、@code{ORACLE}），以及一个存放精确期望标准输出的 @file{.expected} 文件（即使为空也要创建）。辅助翻译单元放进 @file{aux/} 子目录，并在 @code{FILES} 行中列出。编译模式测试使用 @code{MODE: compile-fail}，期望编译器拒绝该源文件；预处理测试使用 @code{MODE: pp}，将 @command{c23cc -E} 的输出与一个 @file{.i} 文件逐记号比较。
+
+@node Where to Send Bug Reports
+@section 发送缺陷报告的位置
+
+将缺陷报告发送到项目的问题跟踪器 @uref{https://github.com/114514-Quant/c23-toolchain/issues}。@command{c23cc --help} 与 @command{c23ar --help} 会打印同一地址，@command{c23ar} 被错误调用时也会打印它。
+
+包含最小测试用例、编译器版本、完整命令行以及期望/实际输出（如上所述的全部内容）的报告通常第一次尝试就能复现；缺少其中任何一项的报告通常不能。

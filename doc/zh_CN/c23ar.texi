@@ -1,0 +1,151 @@
+@c doc/c23ar.texi -- DOC-C23AR
+@node Invoking c23ar
+@chapter 调用 @command{c23ar}
+
+@cindex c23ar
+@cindex 静态归档
+@cindex 归档，创建与检查
+
+@command{c23ar} 创建并检查静态归档（static archive）：即把可重定位目标文件打包起来供日后链接的 @code{.a} 文件。它是一个极简的 @command{ar}，恰好有三个命令：@code{rcs} 创建一个带 GNU 风格符号索引的归档，@code{t} 列出其成员，@code{x} 把成员抽取到当前目录。链接时，编译器驱动 @command{c23cc} 直接读取这类归档（@pxref{Link Options}）；@command{c23ar} 本身从不做链接。
+
+@smallexample
+c23ar rcs|t|x @var{archive} [@var{member}...]
+@end smallexample
+
+@menu
+* c23ar Commands::                       创建、列出与抽取成员。
+* c23ar Archive Format::                 成员头、长名、对齐。
+* c23ar Symbol Index::                    索引记录哪些符号。
+* c23ar Diagnostics and Exit Status::    消息与退出码。
+* c23ar Limitations and GNU Compatibility::  缺失的命令、修饰符与选项。
+@end menu
+
+@node c23ar Commands
+@section c23ar 命令
+
+@cindex c23ar 命令
+@cindex 创建归档
+@cindex 列出归档成员
+@cindex 抽取归档成员
+
+命令是 @code{rcs}、@code{t}、@code{x} 三者之一，作为第一个实参、以一个单词的形式给出；没有单字母命令，也没有修饰符（@pxref{c23ar Limitations and GNU Compatibility}）。@code{rcs} 使用 @var{member} 实参；@code{t} 与 @code{x} 完全忽略它们。
+
+@table @code
+@item rcs
+@cindex rcs
+用给定的 @var{member} 文件创建 @var{archive}。每个成员都按命令行上给出的顺序原样读入并存储，并根据成员导出的符号构建一个 GNU 风格的符号索引（@pxref{c23ar Symbol Index}）。若不给出成员，@code{rcs} 创建一个只含魔数的归档。归档只有在所有成员都读取并解析成功之后才会写出，因此某个成员失败时，已存在的同名归档不会被改动。与 GNU @command{ar} 的 @option{r} 不同，@code{rcs} 从不保留或替换既有归档中的个别成员：整个文件从头重写，覆盖归档名下已存在的任何文件（@file{C23/Link/Ar.lean}）。
+
+@item t
+在标准输出上列出每个成员的名字，每行一个，按文件顺序。符号索引与长名表不会被列出。
+
+@item x
+抽取每个成员：把其内容写入当前目录下以成员命名的文件，覆盖已存在的文件。不支持选择性抽取；在命令行上给出成员名没有任何效果。成员名按原样使用，因此以带目录成分的名字归档的成员（例如 @samp{sub/t1.o}）会写到相对于当前目录的那个路径，若该目录不存在则抽取失败。
+@end table
+
+@node c23ar Archive Format
+@section c23ar 归档格式
+
+@cindex 归档格式
+@cindex 成员头
+@cindex 长成员名
+@cindex 确定性归档
+
+归档以魔数 @samp{!<arch>\n} 开头，其后每个被存储的文件对应一个成员（@file{C23/Link/Ar.lean}）。每个成员都有一个 60 字节的 ASCII 头：
+
+@multitable @columnfractions .18 .14 .68
+@headitem 字段 @tab 宽度 @tab 内容
+@item @code{name} @tab 16 @tab 成员名，右侧以空格填充。
+@item @code{mtime} @tab 12 @tab 恒为 @samp{0}。
+@item @code{uid} @tab 6 @tab 恒为 @samp{0}。
+@item @code{gid} @tab 6 @tab 恒为 @samp{0}。
+@item @code{mode} @tab 8 @tab 恒为 @samp{0}。
+@item @code{size} @tab 10 @tab 成员大小（字节），十进制，右侧以空格填充。
+@item @code{fmag} @tab 2 @tab 两个字符 @samp{`\n}。
+@end multitable
+
+每个字段都是 ASCII，右侧以空格填充。时间戳、属主与模式字段总是写为 @samp{0}，因此归档是确定性的，如同 GNU @command{ar} 的确定性模式（@option{D}）。当大小为奇数时，成员数据以单个 @samp{\n} 字节填充到偶数长度，因此每个成员都占据偶数字节（@file{C23/Proofs/W5/Ar.lean}）。
+
+成员名就是在 @code{rcs} 命令行上给出的名字，包括任何目录成分；@command{c23ar} 既不剥离目录也不截断名字。不超过 15 个字符的名字按 GNU 风格存储为 16 字节字段中的 @samp{name/}。更长的名字存储在一个名为 @samp{//} 的特殊成员（长名表）中，其内容是形如 @samp{name/\n} 的条目；名字字段为 @samp{/@var{n}} 的成员使用该表中字节偏移 @var{n} 处的名字。第三个特殊成员 @samp{/} 是符号索引（@pxref{c23ar Symbol Index}）；它最先写出，先于 @samp{//} 和普通成员。归档没有符号时省略符号索引，没有成员名超过 15 个字符时省略长名表。读取方必须跳过这两个特殊成员；@command{c23ar} 从不列出或抽取它们。
+
+读取方忽略时间戳、属主与模式字段（那里接受任何十进制值），并接受不带尾部 @samp{/} 的成员名。它拒绝以下文件：前八个字节不是魔数的文件、越过文件末尾的成员头或成员数据、最后两个头字节不是 @samp{`\n} 的成员、不是十进制的 size 字段，以及超出长名表范围的长名偏移，诊断信息见 @ref{c23ar Diagnostics and Exit Status}。
+
+该格式就是 GNU/System V 归档格式，因此 @command{c23ar} 写出的归档可以被 GNU @command{ar} 与 @command{nm} 读取，而 @command{c23ar} 也能读取 GNU @command{ar} 写出的归档，包括其中的符号索引与长名表成员。
+
+@node c23ar Symbol Index
+@section c23ar 符号索引
+
+@cindex 符号索引
+@cindex 导出符号
+@cindex 全局符号，归档索引中
+
+@command{rcs} 命令根据成员的 ELF64 符号表构建 GNU 风格的符号索引（@file{C23/Link/Ar/ElfSymbols.lean}）。一个符号被索引的条件是：它处于@emph{已定义}状态——其 @code{st_shndx} 不是 @code{SHN_UNDEF}——且其绑定是 @code{STB_GLOBAL} 或 @code{STB_WEAK}。局部符号与未定义引用被排除。名字取自成员的字符串表，按符号表顺序；成员按命令行顺序处理。若两个成员定义了同一个符号，索引会为每个定义成员各记录一条。没有这类符号的成员不贡献条目，完全没有符号的归档没有 @samp{/} 成员。
+
+符号索引是面向 GNU 工具的兼容性特性：@command{c23cc} 内部的链接器不查询它，而是读取每个成员并按已定义符号挑选，采用经典的从左到右归档语义（@file{C23/Link/Resolve.lean}）。
+
+@node c23ar Diagnostics and Exit Status
+@section c23ar 诊断与退出状态
+
+@cindex c23ar 的退出状态
+@cindex c23ar 的诊断
+@cindex c23ar 的用法消息
+
+@command{c23ar} 在请求的操作成功时以状态 0 退出，否则以 1 退出（@file{ArMain.lean}）。有两个立即选项会在检查任何命令之前打印信息并以状态 0 退出：@option{--help} 在标准输出上打印包含三个命令与缺陷报告地址的用法摘要，@option{--version} 打印版本行 @samp{c23ar (lean-c23) @var{version}} 及其担保免责声明，格式与 @command{c23cc --version} 相同（@pxref{Overall Options}）。
+
+诊断写入标准错误，每行一条，形如以下之一：
+
+@table @samp
+@item usage: c23ar rcs|t|x <archive> [<member> ...]
+当 @command{c23ar} 以少于两个实参被调用时打印，其后是第二行缺陷报告地址 @samp{Report bugs to: @var{address}}。
+
+@item c23ar: unknown command @var{cmd}
+第一个实参不是 @code{rcs}、@code{t}、@code{x} 之一。
+
+@item c23ar: cannot read @var{member}
+（@code{rcs}）某个成员文件无法读取。
+
+@item c23ar: @var{member}: @var{diag}
+（@code{rcs}）某个成员不是可用的 ELF64 可重定位目标文件。诊断为 @samp{not an ELF object}、@samp{not a 64-bit ELF}、@samp{not a relocatable object}、@samp{no symbol table}、@samp{corrupt section headers}、@samp{corrupt symbol string-table link} 或 @samp{corrupt symbol table} 之一，每条都以成员名开头。
+
+@item c23ar: @var{diag}
+（@code{t}、@code{x}）归档无法读取。诊断为 @samp{archive: bad magic}、@samp{archive: truncated member header}、@samp{archive: bad member magic}、@samp{archive: bad member size}、@samp{archive: truncated member data}、@samp{archive: bad long-name offset} 或 @samp{archive: long-name offset out of range} 之一。
+@end table
+
+@var{diag} 是编译器标准形式 @samp{@var{file}:@var{line}:@var{column}: error: @var{message}} 的诊断；由于 @command{c23ar} 的错误不携带源位置，位置显示为 @samp{:0:0:}。例如：
+
+@smallexample
+c23ar: bad.o: :0:0: error: bad.o: not an ELF object
+c23ar: :0:0: error: archive: bad magic
+@end smallexample
+
+读取不存在的归档，或向不存在的目录抽取，会引发未捕获的 I/O 异常，
+
+@smallexample
+uncaught exception: no such file or directory (error code: 2)
+  file: @var{archive}
+@end smallexample
+
+@noindent
+并以状态 1 退出。
+
+@node c23ar Limitations and GNU Compatibility
+@section c23ar 的限制与 GNU 兼容性
+
+@cindex c23ar 的限制
+@cindex GNU ar，与……的差异
+
+与 GNU @command{ar} 相比，@command{c23ar} 只实现了上述操作（@pxref{c23ar Commands}）：
+
+@itemize @bullet
+@item
+除 @code{rcs}、@code{t} 与 @code{x} 之外没有其他命令：没有删除（@option{d}）、快速追加（@option{q}）、移动（@option{m}）、打印（@option{p}）或成员替换（@option{r}）。
+@item
+没有修饰符：没有定位修饰符（@option{a}、@option{b}、@option{i}），没有 @option{u}（更新），没有 @option{o}（抽取时保留时间戳），没有 @option{T}（瘦归档），也没有 @option{D}/@option{U}（归档总是以确定性形式写出）。
+@item
+@code{rcs} 总是重写整个归档；它无法在既有归档中插入、替换或删除个别成员。
+@item
+没有选择性列出或抽取：@code{t} 与 @code{x} 忽略成员参数。
+@item
+没有 @command{ranlib} 等价物：符号索引只由 @code{rcs} 在创建时写入。
+@item
+除两个立即选项 @option{--help} 与 @option{--version}（打印用法摘要与版本信息并以状态 0 退出）之外没有其他选项；唯一的其余用法信息是用法错误时打印的一行用法消息。
+@end itemize

@@ -1,0 +1,308 @@
+@c doc/libc-misc.texi -- DOC-LIBC-MISC
+@node Type-Generic Bit and Checked Arithmetic Headers
+@section Type-Generic Bit and Checked Arithmetic Headers
+@cindex type-generic math
+@cindex bit and byte utilities
+@cindex checked integer arithmetic
+@cindex optional feature headers
+
+The C library completes its C23 arithmetic coverage with the type-generic
+math macros of @code{<tgmath.h>}, the bit and byte utilities of
+@code{<stdbit.h>} and the checked integer arithmetic macros of
+@code{<stdckdint.h>}.  The complex arithmetic header @code{<complex.h>}
+is provided as well (@pxref{Complex Arithmetic Header}).  The two
+optional feature headers @code{<threads.h>} and @code{<stdatomic.h>}
+are provided as real implementations too
+(@pxref{Optional Feature Headers}).
+
+@menu
+* The Type-Generic Math Header::
+* The Bit and Byte Utilities Header::
+* Checked Integer Arithmetic Header::
+* Complex Arithmetic Header::
+* Optional Feature Headers::
+@end menu
+
+@node The Type-Generic Math Header
+@subsection The Type-Generic Math Header
+@cindex type-generic math
+
+The header @code{<tgmath.h>} declares the type-generic macros for the real
+floating-point functions of @code{<math.h>}; including it also includes
+@code{<math.h>} (@file{include/tgmath.h}).  Each macro has the name of a
+@code{<math.h>} function and expands to a call to the variant whose type
+matches the arguments, so @code{sqrt} expands to a call of @code{sqrtf},
+@code{sqrt} or @code{sqrtl}.  The selection is implemented with
+@code{_Generic} over the common type of the arguments.  The controlling
+expression of a @code{_Generic} selection is not evaluated, so every
+argument is evaluated exactly once, at the call itself.
+
+Because the macro and the @code{<math.h>} function of the same name
+coexist, the function designator inside the macro expansion is protected
+by the usual ``blue paint'' rule: a macro name is not replaced again
+inside its own expansion, so the inner @code{sin} designates the
+@code{<math.h>} function.
+
+An argument with a real floating type selects the variant of its own
+type; an integer argument counts as @code{double} (C23 7.27p3, as cited
+by the header's implementation notes).  For two or more real arguments
+the macro first maps each argument to its representative type ---
+@code{float}, @code{long double}, or @code{double} for everything else
+--- and then takes the common type of the representatives.  Mapping to
+representatives before combining avoids the usual arithmetic conversions
+of the original arguments, which would let a @code{float} argument
+swallow a @code{double} one: @code{hypot(1, 2.0f)} selects @code{hypot},
+not @code{hypotf}.
+
+@smallexample
+sin(1)              /* double sin: an integer argument counts as double */
+sqrt(2u)            /* double sqrt */
+hypot(1.0f, 2.0f)   /* float hypotf */
+hypot(1.0f, 2.0)    /* double hypot */
+hypot(1, 2.0f)      /* double hypot */
+ldexp(1.5f, 4)      /* float ldexpf: the int exponent does not participate */
+@end smallexample
+
+The macros cover these @code{<math.h>} functions:
+
+@itemize @bullet
+@item
+Trigonometric: @code{acos}, @code{asin}, @code{atan}, @code{atan2},
+@code{cos}, @code{sin}, @code{tan}.
+@item
+Hyperbolic: @code{acosh}, @code{asinh}, @code{atanh}, @code{cosh},
+@code{sinh}, @code{tanh}.
+@item
+Exponential and logarithmic: @code{exp}, @code{exp2}, @code{expm1},
+@code{log}, @code{log10}, @code{log1p}, @code{log2}.
+@item
+Power and absolute value: @code{pow}, @code{sqrt}, @code{cbrt},
+@code{fabs}, @code{hypot}.
+@item
+Nearest integer: @code{ceil}, @code{floor}, @code{round},
+@code{roundeven}, @code{nearbyint}, @code{rint}, @code{trunc}.
+@item
+Remainder, manipulation and maximum/minimum: @code{fmod},
+@code{remainder}, @code{fdim}, @code{fmax}, @code{fmin},
+@code{fmaximum}, @code{fminimum}, @code{copysign}, @code{nextafter}.
+@item
+Fused multiply-add: @code{fma}, which takes three real arguments.
+@item
+Mixed real/integer signatures: @code{ldexp} and @code{frexp}, whose
+generic type is that of the floating argument.
+@end itemize
+
+Functions that return an integer result, such as @code{lrint},
+@code{lround} or @code{ilogb}, are not type-generic and remain the
+ordinary @code{<math.h>} functions.  Complex mappings are provided for
+the complex functions of @code{<complex.h>}: when the argument is a
+complex type, the macro dispatches to the corresponding @code{c}
+function with the matching suffix (@file{include/tgmath.h}).  The
+underlying real functions are documented in @ref{Mathematics Exponential and Power Functions} and @ref{Mathematics Trigonometric Hyperbolic and Special Functions}, and the complex functions in
+@ref{Complex Arithmetic Header}.
+
+@node The Bit and Byte Utilities Header
+@subsection The Bit and Byte Utilities Header
+@cindex bit utilities
+@cindex byte order
+
+@code{<stdbit.h>} defines @code{__STDC_VERSION_STDBIT_H__} as
+@code{202311L} and provides the C23 bit and byte utilities
+(@file{include/stdbit.h}).
+
+Three macros report the byte order of the execution environment:
+@code{__STDC_ENDIAN_LITTLE__}, @code{__STDC_ENDIAN_BIG__} and
+@code{__STDC_ENDIAN_NATIVE__}.  They expand to unequal integer constant
+expressions; their values are implementation-defined.
+@code{__STDC_ENDIAN_NATIVE__} equals @code{__STDC_ENDIAN_LITTLE__} or
+@code{__STDC_ENDIAN_BIG__} according to the byte order of the execution
+environment; on the only supported target, x86_64 Linux, it equals
+@code{__STDC_ENDIAN_LITTLE__}.
+
+@smallexample
+#if __STDC_ENDIAN_NATIVE__ == __STDC_ENDIAN_LITTLE__
+    /* little-endian fast path */
+#endif
+@end smallexample
+
+The bit utilities follow one shape: for every family below, the header
+declares five functions, one per unsigned width --- suffix @code{_uc} for
+@code{unsigned char}, @code{_us} for @code{unsigned short}, @code{_ui}
+for @code{unsigned int}, @code{_ul} for @code{unsigned long} and
+@code{_ull} for @code{unsigned long long} --- and a type-generic macro of
+the same name without the suffix.  The macro dispatches on @code{sizeof}
+the argument, which works for every unsigned integer type of a given
+width; @code{sizeof} does not evaluate its operand and the chosen branch
+calls the function once, so the argument is evaluated exactly once.
+
+@table @code
+@item stdc_leading_zeros (@var{value})
+Number of 0 bits above the most significant 1 bit; 0 when the most
+significant bit is set.
+@item stdc_leading_ones (@var{value})
+Number of 1 bits at the top of @var{value}.
+@item stdc_trailing_zeros (@var{value})
+Number of 0 bits below the least significant 1 bit; the width of the
+type when @var{value} is 0.
+@item stdc_trailing_ones (@var{value})
+Number of 1 bits at the bottom of @var{value}.
+@item stdc_first_leading_zero (@var{value})
+1-based position of the most significant 0 bit, counted from the most
+significant bit; 0 when there is none.
+@item stdc_first_leading_one (@var{value})
+1-based position of the most significant 1 bit; 0 when @var{value} is 0.
+@item stdc_first_trailing_zero (@var{value})
+1-based position of the least significant 0 bit, counted from the least
+significant bit; 0 when there is none.
+@item stdc_first_trailing_one (@var{value})
+1-based position of the least significant 1 bit; 0 when @var{value} is 0.
+@item stdc_count_ones (@var{value})
+Number of 1 bits.
+@item stdc_count_zeros (@var{value})
+Number of 0 bits.
+@item stdc_has_single_bit (@var{value})
+True, as @code{bool}, exactly when @var{value} is a power of two.
+@item stdc_bit_width (@var{value})
+Number of bits needed to represent @var{value}: the position of the
+highest set bit plus one; 0 for @var{value} 0.
+@item stdc_bit_floor (@var{value})
+The largest power of two not greater than @var{value}; 0 for @var{value}
+0.  The result has the type of @var{value}.
+@item stdc_bit_ceil (@var{value})
+The smallest power of two not less than @var{value}; 1 for @var{value} 0
+and 1.  The result has the type of @var{value}; when the next power of
+two is not representable in that type, the result is 0.
+@end table
+
+All functions except @code{stdc_has_single_bit}, @code{stdc_bit_floor}
+and @code{stdc_bit_ceil} return @code{unsigned int}.
+
+@smallexample
+stdc_leading_zeros((unsigned char)0xf0)   /* 0 */
+stdc_leading_ones((unsigned char)0xf0)    /* 4 */
+stdc_trailing_zeros(0xf000u)              /* 12 */
+stdc_count_ones(0xf0u)                    /* 4 */
+stdc_bit_width(255u)                      /* 8 */
+stdc_bit_floor(0x1234u)                   /* 4096 */
+stdc_bit_ceil(0x7fu)                      /* 128 */
+stdc_bit_ceil(0x80000001u)                /* 0: 2^32 does not fit in unsigned int */
+@end smallexample
+
+The functions are implemented as external functions compiled into the
+library (@file{libc/src/stdbit/stdbit.c}).  They are plain bitwise loops,
+chosen over the compiler's @code{__builtin_clz} family because the
+builtins have undefined behavior for 0 (for example
+@code{__builtin_clz(0)}).  Each helper receives the value zero-extended
+to @code{unsigned long long} together with the declared width, so bit
+positions above the width are always 0.
+
+@node Checked Integer Arithmetic Header
+@subsection Checked Integer Arithmetic Header
+@cindex checked integer arithmetic
+@cindex integer overflow
+
+@code{<stdckdint.h>} defines @code{__STDC_VERSION_STDCKDINT_H__} as
+@code{202311L} and declares the three checked-arithmetic macros of C23
+clause 7.20 (@file{include/stdckdint.h}).  Per C23 clause 7.20p1 the
+header also includes @code{<stdint.h>}; the include is guarded with
+@code{__has_include} so that the header still compiles where
+@code{<stdint.h>} is not available, since the macros themselves need no
+types.
+
+@table @code
+@item ckd_add (@var{result}, @var{a}, @var{b})
+Computes the mathematical sum of @var{a} and @var{b}.
+@item ckd_sub (@var{result}, @var{a}, @var{b})
+Computes the mathematical difference of @var{a} and @var{b}.
+@item ckd_mul (@var{result}, @var{a}, @var{b})
+Computes the mathematical product of @var{a} and @var{b}.
+@end table
+
+Each macro stores the mathematical result of the operation, converted to
+the type of @code{*@var{result}}, in @code{*@var{result}}, and returns
+@code{false} when the stored value represents the mathematical result
+exactly.  It returns @code{true} otherwise, in which case
+@code{*@var{result}} holds the mathematical result wrapped around to the
+width of its type.  The types of @var{a}, @var{b} and @code{*@var{result}}
+shall be integer types other than plain @code{char}, @code{bool},
+bit-precise integer types or enumerated types.
+
+Each macro evaluates every argument exactly once and maps one-to-one
+onto @code{__builtin_add_overflow}, @code{__builtin_sub_overflow} or
+@code{__builtin_mul_overflow}, which have exactly these semantics for
+any integer types (@file{docs/builtins.md}).
+
+@smallexample
+#include <stdint.h>
+#include <stdckdint.h>
+
+ckd_add(&r, 2, 3)            /* r = 5, returns 0 */
+ckd_add(&r, INT32_MAX, 1)    /* r = -2147483648, returns 1 */
+ckd_add(&rl, INT32_MAX, 1)   /* rl = 2147483648, returns 0 */
+ckd_add(&u, UINT32_MAX, 1u)  /* u = 0, returns 1 */
+ckd_add(&r8, 100, 100)       /* r8 = -56, returns 1 */
+ckd_add(&ru8, 250, 10)       /* ru8 = 4, returns 1 */
+ckd_mul(&r64, -3, 5u)        /* r64 = -15, returns 0 */
+@end smallexample
+
+@node Complex Arithmetic Header
+@subsection Complex Arithmetic Header
+@cindex complex arithmetic
+@cindex complex.h
+
+The header @code{<complex.h>} defines @code{__STDC_VERSION_COMPLEX_H__}
+as @code{202311L} and provides the C23 complex arithmetic facilities
+(@file{include/complex.h}, @file{libc/src/complex/}).  It defines the
+macro @code{_Complex_I} (an expression of type @code{float _Complex}
+with the value of the imaginary unit, built from
+@code{__builtin_complex}) and @code{I}, which expands to
+@code{_Complex_I}.  The construction macros @code{CMPLX},
+@code{CMPLXF} and @code{CMPLXL} expand to @code{__builtin_complex} so
+that a complex value is built from its real and imaginary parts
+exactly, even under constant folding.
+
+The functions are implemented in @file{libc/src/complex/} and dogfooded
+on the compiler itself.  For each of the families @code{cabs}, @code{cacos},
+@code{cacosh}, @code{carg}, @code{casin}, @code{casinh}, @code{catan},
+@code{catanh}, @code{ccos}, @code{ccosh}, @code{cexp}, @code{cimag},
+@code{clog}, @code{conj}, @code{cpow}, @code{cproj}, @code{creal},
+@code{csin}, @code{csinh}, @code{csqrt}, @code{ctan} and @code{ctanh},
+the header declares three functions --- the base name for
+@code{double}, and the same name with the suffix @code{f} for
+@code{float} or @code{l} for @code{long double} --- and all are defined
+in @file{libc.a}.  @code{creal}, @code{cimag}, @code{conj} and
+@code{cproj} are also available as compiler builtins where the
+evaluation is pure.
+
+The complex functions follow the C23 Annex G special-value rules: on
+the real and imaginary axes (including signed zeros, infinities and
+NaNs) they return the results required by Annex G.6, with the signs of
+zero results preserved as specified there, and the branch cuts of the
+inverse functions match glibc.  The header does not define
+@code{__STDC_IEC_559_COMPLEX__} (or the C23 spelling
+@code{__STDC_IEC_60559_COMPLEX__}): complex arithmetic is provided,
+but the implementation does not claim IEC 60559 complex-float
+conformance.
+
+@node Optional Feature Headers
+@subsection Optional Feature Headers
+@cindex optional feature headers
+
+The optional feature headers of C23 are real implementations in this
+toolchain, not refusal stubs.  @code{<threads.h>} provides the C11/C23
+thread interface --- threads, mutexes, condition variables, once-only
+initialization and thread-specific storage --- implemented on top of
+the POSIX threads of this libc (@pxref{Threads}), and
+@code{<stdatomic.h>} provides the atomic types, memory orders and
+generic atomic operations of section 7.17 (@pxref{Atomic Operations}).
+
+The compiler does not predefine @code{__STDC_NO_THREADS__} or
+@code{__STDC_NO_ATOMICS__}, and neither header refuses the include: a
+program that requires one of these features compiles and runs instead
+of failing with a diagnostic (@file{include/threads.h},
+@file{include/stdatomic.h}).  The compile-fail tests that once checked
+the refusal diagnostics
+(@file{tests/c/libc/c23/op02_stdatomic_refused.c} and
+@file{tests/c/libc/c23/op03_threads_refused.c}) were removed when the
+features were implemented; the headers are exercised by the atomic and
+thread test suites instead.

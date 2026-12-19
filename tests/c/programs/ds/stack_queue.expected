@@ -1,0 +1,5 @@
+stack size=6: 6 5 4 3 2 1
+queue size=6: 1 4 9 16 25 36
+stack pops: 9 5
+queue deqs: 3 1
+sizes: stack=4 queue=4

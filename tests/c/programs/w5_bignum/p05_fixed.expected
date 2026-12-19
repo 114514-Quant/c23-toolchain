@@ -1,0 +1,20 @@
+sqrt table (Q16.16):
+sqrt( 1) = 1.00000 ok
+sqrt( 2) = 1.41419 ok
+sqrt( 3) = 1.73204 ok
+sqrt( 4) = 2.00000 ok
+sqrt( 5) = 2.23605 ok
+sqrt( 6) = 2.44947 ok
+sqrt( 7) = 2.64573 ok
+sqrt( 8) = 2.82841 ok
+sqrt( 9) = 3.00000 ok
+sqrt(10) = 3.16227 ok
+sin/cos table (degrees):
+sin(  0) = 0.00000  cos = 1.00000  ok
+sin( 15) = 0.25881  cos = 0.96592  ok
+sin( 30) = 0.50000  cos = 0.86604  ok
+sin( 45) = 0.70710  cos = 0.70712  ok
+sin( 60) = 0.86602  cos = 0.50000  ok
+sin( 75) = 0.96592  cos = 0.25885  ok
+sin( 90) = 1.00001  cos = 0.00003  ok
+1.05^20 = 2.65318

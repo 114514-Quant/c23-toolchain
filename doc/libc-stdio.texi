@@ -1,0 +1,461 @@
+@c doc/libc-stdio.texi -- DOC-LIBC-STDIO
+@node Streams and Files
+@section Streams and Files
+@cindex stream
+@cindex file
+@cindex standard streams
+@cindex @code{stdio.h}
+
+This chapter documents the non-formatted input/output facilities of
+@code{<stdio.h>}: opening and closing streams, buffering control, character
+and block input/output, stream positioning, the error and end-of-file
+indicators, and file management.  The formatted functions (@code{printf},
+@code{scanf} and their variants) are described in @ref{Formatted Output} and
+@ref{Formatted Input}.
+
+Every function described here is implemented in @file{libc/src/stdio/stdio.c}
+and declared in @file{include/stdio.h}; none of them is a macro.  The
+behavioral statements in this chapter were checked against the stream tests
+in @file{tests/c/libc/stdio_file} and @file{tests/c/libc/w5_stdio}, whose
+@code{.expected} files record results validated against a hosted C library.
+
+@menu
+* Stream Model and the FILE Type::
+* Stream Opening and Closing::
+* Temporary File Functions::
+* Stream Buffering Control::
+* Stream Input Functions::
+* Stream Output Functions::
+* Stream Positioning Functions::
+* Stream Error and EOF Indicators::
+* File Removal and Renaming::
+* stdio Limits and Mode Constants::
+@end menu
+
+@node Stream Model and the FILE Type
+@subsection Stream Model and the FILE Type
+@cindex stream, model
+@cindex @code{FILE} type
+@cindex standard streams, buffering
+
+A stream is an object of type @code{FILE *}.  In @file{include/stdio.h} the
+type is deliberately incomplete:
+
+@smallexample
+typedef struct _c23_FILE FILE;
+@end smallexample
+
+@noindent
+Programs can only hold, compare and pass stream pointers around; the layout
+is internal to the library.  The full definition lives in the internal
+contract @file{libc/src/internal/stdio_impl.h}, which is shared with the
+buffered formatting cores @code{__c23_vformat} (@file{libc/src/printf/core.c})
+and @code{__c23_vscan} (@file{libc/src/scanf/scanf.c}).  A stream records the
+kernel file descriptor, direction flags, the buffering mode, the buffer
+pointers, up to eight pushed-back characters and the logical file offset.
+
+Streams come from a static pool of @code{FOPEN_MAX} (@code{16}) entries
+declared in @file{libc/src/stdio/stdio.c}; there is no dynamic allocation.
+Slots 0 through 2 are the three standard streams, so at most 13 additional
+streams can be open at the same time.  When the pool is exhausted,
+@code{fopen} closes the file it just opened and returns @code{NULL}.
+
+The three standard streams are predefined and open before @code{main} runs:
+
+@table @code
+@item stdin
+Connected to file descriptor 0, opened for reading, fully buffered.
+
+@item stdout
+Connected to file descriptor 1, opened for writing, fully buffered.
+
+@item stderr
+Connected to file descriptor 2, opened for writing, unbuffered.
+@end table
+
+The classic ``line buffered when connected to a terminal'' rule is
+deliberately simplified: the library never queries the terminal type, so
+@code{stdout} is fully buffered even when it is a terminal, and its data
+appears when the buffer fills, when @code{fflush} is called, or at program
+exit (@pxref{Stream Buffering Control}).  Programs that interleave prompts
+with input should call @code{fflush(stdout)} explicitly.
+
+There is no distinction between text and binary streams.  The @samp{b}
+character in a @code{fopen} mode string is accepted and ignored; no character
+translation is performed on any stream.
+
+@node Stream Opening and Closing
+@subsection Stream Opening and Closing
+@cindex opening a stream
+@cindex closing a stream
+@cindex @code{fopen} mode string
+
+@table @code
+@item FILE *fopen (const char *filename, const char *mode)
+@itemx FILE *freopen (const char *filename, const char *mode, FILE *stream)
+@itemx int fclose (FILE *stream)
+@end table
+
+@code{fopen} opens the file @var{filename} and returns a buffered stream, or
+@code{NULL} on failure.  The mode string is parsed by @code{parse_mode} in
+@file{libc/src/stdio/stdio.c}: its first character selects the base access
+mode, and the remaining characters may contain @samp{+}, @samp{b} and
+@samp{x} in any order.  Any other character makes the mode invalid, and
+@code{fopen} returns @code{NULL} without touching @code{errno}.
+
+@table @asis
+@item @code{"r"}
+Open for reading.  The file must exist.  Kernel flags: @code{O_RDONLY}.
+
+@item @code{"w"}
+Open for writing, creating the file if needed and truncating it to length 0
+if it exists.  Kernel flags: @code{O_WRONLY | O_CREAT | O_TRUNC}.
+
+@item @code{"a"}
+Open for appending; the file is created if needed.  Kernel flags:
+@code{O_WRONLY | O_CREAT | O_APPEND}.  The stream starts positioned at the
+end of the file, and every write is forced to the current end of the file,
+even after an intervening @code{fseek}.  @code{"a+"} opens for reading and
+appending: reads start from the beginning of the file, and only writes are
+forced to the end.
+
+@item @samp{x}
+Added to any base mode: the call fails if the file already exists, because
+the file is opened with @code{O_EXCL}.  With @code{"w"} this provides the
+exclusive-creation behavior that C23 requires.  C23 7.23.5.3 defines
+@samp{x} only in the mode strings @code{"wx"}, @code{"wbx"}, @code{"w+x"},
+@code{"w+bx"} and @code{"wb+x"} and leaves the behavior of other mode
+strings undefined; the implementation additionally accepts @samp{x} after
+@samp{r} and @samp{a} (@code{"rx"}, @code{"ax"}), giving them the same
+exclusive-creation semantics.  For those mode strings this is an
+implementation extension, not behavior the standard requires.
+
+@item @samp{+}
+Opens the stream for reading and writing (@code{O_RDWR} replaces the
+write-only base mode).  @code{"r+"} requires an existing file;
+@code{"w+"} truncates; @code{"a+"} appends.
+
+@item @samp{b}
+Accepted and ignored: text and binary streams are identical in this
+implementation.
+@end table
+
+Files are created with the kernel permission bits @code{0666}, subject to
+the process umask; @code{tmpfile} creates files with @code{0600}.  When the
+underlying @code{open} system call fails, @code{errno} holds the kernel error
+(for example @code{ENOENT} for a missing file opened for reading, or
+@code{EEXIST} for an exclusive create); the tests
+@file{tests/c/libc/stdio_file/t02_fopen_r_missing.c} and
+@file{tests/c/libc/w5_stdio/t05_fopen_x_exclusive.c} pin this behavior.
+
+@code{freopen} is accepted in the restricted form @code{freopen(filename,
+mode, stream)}: it flushes the stream, closes the old file descriptor, opens
+@var{filename} with the same mode rules as @code{fopen}, and returns
+@var{stream} itself on success (@code{NULL} on failure).  The buffering mode
+set before the call is retained.  If the new file cannot be opened, the
+original stream is left closed, as C requires.  The form
+@code{freopen(NULL, mode, stream)} (mode change on the same file) is not
+supported: it sets the error indicator and returns @code{NULL}.
+
+@code{fclose} flushes any pending buffered output, closes the descriptor and
+returns the pool slot for reuse.  It returns @code{0} on success and
+@code{EOF} if the flush or the close failed.  Calling @code{fclose} on a
+stream that is not open returns @code{EOF}.
+
+@node Temporary File Functions
+@subsection Temporary File Functions
+@cindex temporary file
+@cindex @code{tmpfile}
+@cindex @code{tmpnam}
+
+@table @code
+@item FILE *tmpfile (void)
+@itemx char *tmpnam (char *s)
+@end table
+
+Both functions build candidate names of the form
+@code{@var{prefix}@var{pid}_@var{counter}} in the directory @file{/tmp},
+where the prefix is @code{c23t} for @code{tmpfile} and @code{c23n} for
+@code{tmpnam}, @var{pid} is the process id and @var{counter} is a
+per-process counter starting at zero (@file{libc/src/stdio/stdio.c}).
+
+@code{tmpfile} opens the candidate with @code{O_RDWR | O_CREAT | O_EXCL} and
+permission bits @code{0600}; on success it immediately unlinks the name, so
+the file is anonymous and disappears when the last descriptor is closed, as
+@code{tmpfile} requires.  The returned stream is readable and writable and
+fully buffered.  It returns @code{NULL} after @code{TMP_MAX} failed
+attempts.
+
+@code{tmpnam} returns a name that does not currently exist; it probes each
+candidate by trying to open it for reading.  The result is written to
+@var{s} if it is not @code{NULL} (and @var{s} is returned), otherwise to a
+static buffer of @code{L_tmpnam} bytes owned by the library (and a pointer
+to it is returned).  It returns @code{NULL} if no unused name was found
+within @code{TMP_MAX} attempts.  The test
+@file{tests/c/libc/stdio_file/t48_tmpnam_basic.c} pins this behavior.
+
+@node Stream Buffering Control
+@subsection Stream Buffering Control
+@cindex buffering
+@cindex @code{setvbuf}
+@cindex line buffered
+
+@table @code
+@item int setvbuf (FILE *stream, char *buf, int mode, size_t size)
+@itemx void setbuf (FILE *stream, char *buf)
+@itemx int fflush (FILE *stream)
+@end table
+
+The three buffering modes are selected with @code{_IOFBF} (fully buffered),
+@code{_IOLBF} (line buffered) and @code{_IONBF} (unbuffered).  A fully
+buffered stream accumulates output in its buffer and writes it out when the
+buffer is full; a line buffered stream additionally flushes whenever a
+@code{'\n'} character is among the bytes just written; an unbuffered stream
+passes every write straight to the kernel.
+
+Each pool slot owns a fixed @code{BUFSIZ} (@code{8192}) byte buffer that is
+assigned lazily on first use, so the library never calls @code{malloc}.
+@code{setvbuf} installs a different arrangement:
+
+@itemize @bullet
+@item
+@code{_IONBF}: the stream becomes unbuffered; @var{buf} and @var{size} are
+ignored.
+
+@item
+@code{_IOFBF} or @code{_IOLBF} with @var{buf} not @code{NULL}: the caller's
+buffer of @var{size} bytes is used.  As an implementation-specific
+convenience, @var{size} of @code{0} with a caller buffer selects
+@code{BUFSIZ}.
+
+@item
+@code{_IOFBF} or @code{_IOLBF} with @var{buf} @code{NULL}: the library's own
+@code{BUFSIZ}-sized slot buffer is used.
+@end itemize
+
+C leaves the behavior of @code{setvbuf} after the stream has been used
+undefined; this implementation is lenient: if the stream already holds
+pending output it is flushed first, unread buffered input is discarded, and
+the new mode then takes effect.  @code{setvbuf} returns @code{0} on success
+and @code{-1} if the stream is not open or @var{mode} is not one of the three
+mode constants.  @code{setbuf(stream, buf)} is exactly
+@code{setvbuf(stream, buf, _IOFBF, BUFSIZ)} when @var{buf} is not
+@code{NULL}, and @code{setvbuf(stream, NULL, _IONBF, 0)} otherwise.
+
+@code{fflush} writes out any pending buffered data of @var{stream} and
+returns @code{0}, or @code{EOF} on failure.  @code{fflush(NULL)} flushes
+every open output stream that has pending data and returns @code{EOF} only
+if one of those flushes failed.  Flushing an input stream that still holds
+unread buffered input repositions the kernel descriptor back to the logical
+read position, so the unread input is not lost.  C23 7.23.5.2 defines
+@code{fflush} only for output streams, or for update streams whose most
+recent operation was not input, and leaves the behavior for other streams
+undefined; the repositioning above is therefore an implementation
+extension, not behavior the standard requires.
+The tests
+@file{tests/c/libc/stdio_file/t59_fflush_all.c} and
+@file{tests/c/libc/w5_stdio/t33_fflush_null_all.c} cover @code{fflush(NULL)}.
+
+At program exit, @code{exit} runs the @code{atexit} handlers and then flushes
+all open streams through @code{__c23_flush_all()}
+(@file{libc/src/process/exit.c}); @code{abort} flushes as well before
+terminating with status 134.  @code{quick_exit} and @code{_Exit} do not
+flush.
+
+@node Stream Input Functions
+@subsection Stream Input Functions
+@cindex input, character
+@cindex @code{fgetc}
+@cindex pushback
+
+@table @code
+@item int fgetc (FILE *stream)
+@itemx int getc (FILE *stream)
+@itemx int getchar (void)
+Read one byte.  @code{getc} is a real function with the same behavior as
+@code{fgetc}, not a macro that evaluates @var{stream} repeatedly, and
+@code{getchar} is @code{fgetc(stdin)}.  The value is returned as an
+@code{unsigned char} converted to @code{int}.  At end of file the
+end-of-file indicator is set and @code{EOF} is returned; on a read error the
+error indicator is set instead (@pxref{Stream Error and EOF Indicators}).
+Reading from a stream that is not open for reading sets the error indicator
+and returns @code{EOF}.
+
+@item int ungetc (int c, FILE *stream)
+Push @var{c} back onto @var{stream}.  This implementation keeps the pushback
+inside the @code{FILE} object and accepts up to @code{8} pushed-back
+characters at a time (C requires at least one); they are returned in
+last-in-first-out order by later reads, including @code{fread}.  A
+successful call returns @code{(unsigned char)c}, clears the end-of-file
+indicator and does not change the file position.  It fails with @code{EOF}
+if @var{c} is @code{EOF}, the stream is not open for reading, or all eight
+pushback slots are in use.  Any successful positioning call
+(@code{fseek}, @code{fsetpos}, @code{rewind}) discards the pushed-back
+characters, and so does switching the stream from reading to writing.
+
+@item char *fgets (char *s, int n, FILE *stream)
+Read at most @var{n} - 1 bytes into @var{s}, stopping after and including a
+newline, and terminate with a null character.  The newline is kept.  The
+function returns @var{s}, or @code{NULL} if end of file was reached before
+any character was read (or if @var{s} is @code{NULL}, @var{n} is not
+positive, or the stream is not open).  Embedded null bytes are stored
+normally; only the return value tells whether the line was complete.
+
+@item size_t fread (void *ptr, size_t size, size_t nmemb, FILE *stream)
+Read up to @var{nmemb} elements of @var{size} bytes.  The return value is
+the number of complete elements read; a trailing partial element is consumed
+from the stream but not counted.  Pushed-back characters are delivered
+first.  The function returns @code{0} without reading if @var{size} or
+@var{nmemb} is zero, and sets the error indicator and returns @code{0} if
+the stream is not open for reading.
+@end table
+
+@node Stream Output Functions
+@subsection Stream Output Functions
+@cindex output, character
+
+@table @code
+@item int fputc (int c, FILE *stream)
+@itemx int putc (int c, FILE *stream)
+@itemx int putchar (int c)
+Write one byte, returned as @code{(unsigned char)c}.  @code{putc} is a real
+function identical to @code{fputc}, and @code{putchar} writes to
+@code{stdout}.  On failure the error indicator is set and @code{EOF} is
+returned.
+
+@item int fputs (const char *s, FILE *stream)
+Write the string without its terminating null character and without adding a
+newline.  Returns a nonnegative value (the number of bytes written) on
+success and @code{EOF} on failure; an empty string succeeds without touching
+the stream.
+
+@item int puts (const char *s)
+Write the string to @code{stdout} followed by one newline.  Returns a
+nonnegative value on success (the byte count plus one for the newline) and
+@code{EOF} on failure.
+
+@item size_t fwrite (const void *ptr, size_t size, size_t nmemb, FILE *stream)
+Write @var{nmemb} elements of @var{size} bytes.  Returns the number of
+complete elements written; a short write (for example a full buffer that
+could not be flushed) is reported as a smaller element count.  Returns
+@code{0} if @var{size} or @var{nmemb} is zero, and sets the error indicator
+and returns @code{0} if the stream is not open for writing.
+@end table
+
+@node Stream Positioning Functions
+@subsection Stream Positioning Functions
+@cindex file position
+@cindex seeking
+@cindex @code{SEEK_SET}
+
+@table @code
+@item int fseek (FILE *stream, long offset, int whence)
+@itemx long ftell (FILE *stream)
+@itemx void rewind (FILE *stream)
+@itemx int fgetpos (FILE *stream, fpos_t *pos)
+@itemx int fsetpos (FILE *stream, const fpos_t *pos)
+@end table
+
+@code{fseek} sets the logical position to @var{offset} measured from
+@code{SEEK_SET} (beginning), @code{SEEK_CUR} (current logical position) or
+@code{SEEK_END} (end of file).  It first flushes any pending output, then
+performs an @code{lseek} system call, then discards the read buffer and any
+pushed-back characters and clears the end-of-file indicator.  It returns
+@code{0} on success and @code{-1} on failure, with @code{errno} from the
+kernel call (for example @code{EINVAL} when seeking before the beginning of
+the file, which fails; see @file{tests/c/libc/w5_stdio/t29_fseek_before_start.c}).
+Seeking past the end of the file is allowed; subsequent reads report
+end-of-file and a later write creates a sparse region
+(@file{tests/c/libc/stdio_file/t34_fseek_beyond_eof.c}).
+
+@code{ftell} reports the logical position: the base offset plus the number
+of bytes buffered in the current direction.  It returns @code{-1L} if the
+stream is not open; it does not fail otherwise.  @code{fpos_t} is
+@code{long long}; @code{fgetpos} stores the value @code{ftell} would return
+and returns @code{0}, or @code{-1} if the stream is not open or @var{pos} is
+@code{NULL}.  @code{fsetpos} is exactly @code{fseek(stream, (long)*pos,
+SEEK_SET)}.  @code{rewind} repositions to the beginning and additionally
+clears both the end-of-file and the error indicator.
+
+@node Stream Error and EOF Indicators
+@subsection Stream Error and EOF Indicators
+@cindex end-of-file indicator
+@cindex error indicator
+@cindex @code{perror}
+
+@table @code
+@item void clearerr (FILE *stream)
+@itemx int feof (FILE *stream)
+@itemx int ferror (FILE *stream)
+@itemx void perror (const char *s)
+@end table
+
+Each stream carries an end-of-file indicator and an error indicator.
+@code{feof} and @code{ferror} return nonzero when the respective indicator
+is set; @code{clearerr} clears both at once.  All three accept a null
+pointer harmlessly (@code{feof} and @code{ferror} return @code{0} for it).
+A successful positioning call clears the end-of-file indicator;
+@code{rewind} clears both indicators.
+
+@code{perror} writes a one-line message to @code{stderr}: if @var{s} is
+nonempty, @var{s} followed by @code{": "}, then the message for the current
+@code{errno} as produced by @code{strerror}
+(@file{libc/src/string/strerror.c}), then a newline.  With @code{errno} of
+@code{0} the message is @code{Success}; the test
+@file{tests/c/libc/stdio_file/t57_perror_format.c} pins the format.
+
+@node File Removal and Renaming
+@subsection File Removal and Renaming
+@cindex removing a file
+@cindex renaming a file
+
+@table @code
+@item int remove (const char *filename)
+@itemx int rename (const char *old, const char *new)
+@end table
+
+@code{remove} deletes @var{filename} with the @code{unlink} system call
+(@code{SYS_unlink} in @file{libc/src/internal/syscall.h}).  Directories are
+not supported: @code{unlink} on a directory fails with @code{EISDIR}, so
+@code{remove} cannot delete a directory.  (C23 7.23.4.1 does not require
+directory removal; the deviation is relative to POSIX, whose @code{remove}
+also removes directories.)  @code{rename} renames or moves
+@var{old} to @var{new} with the @code{rename} system call (@code{SYS_rename}).
+Both functions return @code{0} on success and @code{-1} on failure, with
+@code{errno} set from the kernel result through @code{__syscall_ret}
+(@file{libc/src/errno/errno.c}).
+
+@node stdio Limits and Mode Constants
+@subsection stdio Limits and Mode Constants
+@cindex limits, stdio
+@cindex @code{BUFSIZ}
+@cindex @code{EOF}
+
+@code{<stdio.h>} defines the following constants
+(@file{include/stdio.h}); the numeric values are fixed by this
+implementation and are checked by
+@file{tests/c/libc/stdio_file/t60_macros_types.c}:
+
+@multitable @columnfractions .30 .12 .58
+@headitem Macro @tab Value @tab Meaning
+@item @code{BUFSIZ} @tab @code{8192} @tab Size of the library's per-stream buffers.
+@item @code{L_tmpnam} @tab @code{64} @tab Size needed for a @code{tmpnam} name.
+@item @code{TMP_MAX} @tab @code{10000} @tab Distinct temporary names per process.
+@item @code{FOPEN_MAX} @tab @code{16} @tab Total number of streams, including the three standard ones.
+@item @code{FILENAME_MAX} @tab @code{4096} @tab Maximum supported file-name length.
+@item @code{SEEK_SET} @tab @code{0} @tab Seek from the beginning.
+@item @code{SEEK_CUR} @tab @code{1} @tab Seek from the current position.
+@item @code{SEEK_END} @tab @code{2} @tab Seek from the end of the file.
+@end multitable
+
+@code{EOF} is @code{(-1)} and is returned by the character input functions
+at end of file or on error.  The header also defines the buffering mode
+constants @code{_IOFBF} (@code{0}), @code{_IOLBF} (@code{1}) and
+@code{_IONBF} (@code{2}), the null pointer constant @code{NULL} as
+@code{((void *)0)}, and the nonstandard version marker
+@code{__STDC_VERSION_STDIO_H__} (@code{202311L}).
+
+The types are @code{FILE} (opaque, @pxref{Stream Model and the FILE Type}),
+@code{fpos_t} (@code{long long}), @code{size_t} (@code{unsigned long}) and
+@code{va_list}, defined identically to the freestanding headers so that any
+include order works.

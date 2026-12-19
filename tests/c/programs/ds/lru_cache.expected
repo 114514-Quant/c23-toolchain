@@ -1,0 +1,12 @@
+put 1 evict=-1
+put 2 evict=-1
+put 3 evict=-1
+get 1 = 10
+put 4 evict=2
+get 2 = miss
+put 5 evict=3
+get 3 = miss
+get 1 = 10
+get 4 = hit
+get 5 = 50
+size=3

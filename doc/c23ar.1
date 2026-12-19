@@ -1,0 +1,238 @@
+.\" doc/c23ar.1 -- man page for c23ar (lean-c23 user manual, task DOC-C23AR).
+.TH C23AR 1 "2026-12-16" "lean-c23" "lean-c23"
+.SH NAME
+c23ar \- create, list and extract static archives for the lean-c23 C23 toolchain
+.SH SYNOPSIS
+.B c23ar
+.IB rcs|t|x " archive"
+.RI [ member ...]
+.SH DESCRIPTION
+.B c23ar
+creates and inspects static archives:
+.I .a
+files that bundle relocatable objects for later linking.  It is a minimal
+.BR ar (1)
+with exactly three commands.  The compiler driver
+.BR c23cc (1)
+reads such archives directly when linking;
+.B c23ar
+itself never links.
+.PP
+The command is the first argument, given as one word; there are no
+single-letter commands and no modifiers.  Member arguments are used only by
+.BR rcs "; " t " and " x " ignore them."
+.SH COMMANDS
+.TP
+.B rcs
+Create
+.I archive
+from the given
+.I member
+files, replacing any file already present under that name.  Every member is
+read and stored verbatim, in the order given on the command line, and a
+GNU-style symbol index is built from the members' exported symbols.  With
+no members,
+.B rcs
+creates an archive containing only the magic.  A
+member must be an ELF64 relocatable object; its defined global and weak
+symbols are indexed.  The archive is written only after every member has
+been read and parsed successfully, so a failing member leaves an existing
+archive with that name untouched.  Unlike GNU
+.BR ar (1)
+.BR r ,
+.B rcs
+never keeps or replaces individual members of an existing archive: the
+whole file is rewritten from scratch.
+.TP
+.B t
+List the name of every member, one per line and in file order, on standard
+output.  The symbol index and the long-name table are not listed.  Member
+arguments are ignored.
+.TP
+.B x
+Extract every member: write its contents into a file named after the
+member, in the current directory, overwriting existing files.  Selective
+extraction is not supported; naming members on the command line has no
+effect.  Member names are used verbatim, so a member archived under a name
+with a directory component (for example
+.BR sub/t1.o )
+is written to that path relative to the current directory, and extraction
+fails if that directory does not exist.
+.SH ARCHIVE FORMAT
+An archive begins with the magic
+.B !<arch>\en
+followed by one member per stored file.  Each member has a 60-byte ASCII
+header:
+.TP
+.B name
+16 bytes: member name, space-padded on the right.
+.TP
+.B mtime
+12 bytes: always
+.BR 0 .
+.TP
+.B uid
+6 bytes: always
+.BR 0 .
+.TP
+.B gid
+6 bytes: always
+.BR 0 .
+.TP
+.B mode
+8 bytes: always
+.BR 0 .
+.TP
+.B size
+10 bytes: member size in bytes, space-padded decimal.
+.TP
+.B fmag
+2 bytes: the two characters
+.BR `\en .
+.PP
+Every field is ASCII, space-padded on the right.  The timestamp, owner and
+mode fields are always written as
+.BR 0 ,
+so archives are deterministic, like the deterministic mode
+.RB ( \-D )
+of GNU
+.BR ar (1).
+Member data is padded to an even length with a single newline byte when the
+size is odd, so every member occupies an even number of bytes.
+.PP
+The member name is the name as given on the
+.B rcs
+command line, including any directory components; names are neither
+stripped of directories nor truncated.  Names of up to 15 characters are
+stored GNU-style, as
+.BI name /
+in the 16-byte field.  Longer names are stored in a special member named
+.BR // ,
+the long-name table, whose contents are entries of the form
+.BI name /\en ;
+a member whose name field is
+.BI / n
+uses the name at byte offset
+.I n
+of that table.  The third special member,
+.BR / ,
+is the symbol index; it is written first, before
+.B //
+and the regular members, and both special members are omitted when they
+would be empty.  A reader must skip them;
+.B c23ar
+never lists or extracts them.
+.PP
+The reader ignores the timestamp, owner and mode fields (it accepts any
+decimal values there) and accepts member names without the trailing
+.BR / .
+It rejects a file whose first eight bytes are not the magic, a member
+header or member data that runs past the end of the file, a member whose
+last two header bytes are not
+.BR `\en ,
+a size field that is not decimal, and a long-name offset beyond the
+long-name table.  The format is the GNU/System V archive format, so
+archives written by
+.B c23ar
+are read by GNU
+.BR ar (1)
+and
+.BR nm (1),
+and
+.B c23ar
+reads archives written by GNU
+.BR ar (1),
+including their symbol index and long-name table members.
+.SH OPTIONS
+.TP
+.B \-\-help
+Print a usage summary (the three commands and the bug-reporting address)
+to standard output and exit with status 0, before any command is
+examined.
+.TP
+.B \-\-version
+Print the version line
+.BR \(dq c23ar\ (lean-c23)\ 0.1 \(dq
+followed by the warranty disclaimer to standard output and exit with
+status 0, in the same format as the version output of
+.BR c23cc (1).
+.SH EXIT STATUS
+.TP
+.B 0
+The requested operation succeeded.
+.TP
+.B 1
+An error occurred: a usage error, an unknown command, an unreadable member,
+a member that is not a usable ELF64 relocatable object, or a malformed
+archive.
+.SH DIAGNOSTICS
+Diagnostics are written to standard error, one line each, in one of these
+forms:
+.TP
+.B usage: c23ar rcs|t|x <archive> [<member> ...]
+Printed when
+.B c23ar
+is invoked with fewer than two arguments, followed by a second line with
+the bug-reporting address,
+.BR \(dq Report\ bugs\ to:\ <address> \(dq .
+.TP
+.BI "c23ar: unknown command " cmd
+The first argument is not one of
+.BR rcs ", " t " or " x .
+.TP
+.BI "c23ar: cannot read " member
+.RB ( rcs )
+A member file could not be read.
+.TP
+.BI "c23ar: " member ": " diag
+.RB ( rcs )
+A member is not a usable ELF64 relocatable object.  The message is one of
+.BR "not an ELF object" ", " "not a 64-bit ELF" ", " "not a relocatable object" ", " "no symbol table" ", " "corrupt section headers" ", " "corrupt symbol string-table link" " or " "corrupt symbol table" ,
+each prefixed with the member name.
+.TP
+.BI "c23ar: " diag
+.RB ( t ", " x )
+The archive could not be read.  The message is one of
+.BR "archive: bad magic" ", " "archive: truncated member header" ", " "archive: bad member magic" ", " "archive: bad member size" ", " "archive: truncated member data" ", " "archive: bad long-name offset" " or " "archive: long-name offset out of range" .
+.PP
+Reading a missing archive, or extracting into a directory that does not
+exist, raises an uncaught I/O exception
+.RS
+.PP
+uncaught exception: no such file or directory (error code: 2)
+  file: \fIarchive\fP
+.RE
+.PP
+and exits with status 1.
+.SH LIMITATIONS
+Compared with GNU
+.BR ar (1),
+.B c23ar
+implements only the commands above: no deletion
+.RB ( d ),
+quick append
+.RB ( q ),
+move
+.RB ( m ),
+print
+.RB ( p )
+or member replacement
+.RB ( r );
+no modifiers
+.RB ( a ", " b ", " i ", " u ", " o ", " T ",
+and no
+.BR D / U ,
+since archives are always written in deterministic form); no thin archives;
+no selective listing or extraction; no
+.B ranlib
+equivalent (the symbol index is written only by
+.BR rcs ,
+at creation time); and no options except the two immediate ones
+.B \-\-help
+and
+.BR \-\-version ,
+which print the usage summary and the version information and exit with
+status 0.  The only other usage information is the one-line usage message
+printed on a usage error.
+.SH SEE ALSO
+.BR c23cc (1)

@@ -1,0 +1,26 @@
+== RFC 1321 test vectors ==
+               d41d8cd98f00b204e9800998ecf8427e
+a              0cc175b9c0f1b6a831c399e269772661
+abc            900150983cd24fb0d6963f7d28e17f72
+message digest f96b697d7cb7938d525a2f31aaf161d0
+abcdefghijklmnopqrstuvwxyz c3fcd3d76192e4007dfb496cca67e13b
+ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 d174ab98d277d9f5a5611c2c9f419d9f
+12345678901234567890123456789012345678901234567890123456789012345678901234567890 57edf4a22be3c955ac49da2e2107b67a
+abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq 8215ef0796a20bcaaae116d3876c664a
+== padding boundary (55..65 bytes of 'b') ==
+b*55           73979428bc0de15c39d14ae331b35295
+b*56           b9d955696c7654cd20086bec31670b11
+b*57           6584e140d549b058be35b208813da484
+b*58           6dc69401dd0e7abbeb84b0232596fc41
+b*59           2a89cd52f16d342c8945abb312654545
+b*60           3cb5465a7e33b90e250e8e24a764e65a
+b*61           08d48f136c88a2f31956ff0ca2b5f6b6
+b*62           02ca0e27cd93487ac5f4065f6463a7f0
+b*63           2270dd76c5ccd0f130993bf395915d06
+b*64           0b649bcb5a82868817fec9a6e709d233
+b*65           9462294d920aeb63d0915246367f033e
+== chunked update (7-byte pieces, 1800 bytes) ==
+chunked        a0d6e67a315c1e4a521ac7f49e3166cb
+one-shot       a0d6e67a315c1e4a521ac7f49e3166cb
+bytes 0..255   e2c865db4162bed963bfaa9ef6ac18f0
+== summary: 22/22 vectors ok, 0 failures ==

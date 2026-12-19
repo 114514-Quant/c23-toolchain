@@ -1,0 +1,110 @@
+@c doc/impl-library-stdio.texi -- DOC-IMPL-LIB2
+@node Library functions stdio implementation
+@subsection 标准库函数 stdio 的实现
+
+@cindex 实现定义行为，stdio
+@cindex stdio 实现定义行为
+@cindex 文本流
+@cindex 二进制流
+@cindex 文件缓冲
+@cindex 文件名，组合方式
+
+本节列出 @code{<stdio.h>}（C23 7.23）所声明的标准输入输出设施的实现定义特征，即附录 J.3.13 的第 18--36 项。每一条目先引用标准留作实现定义的问题，然后给出本实现对此的回答。除非另有说明，每个行为都是 @file{libc/src/stdio/stdio.c} 的行为；@code{FILE} 对象及其标志定义在 @file{libc/src/internal/stdio_impl.h} 中。缓冲与流状态也在 @ref{Streams and Files} 中描述；这里提到的转换说明符在 @ref{Formatted Output} 和 @ref{Formatted Input} 中有完整文档。
+
+@itemize @bullet
+@item
+@cite{文本流的最后一行是否需要终止换行字符（7.23.2）。}
+
+不需要终止换行字符。实现没有单独的文本流表示：打开流时 @code{b} 模式字符被接受但被忽略（@code{parse_mode}，@file{libc/src/stdio/stdio.c}），因此每个流都是普通字节流，任何操作都不检查文件的最后一个字节。最后一行不带 @code{'\n'} 的文件被正常读回；最后的部分行由 @code{fgets} 像其他任何行一样返回（@file{tests/c/libc/stdio_file/t27_fgets_no_trailing_newline.c}）。
+
+@item
+@cite{写出到文本流中、紧接在换行字符之前的空格字符在读入时是否出现（7.23.2）。}
+
+出现。输出和输入都不执行任何形式的字符翻译：@file{libc/src/stdio/stdio.c} 逐字节原样写出和读入，因此紧接在换行字符之前写出的空格字符被保留，并在流被读回时出现。
+
+@item
+@cite{可以附加到写向二进制流的数据之后的空字符个数（7.23.2）。}
+
+零。写向流的数据逐字节写出：刷新路径恰好写出待决字节（@code{flush_buf}，@file{libc/src/stdio/stdio.c}），不附加任何内容。全部 256 个字节值，包括 @code{'\0'}，都原样往返于流（@file{tests/c/libc/stdio_file/t17_fgetc_binary_256.c}）。
+
+@item
+@cite{追加模式流的文件位置指示符初始定位于文件开头还是末尾（7.23.3）。}
+
+取决于模式。以模式 @code{"a"} 打开的流初始定位于文件末尾。以模式 @code{"a+"} 打开的流初始定位于文件开头，因此已有内容可以从头读取，而每次写都在刷新时被强制到文件末尾（@code{flush_buf} 中的 @code{O_APPEND} 语义，@file{libc/src/stdio/stdio.c}）。@file{tests/c/libc/stdio_file/t40_append_forces_end.c} 展示了在 @code{fseek} 到开头之后一次写被追加，@file{tests/c/libc/stdio_file/t41_append_plus_read.c} 展示了 @code{"a+"} 从开头读取。
+
+@item
+@cite{对文本流的写是否使关联文件在该点之后被截断（7.23.3）。}
+
+从不，除非在打开时。截断为零长度只发生在文件以模式 @code{"w"} 或 @code{"w+"} 打开时，此时打开文件会向 @code{open(2)} 传递 @code{O_TRUNC}（@code{parse_mode}，@file{libc/src/stdio/stdio.c}）；此后，写只会扩展文件或覆写已有字节，任何写路径都不会缩短文件。
+
+@item
+@cite{文件缓冲的特征（7.23.3）。}
+
+每个流是全缓冲、行缓冲或不缓冲的，用 @code{setvbuf} 选择。默认值：@code{stdin} 和 @code{stdout} 是全缓冲的，@code{stderr} 是不缓冲的，由 @code{fopen} 或 @code{freopen} 打开的流是全缓冲的（@file{libc/src/stdio/stdio.c} 中的静态流表）。流缓冲区是一个 @code{BUFSIZ} 字节（8192）的缓冲区，首次使用时从静态池中取得；@code{setvbuf} 可以改为安装调用者提供的缓冲区，@code{setbuf} 是相应的包装。行缓冲流在写出换行字符时刷新；不缓冲流通过单字节系统调用读写。没有``连接到终端时行缓冲''的规则：@code{stdout} 始终是全缓冲的，并在正常退出时刷新（@code{exit} 调用 @code{__c23_flush_all}，@file{libc/src/process/exit.c}）。
+
+@item
+@cite{零长度文件是否实际存在（7.23.3）。}
+
+存在。以模式 @code{"w"} 调用 @code{fopen} 会在文件不存在时创建它（@code{O_CREAT}）；不写任何内容就关闭之后，文件以零长度存在并且可以重新打开（@file{tests/c/libc/stdio_file/t01_fopen_w_creates.c}）。
+
+@item
+@cite{组合有效文件名的规则（7.23.3）。}
+
+文件名是一个以空字符结尾的字节字符串，按 Linux 路径名解释：@code{/} 分隔各组成部分，名字区分大小写，文件名扩展没有特殊含义。相对名字相对于进程工作目录解析。库自身不做任何验证，把名字传给 @code{open(2)}；被内核拒绝的名字（空字符串，或超过内核限制的名字）以内核的错误失败，@code{fopen} 返回空指针。@code{FILENAME_MAX} 为 4096。
+
+@item
+@cite{同一文件是否可以同时多次打开（7.23.3）。}
+
+可以。库中没有任何东西阻止它。每次 @code{fopen} 都执行一次全新的 @code{open(2)} 并返回独立的流；库不保存打开文件名的注册表，也不协调共享同一文件的流。任一时刻最多可以有 @code{FOPEN_MAX}（16）个流打开，包括三个标准流。通过一个流写出的数据，在 @code{fflush} 或定位调用使其生效之前，对通过另一个流的读取可能不可见。
+
+@item
+@cite{文件中多字节字符所用编码的性质和选择（7.23.3）。}
+
+编码是 UTF-8，即唯一受支持区域设置 @code{"C"} 的多字节编码（@file{docs/DESIGN.md}）。窄流是字节透明的：@file{libc/src/stdio/stdio.c} 既不解释也不变换任何字节序列。宽字符文件接口（@code{fgetwc}、@code{fputwc} 及其同类，@file{libc/src/wchar/wio.c}）编码和解码 UTF-8：@code{fputwc} 用 @code{utf8_put} 编码码点并经同一个缓冲流核心写出字节，@code{fgetwc} 逐字节解码，把无效序列的字节用 @code{ungetc} 推回并把 @code{errno} 置为 @code{EILSEQ}。
+
+@item
+@cite{remove 函数对打开文件的效果（7.23.4.1）。}
+
+无论文件是否打开，文件的名字都被立即移除，因为 @code{remove} 直接调用 @code{unlink(2)}（@file{libc/src/stdio/stdio.c}）。已在文件上打开的流继续工作，文件的存储在最后一个打开的描述符关闭时被回收。
+
+@item
+@cite{调用 rename 函数之前具有新名字的文件已存在时的效果（7.23.4.2）。}
+
+以新名字命名的文件被原子地替换：@code{rename} 调用 @code{rename(2)}，后者在重命名过程中移除先前的占有者并报告成功。该调用只以内核的错误失败，例如新名字是目录而旧名字不是时。
+
+@item
+@cite{异常终止时打开的临时文件是否被移除（7.23.4.3）。}
+
+实际上会移除。@code{tmpfile} 在 @code{/tmp} 下创建文件并立即解除链接，同时保持一个描述符打开（@file{libc/src/stdio/stdio.c}），因此临时文件从创建那一刻起就没有目录项；当最后一个引用它的描述符关闭时它消失，这包括程序异常终止。
+
+@item
+@cite{允许哪些模式改变（如果有的话），以及在什么情况下（7.23.5.4）。}
+
+当 @code{freopen} 被给予文件名时，允许任何模式改变：旧的关联被刷新并关闭，文件以新模式重新打开。@code{freopen} 带空文件名（同一文件上的模式改变）不受支持：它设置错误指示符并返回空指针。流在 @code{freopen} 之间保持其缓冲模式。
+
+@item
+@cite{打印无穷大或 NaN 使用的风格，以及为 NaN 打印的任何 n 字符或 n 宽字符序列的含义（7.23.6.1、7.31.2.1）。}
+
+无穷大打印为 @samp{inf}（大写转换为 @samp{INF}）；NaN 打印为 @samp{nan}（或 @samp{NAN}）。负值打印符号，@code{+} 或空格标志也打印符号。从不为 NaN 打印任何 n 字符序列：无论其载荷如何，值都打印为朴素的 @samp{nan}，因此打印出的 NaN 不携带载荷信息（@file{libc/src/printf/core.c}、@file{tests/c/libc/printf/t0206_special.c}）。
+
+@item
+@cite{fprintf 或 fwprintf 函数中 %p 转换的输出（7.23.6.1、7.31.2.1）。}
+
+空指针打印为 @samp{(nil)}；任何其他指针打印为 @samp{0x} 后跟小写十六进制、无前导零的地址。宽度和 @code{-} 标志被遵守（@file{libc/src/printf/core.c}、@file{tests/c/libc/printf/t0116_p.c}）。
+
+@item
+@cite{fscanf 或 fwscanf 函数中 %[ 转换的扫描列表里，既非第一个也非最后一个字符、也非 ^ 为第一个字符时的第二个字符的 - 字符的解释（7.23.6.2、7.31.2.1）。}
+
+在该位置，当 @code{-} 构成升序区间时它是区间运算符：@code{[a-f]} 匹配从 @code{a} 到 @code{f}（含）的所有字符。当端点倒序时（例如 @code{[z-a]}），连字符和两个端点字符都是集合的字面成员（@file{libc/src/scanf/scanf.c}、@file{tests/c/libc/scanf/sscan_bracket.c}）。
+
+@item
+@cite{fscanf 或 fwscanf 函数中 @code{%p} 转换匹配的序列集合及相应输入项的解释（7.23.6.2、7.31.2.2）。}
+
+@code{%p} 转换匹配 @samp{(nil)}（存入空指针）或如 @code{%p} 所写的十六进制指针值：可选符号、可选 @code{0x} 或 @code{0X} 前缀，以及十六进制数字。相应的输入项就是指针值本身；用 @code{%p} 打印指针再用 @code{%p} 扫描回来精确往返（@file{libc/src/scanf/scanf.c}、@file{tests/c/libc/scanf/sscan_ptr.c}）。
+
+@item
+@cite{fgetpos、fsetpos 或 ftell 函数失败时宏 errno 被设置的值（7.23.9.1、7.23.9.3、7.23.9.4）。}
+
+当 @code{fsetpos} 因底层 @code{lseek(2)} 失败而失败时，@code{errno} 经 @code{__syscall_ret} 被置为内核错误码（例如 @code{EBADF}、@code{EINVAL} 或 @code{ESPIPE}）（@file{libc/src/errno/errno.c}）。@code{ftell} 和 @code{fgetpos} 仅在流未打开时失败（对 @code{fgetpos}，还有 @code{pos} 实参为空时）；它们返回 @code{-1} 并保持 @code{errno} 不变。
+
+@end itemize

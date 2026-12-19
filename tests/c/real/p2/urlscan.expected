@@ -1,0 +1,15 @@
+OK   https://example.com:8080/a/b?q=1&r=2#top   scheme=https host=example.com port=8080 path=/a/b query=q=1&r=2 frag=top
+OK   http://host/path                           scheme=http host=host path=/path
+OK   ftp://files.example.org/pub/readme.txt     scheme=ftp host=files.example.org path=/pub/readme.txt
+OK   https://a.b.c/d#frag-only                  scheme=https host=a.b.c path=/d frag=frag-only
+OK   https://h:99?q                             scheme=https host=h port=99 query=q
+ERR  1https://bad                               at=0 state=0
+ERR  https:/one-slash                           at=7 state=0
+ERR  https://h:notaport/                        at=10 state=0
+ERR                                             at=0 state=0
+truncated: n=-1 err=9
+frames=2 bytes=3 t0=0 t1=1 t2=1 t3=0
+oversize: n=-1 err=1
+clean: n=2 err=0
+frames=2 bytes=3 t0=1 t1=1 t2=0 t3=0
+url checks: good=5 bad=0

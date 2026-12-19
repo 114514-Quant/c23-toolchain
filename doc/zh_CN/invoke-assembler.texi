@@ -1,0 +1,16 @@
+@c doc/zh_CN/invoke-assembler.texi —— 中文版，译自 doc/invoke-assembler.texi（DOC-INV-LINK）
+@node Assembler Options
+@section 汇编器选项
+@cindex 汇编器选项
+@cindex 汇编输入文件
+@cindex 内建汇编器
+
+@command{c23cc} 自带汇编器，从不启动外部汇编器程序：名为 @var{file}.s 的输入文件在编译和链接所在的同一进程内被解析和汇编（@pxref{The Assembler}）。由于汇编器是内建的、没有任何用户可见的配置，因此@emph{不存在汇编器选项}：驱动识别的完整选项集合固定在 @file{C23/Driver/Options.lean} 中，其中没有任何一个控制汇编。
+
+GCC 保留用于向汇编器传递选项的选项族 @option{-Wa,@var{option}} 被接受但未实现：驱动报告 @samp{c23cc: warning: pass-through option '-Wa,@var{option}' is not supported and was ignored} 并继续（@pxref{Unrecognized Diagnostic Options}）。被忽略的文本不做校验，因此汇编器选项里的笔误除了这条警告本身之外不会被察觉。
+
+汇编输入在每一个会到达汇编器的模式下都以相同方式处理：在默认的链接模式下，汇编得到的目标文件直接交给内部链接器；使用 @option{-c} 时，写出可重定位的 @code{.o} 文件。使用 @option{-S} 时，汇编输入完全不被汇编，文件原样复制为输出。
+
+@cindex @code{.S} 文件
+@cindex 预处理后的汇编
+不支持经过预处理的汇编：@code{.S}（大写）文件不被识别。驱动按精确的后缀 @code{.c}、@code{.s}、@code{.o} 和 @code{.a} 分派（@file{C23/Driver/Main.lean}），并用 @samp{c23cc: error: unsupported input file '@var{file}'} 拒绝所有其他输入，因此不存在对汇编源运行 C 预处理器的流水线；汇编代码必须写成普通的 @code{.s} 输入。

@@ -1,0 +1,35 @@
+== priority (makespan=18)
+   0..5  web
+   5..9  disk
+   9..11 gc
+  11..14 net
+  14..18 log
+  web  start=0  finish=5  turn=5  wait=0  pre=0
+  disk start=5  finish=9  turn=8  wait=4  pre=0
+  net  start=11 finish=14 turn=12 wait=9  pre=0
+  gc   start=9  finish=11 turn=5  wait=3  pre=0
+  log  start=14 finish=18 turn=11 wait=7  pre=0
+makespan check: ok
+== rr q=2 (makespan=18)
+   0..2  web
+   2..4  disk
+   4..6  net
+   6..8  web
+   8..10 disk
+  10..12 gc
+  12..13 net
+  13..15 log
+  15..16 web
+  16..18 log
+  web  start=0  finish=16 turn=16 wait=11 pre=2
+  disk start=2  finish=10 turn=9  wait=5  pre=1
+  net  start=4  finish=13 turn=11 wait=8  pre=1
+  gc   start=10 finish=12 turn=6  wait=4  pre=0
+  log  start=13 finish=18 turn=11 wait=7  pre=1
+makespan check: ok
+order: ok
+rr slices: ok
+== idle gap (makespan=12)
+   0..2  boot
+   9..12 probe
+idle gap: ok

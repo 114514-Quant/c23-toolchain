@@ -1,0 +1,22 @@
+state=IDLE event=QUARTER -> PAID
+  credit now 25
+state=PAID event=NICKEL  -> PAID
+  credit now 30
+state=PAID event=SELECT  -> IDLE
+slot 0 vended, change 0, bank 30
+state=IDLE event=QUARTER -> PAID
+  credit now 25
+state=PAID event=QUARTER -> PAID
+  credit now 50
+state=PAID event=SELECT  -> IDLE
+  slot 2 empty, refund 50
+state=IDLE event=DIME    -> PAID
+  credit now 10
+state=PAID event=REFUND  -> IDLE
+  refund 10
+== final ==
+state=IDLE credit=0 bank=30 returned=60
+slot 0: price=30 stock=1
+slot 1: price=45 stock=1
+slot 2: price=25 stock=0
+rules=10 machine=40 bytes

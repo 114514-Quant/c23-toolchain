@@ -1,0 +1,952 @@
+@c doc/libc-math-trig.texi -- DOC-LIBC-MATH3
+@node Mathematics Trigonometric Hyperbolic and Special Functions
+@section Mathematics Trigonometric Hyperbolic and Special Functions
+
+@cindex trigonometric functions
+@cindex hyperbolic functions
+@cindex inverse trigonometric functions
+@cindex gamma function
+@cindex error function
+@cindex math.h header
+
+This section documents the trigonometric, hyperbolic, inverse-trigonometric,
+error-function and gamma-function parts of @code{<math.h>} (C23 sections
+7.12.4, 7.12.5 and 7.12.8) that are implemented by the C library.  All of
+them are declared in @file{include/math.h} and defined in the
+@file{libc/src/math/trans} directory; each base name is available in three
+floating types, as @code{acos}, @code{acosf} and @code{acosl}:
+
+@multitable @columnfractions 0.32 0.34 0.34
+@headitem Double @tab Float @tab Long double
+@item @code{acos} @tab @code{acosf} @tab @code{acosl}
+@item @code{asin} @tab @code{asinf} @tab @code{asinl}
+@item @code{atan} @tab @code{atanf} @tab @code{atanl}
+@item @code{atan2} @tab @code{atan2f} @tab @code{atan2l}
+@item @code{cos} @tab @code{cosf} @tab @code{cosl}
+@item @code{sin} @tab @code{sinf} @tab @code{sinl}
+@item @code{tan} @tab @code{tanf} @tab @code{tanl}
+@item @code{acosh} @tab @code{acoshf} @tab @code{acoshl}
+@item @code{asinh} @tab @code{asinhf} @tab @code{asinhl}
+@item @code{atanh} @tab @code{atanhf} @tab @code{atanhl}
+@item @code{cosh} @tab @code{coshf} @tab @code{coshl}
+@item @code{sinh} @tab @code{sinhf} @tab @code{sinhl}
+@item @code{tanh} @tab @code{tanhf} @tab @code{tanhl}
+@item @code{acospi} @tab @code{acospif} @tab @code{acospil}
+@item @code{asinpi} @tab @code{asinpif} @tab @code{asinpil}
+@item @code{atanpi} @tab @code{atanpif} @tab @code{atanpil}
+@item @code{atan2pi} @tab @code{atan2pif} @tab @code{atan2pil}
+@item @code{cospi} @tab @code{cospif} @tab @code{cospil}
+@item @code{sinpi} @tab @code{sinpif} @tab @code{sinpil}
+@item @code{tanpi} @tab @code{tanpif} @tab @code{tanpil}
+@item @code{erf} @tab @code{erff} @tab @code{erfl}
+@item @code{erfc} @tab @code{erfcf} @tab @code{erfcl}
+@item @code{lgamma} @tab @code{lgammaf} @tab @code{lgammal}
+@item @code{tgamma} @tab @code{tgammaf} @tab @code{tgammal}
+@end multitable
+
+The C23 additions in this group are the @code{*pi} functions @code{sinpi},
+@code{cospi}, @code{tanpi}, @code{asinpi}, @code{acospi}, @code{atanpi} and
+@code{atan2pi} (@code{atan2pi} takes two arguments like @code{atan2}); the
+remaining names come from C99.  Error handling follows the model described in
+@ref{Error Handling for Trigonometric and Special Functions}; the argument
+reduction shared by @code{sin}, @code{cos} and @code{tan} is described in
+@ref{Argument Reduction for Trigonometric Functions}, and the implementation
+of the @code{float} and @code{long double} variants in @ref{Float and Long
+Double Variants of Trigonometric Functions}.
+
+@menu
+* Error Handling for Trigonometric and Special Functions::
+* Argument Reduction for Trigonometric Functions::
+* Float and Long Double Variants of Trigonometric Functions::
+* Sine and Cosine Functions sin and cos::
+* Tangent Function tan::
+* Inverse Cosine Function acos::
+* Inverse Sine Function asin::
+* Arctangent Function atan::
+* Two-Argument Arctangent Function atan2::
+* Pi-Scaled Sine and Cosine Functions sinpi and cospi::
+* Pi-Scaled Tangent Function tanpi::
+* Inverse Pi Functions asinpi acospi and atanpi::
+* Two-Argument Inverse Pi Function atan2pi::
+* Hyperbolic Sine and Cosine Functions sinh and cosh::
+* Hyperbolic Tangent Function tanh::
+* Inverse Hyperbolic Sine Function asinh::
+* Inverse Hyperbolic Cosine Function acosh::
+* Inverse Hyperbolic Tangent Function atanh::
+* Error Function erf::
+* Complementary Error Function erfc::
+* Gamma Function tgamma::
+* Logarithm of the Gamma Function lgamma::
+@end menu
+
+@node Error Handling for Trigonometric and Special Functions
+@subsection Error Handling for Trigonometric and Special Functions
+
+@cindex errno, mathematical functions
+@cindex domain error
+@cindex range error
+
+Every function in this section reports errors through both mechanisms
+promised by @code{math_errhandling} in @file{include/math.h}, which is
+defined as @code{(MATH_ERRNO | MATH_ERREXCEPT)}: the floating-point
+exception flags are raised on the x87/SSE hardware, and @code{errno} is
+set.  The shared error helpers are defined in
+@file{libc/src/math/trans/matherr.c}:
+
+@table @code
+@item domain error (@code{__math_invalid})
+The result is a quiet NaN, @code{errno} is set to @code{EDOM} and
+@code{FE_INVALID} is raised.  This is used for @code{asin}, @code{acos}
+and @code{atanh} arguments outside the domain, and for the @code{*pi}
+functions at infinite arguments.
+
+@item pole error (@code{__math_divzero})
+The result is a signed infinity, @code{errno} is set to @code{ERANGE}
+and @code{FE_DIVBYZERO} is raised.  This is used for @code{atanh(1)},
+@code{atanh(-1)} and @code{tgamma(0)}.
+@end table
+
+The helpers raise the hardware exception by evaluating a volatile
+expression (@code{fp_barrier} in @file{libc/src/math/trans/mconf.h}), so
+the flags are correct even when the compiler constant-folds the
+surrounding expression.  Individual functions deviate from this scheme
+in a few places that are visible in the source and are called out in the
+corresponding subsection: the circular @code{sin}, @code{cos} and
+@code{tan} return NaN at infinite arguments without setting
+@code{errno}.
+
+@node Argument Reduction for Trigonometric Functions
+@subsection Argument Reduction for Trigonometric Functions
+
+@cindex argument reduction
+@cindex pi, multiple of
+
+@code{sin}, @code{cos} and @code{tan} share the argument reduction
+routine @code{__rem_pio2} defined in
+@file{libc/src/math/trans/__rem_pio2.c}.  It returns the nearest integer
+@code{n} to @code{x/(pi/2)} and writes the remainder as a two-double
+pair @code{y[0] + y[1]} with @code{|y| <= pi/4}, so that the quadrant
+selection and the polynomial evaluation are exact bookkeeping steps.
+The reduction works in three tiers:
+
+@itemize @bullet
+@item
+For @code{|x| <= 5*pi/2} the remainder is formed by direct subtraction
+of one to four copies of @code{pio2_1}, the first 33 bits of @code{pi/2},
+corrected by the tail constant @code{pio2_1t}; one round of this kind is
+good to about 85 bits.
+
+@item
+For medium arguments, up to about @code{2^20 * pi/2}, the integer is
+computed as @code{rint(x * (2/pi))} and the remainder is refined with
+one to three rounds using the 33-bit pieces @code{pio2_1}, @code{pio2_2}
+and @code{pio2_3} of @code{pi/2}, giving about 85, 118 and 151
+significant bits respectively.  Arguments within one ulp of a multiple
+of @code{pi/2} are routed to this medium path as well, because the
+subtraction cancels.
+
+@item
+For all larger arguments the Payne--Hanek style routine
+@code{__rem_pio2_large} in @file{libc/src/math/trans/__rem_pio2_large.c}
+is used: the argument is broken into 24-bit pieces and @code{2/pi} is
+stored as an array of 24-bit integers, so the product can be computed
+discarding the part that is a known multiple of 8 (that is, a known
+integer).  The work is therefore independent of the exponent of the
+argument, and the reduced remainder stays accurate for arguments up to
+the largest finite double.
+@end itemize
+
+Infinite and NaN arguments are filtered by the callers; @code{__rem_pio2}
+itself maps them to a zero remainder with @code{n = 0}
+(@file{libc/src/math/trans/__rem_pio2.c}).
+
+@node Float and Long Double Variants of Trigonometric Functions
+@subsection Float and Long Double Variants of Trigonometric Functions
+
+@cindex float variants of mathematical functions
+@cindex long double variants of mathematical functions
+
+The @code{double} kernels described in the following subsections are the
+only implementations: every @code{float} variant of this section is
+defined in @file{libc/src/math/trans/float_variants.c} as the
+@code{double} kernel applied to the argument widened to @code{double}
+and rounded once to @code{float}, and every @code{long double} variant
+is defined in @file{libc/src/math/trans/longdouble_variants.c} as the
+@code{double} kernel applied to the argument narrowed to @code{double},
+with the result widened back to @code{long double}.  The two-argument
+@code{atan2f}, @code{atan2pif}, @code{atan2l} and @code{atan2pil} follow
+the same pattern.
+
+This has a direct consequence for accuracy.  The @code{float} variants
+are accurate to about 1 ulp of @code{float}, because the @code{double}
+kernels are accurate to about 1 ulp of @code{double}.  The @code{long
+double} variants provide @emph{no} accuracy beyond @code{double}: the
+argument is first narrowed to @code{double}, so an argument with more
+than 53 significant mantissa bits loses its low bits before any
+computation starts.  Code that needs the extra precision of the x87
+80-bit @code{long double} format cannot get it from these functions.
+
+@node Sine and Cosine Functions sin and cos
+@subsection Sine and Cosine Functions sin and cos
+
+@cindex sin function
+@cindex cos function
+@cindex sine
+@cindex cosine
+
+@code{sin(@var{x})} and @code{cos(@var{x})} return the sine and cosine
+of @var{x}, with @var{x} in radians.  They are declared in
+@file{include/math.h} as @code{double sin(double)},
+@code{float sinf(float)} and @code{long double sinl(long double)}, and
+likewise for @code{cos}.
+
+The @code{double} kernels are defined in
+@file{libc/src/math/trans/sin.c} and @file{libc/src/math/trans/cos.c}
+and are the FDLIBM algorithms of Sun Microsystems (via FreeBSD and musl,
+@file{libc/src/math/trans/mconf.h}).  Arguments with @code{|x| <= pi/4}
+go directly to the kernel polynomials; larger arguments are reduced by
+@code{__rem_pio2} (@ref{Argument Reduction for Trigonometric Functions})
+and the quadrant @code{n mod 4} selects one of @code{__sin},
+@code{__cos} or their negations.  The kernel @code{__sin} in
+@file{libc/src/math/trans/__sin.c} evaluates an odd polynomial of
+degree 13 (@code{S1} through @code{S6}) with a relative error below
+@code{2^-58}; the kernel @code{__cos} in @file{libc/src/math/trans/__cos.c}
+evaluates an even polynomial of degree 14 (@code{C1} through @code{C6})
+and adds the correction term @code{-x*y} for the tail of the reduced
+argument.
+
+Special values:
+
+@table @code
+@item sin(+-0)
+Returns @var{x} itself, so @code{sin(+0)} is @code{+0} and
+@code{sin(-0)} is @code{-0}.  For @code{|x| < 2^-26} the function
+returns @var{x} with the inexact flag raised; subnormal arguments also
+raise the underflow flag.
+@item cos(+-0)
+Returns @code{1}.  For @code{|x| < 2^-27 * sqrt(2)} the result is
+exactly @code{1} with the inexact flag raised for nonzero arguments.
+@item sin(+-inf) and cos(+-inf)
+Return a NaN.  The NaN is computed as @code{x - x}, which raises
+@code{FE_INVALID} in hardware, but @code{errno} is @emph{not} set to
+@code{EDOM}, unlike for the inverse functions.
+@item sin(NaN) and cos(NaN)
+Return a quiet NaN.
+@end table
+
+
+The tests in @file{tests/c/libc/math2/sin.c},
+@file{tests/c/libc/math2/cos.c} and
+@file{tests/c/libc/w5_math2/w5m10_sincos.c} check exact special points,
+basic values with 1 to 2 ulp tolerance and the NaN results; the
+@code{float} variants are covered by
+@file{tests/c/libc/math2/float_trig.c}.
+
+@node Tangent Function tan
+@subsection Tangent Function tan
+
+@cindex tan function
+@cindex tangent
+
+@code{tan(@var{x})} returns the tangent of @var{x} in radians.  It is
+declared in @file{include/math.h} for all three floating types.
+
+The @code{double} kernel is defined in @file{libc/src/math/trans/tan.c}
+and @file{libc/src/math/trans/__tan.c} (FDLIBM, via FreeBSD and musl).
+Arguments with @code{|x| <= pi/4} go to the kernel; larger arguments are
+reduced by @code{__rem_pio2} and the kernel evaluates the remainder
+@code{y[0] + y[1]} with an odd polynomial of degree 27
+(@code{T[0]} through @code{T[12]}) on @code{[0, 0.67434]}.  For
+remainders in @code{[0.67434, pi/4]} the kernel uses the identity
+@code{tan(x) = (1 - tan(pi/4 - x)) / (1 + tan(pi/4 - x))} in the
+rearranged form given in the source comment, and for odd quadrants it
+returns @code{-1/tan(...)} computed with the low word of the
+intermediate results cleared so that the reciprocal keeps about 1 ulp
+accuracy instead of the 2 ulp of a plain division.
+
+@code{tan(+-0)} returns @var{x} itself; for @code{|x| < 2^-27} the
+function returns @var{x} with the inexact flag raised, and subnormal
+arguments raise underflow.  @code{tan(+-inf)} returns a NaN computed as
+@code{x - x} with @code{FE_INVALID} raised but @code{errno} not set;
+@code{tan(NaN)} returns a quiet NaN.  The tests in
+@file{tests/c/libc/math2/tan.c} and
+@file{tests/c/libc/w5_math2/w5m11_tan.c} check exact special points,
+basic values with 1 to 2 ulp tolerance, oddness and the NaN results.
+
+@node Inverse Cosine Function acos
+@subsection Inverse Cosine Function acos
+
+@code{acos(@var{x})} returns the arccosine of @var{x} in
+@code{[0, pi]}.  The domain of @var{x} is @code{[-1, 1]}.  It is
+declared in @file{include/math.h} for all three floating types.
+
+The @code{double} kernel is defined in @file{libc/src/math/trans/acos.c}
+(FDLIBM, via FreeBSD and musl).  For @code{|x| < 0.5} it computes
+@code{pi/2 - asin(x)} in the rearranged form
+@code{pio2_hi - (x - (pio2_lo - x*R(x*x)))}, where @code{R} is the
+rational approximation shared with @code{asin}; for @code{|x| < 2^-57}
+the result is @code{pi/2} directly.  For @code{x > 0.5} it uses
+@code{acos(x) = 2*asin(sqrt((1-x)/2))}, with the square root taken by
+the internal correctly rounded @code{i_sqrt}
+(@file{libc/src/math/trans/isqrt.h}) and its low bits split off into a
+correction term; for @code{x < -0.5} the mirror identity
+@code{acos(x) = pi - 2*asin(sqrt((1+x)/2))} is used.
+
+Special values:
+
+@table @code
+@item acos(1)
+Returns @code{0}.
+@item acos(-1)
+Returns @code{pi}, computed as @code{2*pio2_hi + 0x1p-120f} so that the
+inexact flag is raised.
+@item |x| > 1
+Domain error: returns a quiet NaN; the invalid helper
+@code{__math_invalid} in @file{libc/src/math/trans/matherr.c} sets
+@code{errno} to @code{EDOM} and raises @code{FE_INVALID}.
+@item acos(NaN)
+Returns a quiet NaN.
+@end table
+
+The tests in @file{tests/c/libc/math2/acos.c} and
+@file{tests/c/libc/w5_math2/w5m12_asinacos.c} check the exact endpoints,
+basic values with 1 ulp tolerance and the domain errors with
+@code{errno} checks.
+
+@node Inverse Sine Function asin
+@subsection Inverse Sine Function asin
+
+@cindex asin function
+@cindex arcsine
+
+@code{asin(@var{x})} returns the arcsine of @var{x} in
+@code{[-pi/2, pi/2]}.  The domain of @var{x} is @code{[-1, 1]}.  It is
+declared in @file{include/math.h} for all three floating types.
+
+The @code{double} kernel is @file{libc/src/math/trans/asin.c} (FDLIBM).
+For @code{|x| < 0.5} it evaluates @code{x + x*x^2*R(x^2)} where @code{R}
+is a rational approximation (degree-6 numerator over degree-4
+denominator) with a remez error below @code{2^-58.75}; arguments in
+@code{[2^-1022, 2^-26)} are returned unchanged to avoid raising
+underflow.  For @code{0.5 <= |x| < 1} it uses the half-angle identity
+@code{asin(x) = pi/2 - 2*asin(sqrt((1-|x|)/2))} with the internal
+correctly rounded @code{i_sqrt}; for @code{|x| > 0.975} the result is
+formed directly as @code{pio2_hi - (2*(s + s*z*R(z)) - pio2_lo)} to
+avoid cancellation.
+
+Special values:
+
+@table @code
+@item asin(+-0)
+Returns @var{x} itself, so the sign of zero is preserved.
+@item asin(1) and asin(-1)
+Return @code{+-pi/2}, computed as @code{x*pio2_hi + 0x1p-120f} so that
+the inexact flag is raised.
+@item |x| > 1
+Domain error: returns a quiet NaN with @code{errno} set to @code{EDOM}
+and @code{FE_INVALID} raised.
+@item asin(NaN)
+Returns a quiet NaN.
+@end table
+
+@node Arctangent Function atan
+@subsection Arctangent Function atan
+
+@cindex atan function
+@cindex arctangent
+
+@code{atan(@var{x})} returns the arctangent of @var{x} in
+@code{(-pi/2, pi/2)}.  It is declared in @file{include/math.h} for all
+three floating types.
+
+The @code{double} kernel is @file{libc/src/math/trans/atan.c} (FDLIBM).
+The argument is reduced to positive and then into one of five intervals
+using the @code{atanhi}/@code{atanlo} table pairs for
+@code{atan(0.5)}, @code{atan(1)}, @code{atan(1.5)} and
+@code{atan(inf)}: for @code{|x| >= 39/16} the function computes
+@code{atan(1/|x|)} and subtracts from @code{pi/2}; the remaining
+intervals shift the argument by a table value and evaluate the
+arctangent of the shifted argument with an 11-term odd polynomial
+(@code{aT[0]} through @code{aT[10]}), split into odd and even parts for
+accuracy.
+
+Special values:
+
+@table @asis
+@item atan(+-0)
+Returns @var{x} itself.
+@item atan(+-inf)
+Returns @code{+-pi/2}, computed as @code{atanhi[3] + 0x1p-120f}.
+@item atan(NaN)
+Returns a quiet NaN.
+@end table
+
+For @code{|x| < 2^-27} the result is @var{x} itself with the inexact
+flag raised, and subnormal arguments raise underflow.  The tests in
+@file{tests/c/libc/math2/atan.c} and
+@file{tests/c/libc/w5_math2/w5m18_atan2.c} check exact special points
+and basic values with 1 ulp tolerance.
+
+@node Two-Argument Arctangent Function atan2
+@subsection Two-Argument Arctangent Function atan2
+
+@cindex atan2 function
+@cindex quadrant, arctangent
+
+@code{atan2(@var{y}, @var{x})} computes the arctangent of
+@code{@var{y}/@var{x}} using the signs of both arguments to determine
+the quadrant, returning a value in @code{[-pi, pi]}.  It is declared in
+@file{include/math.h} for all three floating types.
+
+The @code{double} kernel is @file{libc/src/math/trans/atan2.c} (FDLIBM).
+It reduces @var{y} to positive, reduces @var{x} to positive by
+subtracting the result from @code{pi} when @var{x} is negative, and
+delegates the final @code{atan(|y/x|)} to @code{atan}.  When
+@code{x = 1} exactly it returns @code{atan(y)} directly.  The quotient
+is guarded against spurious overflow and underflow: when
+@code{|y/x| > 2^64} the result is @code{+-pi/2} without forming the
+quotient, and when @code{|y/x| < 2^-64} with @var{x} negative the
+correction term is taken as zero.
+
+Special values (as implemented in @file{libc/src/math/trans/atan2.c}):
+
+@table @code
+@item atan2(+-0, +x) with x != 0 and not NaN
+Returns @code{+-0}.
+@item atan2(+-0, -x) with x != 0 and not NaN
+Returns @code{+-pi}.
+@item atan2(+-y, +0) and atan2(+-y, -0) with y != 0
+Returns @code{+-pi/2}.
+@item atan2(+-y, +inf) with finite y
+Returns @code{+-0}.
+@item atan2(+-y, -inf) with finite y
+Returns @code{+-pi}.
+@item atan2(+-inf, +inf)
+Returns @code{+-pi/4}.
+@item atan2(+-inf, -inf)
+Returns @code{+-3pi/4}.
+@item atan2(+-inf, finite x)
+Returns @code{+-pi/2}.
+@item NaN argument
+If either argument is NaN the result is NaN (computed as @code{x+y}).
+@end table
+
+@node Pi-Scaled Sine and Cosine Functions sinpi and cospi
+@subsection Pi-Scaled Sine and Cosine Functions sinpi and cospi
+
+@cindex sinpi function
+@cindex cospi function
+@cindex C23 additions, trigonometric
+
+@code{sinpi(@var{x})} returns @code{sin(pi*@var{x})} and
+@code{cospi(@var{x})} returns @code{cos(pi*@var{x})}, computed so that
+the multiplication by @code{pi} is part of the argument reduction
+rather than a separate rounding step.  They are C23 additions, declared
+in @file{include/math.h} for all three floating types and defined in
+@file{libc/src/math/trans/c23_trig.c}.
+
+The argument is reduced as @code{x = k + r} with @code{k = rint(x)} and
+@code{r = x - k} exact by Sterbenz' lemma for @code{|x| < 2^52}, so
+@code{r} lies in @code{[-0.5, 0.5]}.  The functions then evaluate
+@code{(-1)^k * sin(pi*r)} and @code{(-1)^k * cos(pi*r)}; for
+@code{|r| > 0.25} the further identities @code{sin(pi*r) =
+sign(r)*cos(pi*(r - sign(r)/2))} and @code{cos(pi*r) = sin(pi*(0.5 -
+|r|))} bring the argument into @code{[-pi/4, pi/4]} of the musl kernels
+@code{__sin} and @code{__cos}.  Because the reduction is exact, the
+special points come out exactly:
+
+@table @code
+@item sinpi(+-0)
+Returns @code{+-0}.
+@item sinpi(n) for integer n
+Returns a signed zero: @code{+0} for even @var{n} and @code{-0} for odd
+@var{n} (the sign of @var{x} is preserved for @code{+-0}).
+@item sinpi(+-0.5)
+Returns @code{+-1} exactly.
+@item cospi(+-0)
+Returns @code{1}.
+@item cospi(+-0.5)
+Returns @code{0} exactly.
+@item cospi(n) for integer n
+Returns @code{1} for even @var{n} and @code{-1} for odd @var{n}; for
+@code{2^52 <= |x| < 2^53} the parity is read from the low bit of the
+number, and for @code{|x| >= 2^53} every representable value is an even
+integer so the result is @code{1}.
+@item sinpi(x) for |x| >= 2^52
+Returns a zero with the sign of @var{x}, since every such value is an
+integer.
+@end table
+
+Infinite arguments are a domain error: the functions return a quiet NaN
+with @code{errno} set to @code{EDOM} via @code{__math_invalid}
+(@file{libc/src/math/trans/c23_trig.c}).  This differs from the
+circular @code{sin} and @code{cos}, which return NaN without setting
+@code{errno}.  NaN arguments propagate.  The tests in
+@file{tests/c/libc/math2/c23_sinpi.c} and
+@file{tests/c/libc/w5_math2/w5m17_pitrig.c} check the exact special
+points, symmetry, periodicity and exact reduction for large arguments
+such as @code{sinpi(1e12)}.
+
+@node Pi-Scaled Tangent Function tanpi
+@subsection Pi-Scaled Tangent Function tanpi
+
+@cindex tanpi function
+
+@code{tanpi(@var{x})} returns @code{tan(pi*@var{x})}.  It is a C23
+addition, declared in @file{include/math.h} and defined in
+@file{libc/src/math/trans/c23_trig.c} with the same exact reduction
+@code{x = k + r} as @code{sinpi} and @code{cospi}.
+
+@table @asis
+@item tanpi(+-0)
+Returns @code{+-0}.
+@item tanpi(n) for integer n
+Returns @code{+0} with the sign of @var{x} preserved for @code{+-0};
+for @code{|x| >= 2^52} every value is an integer and the result is
+a zero with the sign of @var{x}.
+@item tanpi(+-0.25)
+Returns @code{+-1} exactly.
+@item tanpi(k + 0.5) for integer k
+Pole: returns @code{+inf} for even @var{k} and @code{-inf} for odd
+@var{k}, following the C23 Annex F rule that the sign of the infinity
+is the sign of @code{cos(pi*x)} at the pole.  No @code{errno} is set
+and no flag is raised explicitly by the function.
+@item other arguments
+Evaluated as @code{tan(pi*r)} with the musl kernel @code{__tan} for
+@code{|r| <= 0.25} and as @code{-1/tan(pi*(r - 0.5))} otherwise.
+@end table
+
+NaN arguments propagate; infinite arguments are a domain error
+returning NaN with @code{errno} set to @code{EDOM}.
+
+@c Resolved against N3220 F.10.1.14: at the pole tanpi(n + 1/2) must
+@c return the signed infinity and raise the "divide-by-zero" exception
+@c (7.12.4.14 says a pole error "may" occur, so errno = ERANGE is
+@c optional).  The implementation returns the right infinities but does
+@c not raise the flag; this is a visible deviation from Annex F, which
+@c binds only implementations that define __STDC_IEC_60559_BFP__ (this
+@c toolchain does not).
+
+@node Inverse Pi Functions asinpi acospi and atanpi
+@subsection Inverse Pi Functions asinpi acospi and atanpi
+
+@cindex asinpi function
+@cindex acospi function
+@cindex atanpi function
+
+@code{asinpi(@var{x})}, @code{acospi(@var{x})} and
+@code{atanpi(@var{x})} return @code{asin(@var{x})/pi},
+@code{acos(@var{x})/pi} and @code{atan(@var{x})/pi} respectively.  They
+are C23 additions, declared in @file{include/math.h} and defined in
+@file{libc/src/math/trans/c23_trig.c} as one division of the
+corresponding inverse trigonometric function by the constant @code{pi}
+(@code{0x1.921fb54442d18p+1}).
+
+The domains are those of the underlying functions: @code{[-1, 1]} for
+@code{asinpi} and @code{acospi}, all of @code{double} for
+@code{atanpi}.  Arguments outside the domain produce the NaN domain
+error of the underlying function, including @code{errno = EDOM} and
+@code{FE_INVALID}.  Characteristic values:
+
+@table @code
+@item asinpi(+-1)
+Returns @code{+-0.5}.
+@item acospi(1)
+Returns @code{0}; @code{acospi(-1)} returns @code{1}.
+@item acospi(0)
+Returns @code{0.5}.
+@item atanpi(+-inf)
+Returns @code{+-0.5}.
+@end table
+
+Because of the extra division the results are accurate to about 1 to 2
+ulp rather than to the last bit; the tests in
+@file{tests/c/libc/w5_math2/w5m19_invpi.c} check the characteristic
+values above with 1 to 2 ulp tolerance and the identity
+@code{asinpi(x) + acospi(x) = 0.5}.
+
+@node Two-Argument Inverse Pi Function atan2pi
+@subsection Two-Argument Inverse Pi Function atan2pi
+
+@cindex atan2pi function
+
+@code{atan2pi(@var{y}, @var{x})} returns
+@code{atan2(@var{y}, @var{x})/pi}, so the result lies in
+@code{(-1, 1)}.  It is a C23 addition, declared in
+@file{include/math.h} and defined in @file{libc/src/math/trans/c23_trig.c}
+as one division of @code{atan2(@var{y}, @var{x})} by @code{pi}.
+
+The quadrant and special-value behavior is that of @code{atan2}
+(@ref{Two-Argument Arctangent Function atan2}); characteristic values
+are @code{atan2pi(1, 1) = 0.25}, @code{atan2pi(1, -1) = 0.75},
+@code{atan2pi(+-0, +x) = +-0} and @code{atan2pi(+-inf, -inf) = +-0.75}.
+The tests in @file{tests/c/libc/w5_math2/w5m19_invpi.c} cover these
+values with 1 to 2 ulp tolerance.
+
+@node Hyperbolic Sine and Cosine Functions sinh and cosh
+@subsection Hyperbolic Sine and Cosine Functions sinh and cosh
+
+@cindex sinh function
+@cindex cosh function
+@cindex hyperbolic functions
+
+@code{sinh(@var{x})} returns the hyperbolic sine of @var{x} and
+@code{cosh(@var{x})} returns the hyperbolic cosine.  Both are declared
+in @file{include/math.h} for all three floating types.
+
+The @code{double} kernels are defined in @file{libc/src/math/trans/sinh.c}
+and @file{libc/src/math/trans/cosh.c} and are the musl implementations.
+@code{sinh} is computed from @code{expm1}: for @code{|x| < 1} as
+@code{h*(2*t - t*t/(t+1))} with @code{t = expm1(|x|)} and
+@code{h = sign(x)/2}, for @code{1 <= |x| < log(DBL_MAX)} as
+@code{h*(t + t/(t+1))}, and for very small @code{|x| < 2^-26} simply as
+@var{x} (the inexact and underflow flags are raised by @code{expm1}
+itself).  @code{cosh} is computed as @code{1 + t*t/(2*(1+t))} with
+@code{t = expm1(x)} for @code{|x| < log(2)}, as @code{0.5*(t + 1/t)}
+with @code{t = exp(x)} for @code{|x| < log(DBL_MAX)}, and as exactly
+@code{1} for @code{|x| < 2^-26} with the inexact flag raised.
+
+For @code{|x| >= log(DBL_MAX)} (about 709.78) both functions overflow;
+the shared helper @code{__expo2} in @file{libc/src/math/trans/__expo2.c}
+computes @code{exp(x - k*ln2) * 2^(k-1)} with @code{k = 2043} so that
+the overflow happens in a final multiply, and then calls the overflow
+helper: the result is @code{+inf} (or @code{-inf} for @code{sinh} of a
+negative argument), @code{errno} is set to @code{ERANGE} and
+@code{FE_OVERFLOW} is raised.
+
+Special values:
+
+@table @code
+@item sinh(+-0)
+Returns @code{+-0}.
+@item cosh(+-0)
+Returns @code{1}.
+@item sinh(+-inf)
+Returns @code{+-inf}; @code{cosh(+inf)} returns @code{+inf}.
+@item sinh(NaN) and cosh(NaN)
+Return a quiet NaN.
+@end table
+
+The tests in @file{tests/c/libc/math2/sinh.c},
+@file{tests/c/libc/math2/cosh.c} and
+@file{tests/c/libc/w5_math2/w5m20_sinhcosh.c} check identities, exact
+zeros and ones, overflow to infinity with @code{errno = ERANGE} and
+values with 1 ulp tolerance.
+
+@node Hyperbolic Tangent Function tanh
+@subsection Hyperbolic Tangent Function tanh
+
+@cindex tanh function
+
+@code{tanh(@var{x})} returns the hyperbolic tangent of @var{x},
+declared in @file{include/math.h} for all three floating types.
+
+The @code{double} kernel is the musl implementation in
+@file{libc/src/math/trans/tanh.c}.  It works on @code{|x|} and restores
+the sign at the end, with four regimes: for @code{|x| > 20} the result
+is @code{1 - 0/x} (so @code{+-1} with the inexact flag raised, avoiding
+any overflow); for @code{0.5493 < |x| <= 20} (that is, above
+@code{log(3)/2}) it is @code{1 - 2/(expm1(2x) + 2)}; for
+@code{0.2554 < |x| <= 0.5493} (above @code{log(5/3)/2}) it is
+@code{expm1(2x)/(expm1(2x) + 2)}; and for smaller arguments it is
+computed from @code{expm1(-2x)} as @code{-t/(t+2)}, which keeps full
+relative accuracy near zero.  Subnormal arguments raise underflow
+through an explicit @code{FORCE_EVAL((float)x)}.
+
+Special values: @code{tanh(+-0)} returns @code{+-0};
+@code{tanh(+-inf)} returns @code{+-1}; @code{tanh(NaN)} returns a quiet
+NaN.  No domain or range errors can occur, so @code{errno} is never
+changed.  The tests in @file{tests/c/libc/math2/tanh.c} and
+@file{tests/c/libc/w5_math2/w5m21_tanh.c} check exact special points,
+oddness and values with 1 to 2 ulp tolerance.
+
+@node Inverse Hyperbolic Sine Function asinh
+@subsection Inverse Hyperbolic Sine Function asinh
+
+@cindex asinh function
+
+@code{asinh(@var{x})} returns @code{ln(@var{x} +
+sqrt(@var{x}*@var{x} + 1))}, computed to keep accuracy for small and
+large arguments.  It is declared in @file{include/math.h} for all three
+floating types.
+
+The @code{double} kernel is the musl implementation in
+@file{libc/src/math/trans/asinh.c}, with four regimes chosen by the
+exponent of @code{|x|}: for @code{|x| >= 2^26} (including infinity) the
+result is @code{log(x) + ln2}; for @code{2 <= |x| < 2^26} it is
+@code{log(2x + 1/(sqrt(x*x+1) + x))}; for @code{2^-26 <= |x| < 2} it is
+@code{log1p(x + x*x/(sqrt(x*x+1) + 1))}, which is accurate to about
+1.6 ulp on @code{[0.125, 0.5]}; and for @code{|x| < 2^-26} the result
+is @var{x} itself, with the inexact flag raised for nonzero arguments.
+
+Special values: @code{asinh(+-0)} returns @code{+-0};
+@code{asinh(+-inf)} returns @code{+-inf}; @code{asinh(NaN)} returns a
+quiet NaN.  No domain or range errors can occur.  The tests in
+@file{tests/c/libc/math2/asinh.c} and
+@file{tests/c/libc/w5_math2/w5m22_asinh_acosh_atanh.c} check exact
+special points, oddness and values with 1 ulp tolerance.
+
+@node Inverse Hyperbolic Cosine Function acosh
+@subsection Inverse Hyperbolic Cosine Function acosh
+
+@cindex acosh function
+
+@code{acosh(@var{x})} returns @code{ln(@var{x} +
+sqrt(@var{x}*@var{x} - 1))} for @code{x >= 1}.  It is declared in
+@file{include/math.h} for all three floating types.
+
+The @code{double} kernel is the musl implementation in
+@file{libc/src/math/trans/acosh.c}.  For @code{1 <= x < 2} it uses
+@code{log1p(x-1 + sqrt((x-1)*(x-1) + 2*(x-1)))}, accurate to about
+2 ulp on @code{[1, 1.125]}; for @code{2 <= x < 2^26} it uses
+@code{log(2x - 1/(x + sqrt(x*x-1)))}; and for @code{x >= 2^26} it
+returns @code{log(x) + ln2}, which avoids the loss of the low bits of
+@code{x*x - 1}.
+
+Special values: @code{acosh(1)} returns @code{0};
+@code{acosh(+inf)} returns @code{+inf}; @code{acosh(NaN)} returns a
+quiet NaN.  For @code{x < 1} the result is a NaN with @code{errno} set
+to @code{EDOM}: for negative @var{x} the implementation detects the
+sign bit in the exponent test and calls the invalid helper
+@code{__math_invalid} directly, and for @code{0 <= x < 1} the square
+root @code{i_sqrt} (@file{libc/src/math/trans/isqrt.h}) of the
+negative quantity @code{(x-1)*(x+1)} produces a NaN (raising
+@code{FE_INVALID} in hardware through @code{(x-x)/(x-x)}) which
+@code{log1p} then routes through the same invalid helper.
+
+The tests in @file{tests/c/libc/math2/acosh.c} and
+@file{tests/c/libc/w5_math2/w5m22_asinh_acosh_atanh.c} check the NaN
+results and the @code{FE_INVALID} flag.
+
+@node Inverse Hyperbolic Tangent Function atanh
+@subsection Inverse Hyperbolic Tangent Function atanh
+
+@cindex atanh function
+
+@code{atanh(@var{x})} returns @code{0.5 * ln((1 + @var{x})/(1 -
+@var{x}))} for @code{|x| < 1}.  It is declared in
+@file{include/math.h} for all three floating types.
+
+The @code{double} kernel is the musl implementation in
+@file{libc/src/math/trans/atanh.c}.  The argument @code{+-1} is a pole:
+@code{atanh(1)} returns @code{+inf} and @code{atanh(-1)} returns
+@code{-inf} through the pole helper @code{__math_divzero}
+(@file{libc/src/math/trans/matherr.c}), so @code{errno} is set to
+@code{ERANGE} and @code{FE_DIVBYZERO} is raised.  For @code{|x| < 0.5}
+the result is @code{0.5*log1p(2x + 2x^2/(1-x))}, accurate to about
+1.7 ulp; for @code{0.5 <= |x| < 1} it is @code{0.5*log1p(2x/(1-x))},
+which avoids the overflow of @code{2x}; for @code{|x| < 2^-32} the
+result is @var{x} itself, and subnormal arguments raise underflow
+through an explicit @code{FORCE_EVAL((float)x)}.
+
+Special values: @code{atanh(+-0)} returns @code{+-0};
+@code{atanh(NaN)} returns a quiet NaN.  For @code{|x| > 1} the
+argument of @code{log1p} is less than @code{-1}, so the NaN comes from
+the domain error path of @code{log1p}
+(@file{libc/src/math/trans/log1p.c}) and @code{errno} is set to
+@code{EDOM}.  The tests in @file{tests/c/libc/w5_math2/w5m22_asinh_acosh_atanh.c}
+check the @code{ERANGE} and @code{FE_DIVBYZERO} behavior at the pole.
+
+@node Error Function erf
+@subsection Error Function erf
+
+@cindex erf function
+@cindex error function
+
+@code{erf(@var{x})} returns the error function
+@code{2/sqrt(pi) * integral from 0 to @var{x} of exp(-t^2) dt}.  It is
+declared in @file{include/math.h} for all three floating types.
+
+The @code{double} kernel is defined in @file{libc/src/math/trans/erf.c}
+and is the FDLIBM algorithm (Sun Microsystems, via FreeBSD and musl).
+It works on @code{|x|} and restores the sign, since @code{erf} is odd.
+Four intervals are used:
+
+@table @asis
+@item |x| < 0.84375
+@code{erf(x) = x + x*R(x^2)} with a degree-8 over degree-10 rational
+approximation @code{R} whose remez error is below @code{2^-57.9}.  For
+@code{|x| < 2^-28} the result is @code{0.125*(8x + efx8*x)}, which
+avoids underflow.
+@item 0.84375 <= |x| < 1.25
+A rational approximation of @code{erf(1+s) - c} around @code{s = |x| -
+1}, with @code{c = 0.84506291151} rounded to single precision (the
+constant @code{erx}).
+@item 1.25 <= |x| < 6
+@code{erf(x) = 1 - erfc(x)} with @code{erfc} computed from the
+asymptotic form below.
+@item |x| >= 6
+@code{erf(x) = +-(1 - 2^-1022)}, with the inexact flag raised.
+@end table
+
+Special values: @code{erf(+-0)} returns @code{+-0};
+@code{erf(+inf)} returns @code{1}; @code{erf(-inf)} returns
+@code{-1}; @code{erf(NaN)} returns a quiet NaN.  No domain or range
+errors can occur.  The tests in @file{tests/c/libc/math2/erf.c} and
+@file{tests/c/libc/w5_math2/w5m23_erf.c} check exact special points and
+values with 2 ulp tolerance.
+
+@node Complementary Error Function erfc
+@subsection Complementary Error Function erfc
+
+@cindex erfc function
+@cindex complementary error function
+
+@code{erfc(@var{x})} returns @code{1 - erf(@var{x})} computed to keep
+accuracy for large @var{x}, where direct subtraction would cancel.  It
+is declared in @file{include/math.h} for all three floating types.
+
+The @code{double} kernel shares @file{libc/src/math/trans/erf.c} with
+@code{erf}.  For @code{|x| < 0.84375} it uses the same rational
+approximation, arranged as @code{1 - (x + x*R)} for @code{x < 0.25} and
+as @code{0.5 - ((x - 0.5) + x*R)} for @code{0.25 <= x < 0.84375} to
+avoid cancellation; for @code{|x| < 2^-56} the result is exactly
+@code{1 - x}.  For @code{0.84375 <= |x| < 28} the value is the
+exponential form @code{exp(-z*z - 0.5625) * exp((z-x)*(z+x) + R/S) / x}
+with @code{z} the argument rounded toward zero in the low word and
+@code{R/S} a rational function of @code{1/x^2} (two pairs of
+coefficients, @code{ra/sa} for @code{|x| < 1/0.35} and @code{rb/sb}
+above); for negative arguments the result is @code{2 - erfc(-x)}.  For
+@code{x >= 28} the result underflows to @code{2^-1022 * 2^-1022}
+(raising @code{FE_UNDERFLOW}), and for @code{x <= -28} it is
+@code{2 - 2^-1022}.
+
+Special values: @code{erfc(0)} returns @code{1};
+@code{erfc(+inf)} returns @code{0}; @code{erfc(-inf)} returns
+@code{2}; @code{erfc(NaN)} returns a quiet NaN.  No domain or range
+errors can occur.  The tests in @file{tests/c/libc/math2/erfc.c} and
+@file{tests/c/libc/w5_math2/w5m23_erf.c} check exact special points
+and values with 2 to 4 ulp tolerance.
+
+@node Gamma Function tgamma
+@subsection Gamma Function tgamma
+
+@cindex tgamma function
+@cindex gamma function
+
+@code{tgamma(@var{x})} returns the Gamma function of @var{x}, that is,
+@code{Gamma(@var{x}) = integral from 0 to infinity of
+t^(@var{x}-1) exp(-t) dt}, which equals @code{(@var{x}-1)!} for
+positive integer @var{x}.  It is declared in @file{include/math.h} for
+all three floating types.
+
+The @code{double} kernel is defined in
+@file{libc/src/math/trans/tgamma.c} and is the Lanczos approximation
+(Cornelius Lanczos 1964; the constants follow Boost and Python):
+
+@smallexample
+Gamma(x) = (x + g - 0.5)^(x - 0.5) * S(x) / exp(x + g - 0.5)
+@end smallexample
+
+@noindent
+with @code{g = 6.02468004077672958374} and a rational function
+@code{S(x)} of 12 terms (@code{N = 12} in the source), evaluated in a
+form that avoids overflow for large @code{x}; the error of the
+argument @code{x + g - 0.5} is tracked in a correction term
+@code{dy}.  Positive integers up to 23 are returned exactly from a
+table of factorials.  For negative non-integer arguments the reflection
+formula @code{Gamma(x) = -pi/(x * sin(pi*x) * Gamma(-x))} is applied,
+with @code{sin(pi*x)} evaluated by the internal @code{i_sinpi} helper
+built on the @code{__sin} and @code{__cos} kernels.
+
+Special values and error handling:
+
+@table @code
+@item tgamma(+-0)
+Pole: returns @code{+inf} for @code{+0} and @code{-inf} for @code{-0}
+through the pole helper, so @code{errno} is set to @code{ERANGE} and
+@code{FE_DIVBYZERO} is raised.
+@item x a negative integer
+Domain error: returns a quiet NaN with @code{errno} set to
+@code{EDOM} and @code{FE_INVALID} raised.
+@item tgamma(+inf)
+Returns @code{+inf}.  @code{tgamma(-inf)} is a domain error returning
+NaN with @code{errno} set to @code{EDOM}.
+@item tgamma(NaN)
+Returns a quiet NaN.
+@item |x| < 2^-54
+The result is @code{1/x}; when that overflows, the overflow helper
+returns a signed infinity with @code{errno} set to @code{ERANGE}.
+@item x >= 184
+Overflow: the result is @code{+inf} through the overflow helper, so
+@code{errno} is set to @code{ERANGE} and @code{FE_OVERFLOW} is raised.
+@item x <= -184
+Underflow: the result is @code{+-0} (sign depending on the parity of
+the nearest integer), with the underflow flag raised through an
+explicit @code{FORCE_EVAL((float)(0x1p-126/x))}; @code{errno} is set
+to @code{ERANGE}.
+@end table
+
+The tests in @file{tests/c/libc/math2/tgamma.c},
+@file{tests/c/libc/w5_math2/w5m24_tgamma.c} and
+@file{tests/c/libc/math2/float_gamma.c} check factorial values,
+@code{Gamma(0.5) = sqrt(pi)}, the pole and domain errors with
+@code{errno} checks and the overflow/underflow behavior.
+
+@node Logarithm of the Gamma Function lgamma
+@subsection Logarithm of the Gamma Function lgamma
+
+@cindex lgamma function
+@cindex signgam
+
+@code{lgamma(@var{x})} returns the natural logarithm of the absolute
+value of the Gamma function, @code{ln(|Gamma(@var{x})|)}.  It is
+declared in @file{include/math.h} for all three floating types as
+@code{lgamma}, @code{lgammaf} and @code{lgammal}.
+
+The implementation is a thin wrapper in
+@file{libc/src/math/trans/lgamma_r.c} over the reentrant kernel
+@code{__lgamma_r(@var{x}, int *@var{signgamp})}, which computes the
+sign of @code{Gamma(@var{x})} into the caller's variable.  The
+@emph{signgam} global variable of the traditional BSD interface is
+@emph{not} provided: @file{include/math.h} does not declare it and no
+object file defines it, so programs cannot observe the sign of
+@code{Gamma(@var{x})} through @code{lgamma}.  The reentrant
+@code{lgamma_r} function is likewise not declared in
+@file{include/math.h}; @code{__lgamma_r} is internal to the library.
+
+The kernel (@file{libc/src/math/trans/lgamma_r.c}, FDLIBM
+@code{e_lgamma_r.c} via FreeBSD and musl) works as follows.  For
+@code{0 < x < 8} the recurrence @code{lgamma(1+s) = log(s) +
+lgamma(s)} reduces the argument into @code{[1.23, 1.73]} or
+@code{[2, 3]}, where rational approximations around the minimum
+@code{ymin = 1.4616321449683623} and around 2 are used; for
+@code{8 <= x < 2^58} Stirling's approximation
+@code{(x-0.5)*(log(x)-1) + w0 + poly(1/x)} is used, and for
+@code{x >= 2^58} the leading term @code{x*(log(x)-1)} alone.  For
+negative non-integer arguments the reflection formula
+@code{lgamma(x) = log(pi/(|sin(pi*x)|*|x|)) - lgamma(-x)} is applied,
+with @code{sin(pi*x)} from the internal @code{sin_pi} helper; the
+correction @code{nadj} makes the result the logarithm of the absolute
+value.
+
+Special values and error handling:
+
+@table @code
+@item lgamma(+-0)
+Pole: returns @code{+inf}.  The value comes from @code{-log(+-0)}, so
+the pole helper of @code{log} sets @code{errno} to @code{ERANGE} and
+raises @code{FE_DIVBYZERO}.
+@item lgamma(negative integer)
+Pole: returns @code{+inf} through the pole helper, so @code{errno} is
+set to @code{ERANGE} and @code{FE_DIVBYZERO} is raised, exactly as at
+@code{+-0}.
+@item lgamma(1) and lgamma(2)
+Return @code{+0}.
+@item lgamma(+inf)
+Returns @code{+inf}; @code{lgamma(-inf)} also returns @code{+inf}
+(computed as @code{x*x}).
+@item lgamma(NaN)
+Returns a quiet NaN.
+@end table
+
+@c Resolved against N3220 7.12.1p3: on a pole error, errno = ERANGE is
+@c required when math_errhandling & MATH_ERRNO, so the 1/(x-x) path is a
+@c confirmed deviation; the +-0 pole does set it through the log pole
+@c helper.
+
+The tests in @file{tests/c/libc/math2/lgamma.c} and
+@file{tests/c/libc/w5_math2/w5m25_lgamma.c} check exact zeros at 1 and
+2, poles with @code{errno} checks, the identity
+@code{lgamma(x) = log(fabs(tgamma(x)))} and values with 2 to 4 ulp
+tolerance.

@@ -1,0 +1,49 @@
+@c doc/impl-qualifiers.texi -- DOC-IMPL-CORE
+@node Qualifiers implementation
+@section Qualifiers implementation
+@cindex volatile qualifier
+@cindex volatile, accesses to
+@cindex qualifiers, volatile
+
+@itemize @bullet
+@item
+@cite{What constitutes an access to an object that has volatile-qualified type (6.7.4).}
+
+An access to an object with volatile-qualified type is the load or the
+store that the compiler generates for the operation on the object: each
+lvalue-to-rvalue conversion of a volatile object reads the object with one
+load instruction, and each assignment to a volatile object writes it with
+one store instruction.  A read-modify-write operation such as
+@code{v++} on a volatile object performs one load and one store (not an
+atomic read-modify-write instruction); a volatile bit-field assignment
+performs a read-modify-write of the whole storage unit containing the
+field.
+
+The lowering is qualifier-directed in the expression lowering
+(@file{C23/IR/LowerExpr.lean}, @file{C23/IR/LowerAtomic.lean}): an
+access to a volatile-qualified integer or pointer object is emitted as
+the IR's @code{atomicLoad}/@code{atomicStore} instruction, which no
+optimizer pass removes, merges, or moves (@file{C23/Opt/SSA.lean}
+disqualifies slots containing atomic instructions from stack-slot
+promotion and keeps copy propagation from forwarding a stored value
+across the store; @file{C23/Opt/GVN.lean} clears its value table at
+every atomic instruction).  Instruction selection maps
+@code{atomicLoad} to a plain @code{mov} (a sequentially consistent
+load on x86-64) and @code{atomicStore} to @code{xchg} (implicitly
+locked, a sequentially consistent store).  Volatile-qualified
+floating-point objects keep the plain load/store because the atomic
+forms have no x87/SSE encoding and the optimizer never merges or
+promotes floating-point accesses; volatile-qualified aggregates are
+accessed with @code{memcpy}, one per assignment, as the standard
+requires.
+
+At @option{-O0} the accesses are emitted exactly as the source implies:
+each load and each store of a volatile object appears in the generated
+code, in source order, and nothing is eliminated or merged.  The same
+holds at @option{-O1} and @option{-O2}: the number and order of volatile
+accesses is identical at every optimization level, and the value of an
+expression that reads a volatile object is captured before the store it
+may be part of, so a read-modify-write such as @code{++v} yields the
+new value.  A program that relies on the exact number or order of
+volatile accesses may therefore be compiled at any optimization level.
+@end itemize

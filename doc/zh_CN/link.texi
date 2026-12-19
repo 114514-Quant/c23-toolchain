@@ -1,0 +1,356 @@
+@c doc/zh_CN/link.texi —— 中文版，译自 doc/link.texi
+@node The Linker
+@chapter 链接器
+
+@cindex 链接器
+@cindex 链接，静态
+@cindex 静态链接
+@command{c23cc} 内置一个链接器：没有独立的 @command{ld} 程序，也从不调用外部链接器。当执行链接时（即未给出 @option{-E}、@option{-S}、@option{-c} 或 @option{-fsyntax-only} 中的任何一个），驱动收集输入目标、解析符号、布局映像，并写出名为 @file{a.out} 的静态 ELF64 可执行文件，或 @option{-o} 给出的文件（@file{C23/Driver/Main.lean}）。链接器本身实现在 @file{C23/Link/Main.lean}、@file{C23/Link/Resolve.lean}、@file{C23/Link/Layout.lean} 和 @file{C23/Link/Ar.lean} 中；可执行文件写出器是 @file{C23/Elf/Exec.lean}。
+
+链接器只是一个静态链接器。它接受可重定位目标文件和静态归档，把输入节合并为固定的一组输出段，并支持强符号与弱符号、线程局部存储（@code{PT_TLS} 与 @code{R_X86_64_TPOFF32}/@code{TPOFF64} 重定位类型，x86-64 TLS variant II）、构造函数数组（@code{.init_array}/@code{.fini_array}/@code{.preinit_array}）、@code{.debug_*} 等非分配节，以及带符号表的完整节头表。它还会在 @option{-shared} 下写出共享对象（@pxref{Linker Shared Objects}）；它不把共享对象作为输入读取，也没有位置无关可执行文件（@pxref{Linker Unsupported Features}）。
+
+@menu
+* Linker Input Files::            链接器接受的目标文件与归档
+* Linker Symbol Resolution::      强符号与弱符号、错误情形
+* Linker Archive Extraction::     带重新扫描的按需成员提取
+* Linker Section Classification:: 输入节如何合并
+* Linker String Merging::         可合并字符串节（@code{SHF_MERGE}）
+* Linker Output Segments::        段地址与对齐
+* Linker TLS Support::            TLS 模板与 TLS 重定位
+* Linker Constructor Arrays::     @code{.init_array} 及其同类
+* Linker Relocation Processing::  支持的重定位类型与溢出检查
+* Linker Output Format::          写出的 ELF64 可执行文件
+* Linker Shared Objects::         @option{-shared} 的 @code{ET_DYN} 输出
+* Linker Unsupported Features::   链接器未实现的功能
+@end menu
+
+@node Linker Input Files
+@section 链接器输入文件
+
+@cindex 目标文件，链接器输入
+@cindex 归档，链接器输入
+@cindex ELF 可重定位目标
+链接器接受两类输入文件，按文件名后缀识别（@file{C23/Driver/Main.lean}）：可重定位目标文件（@option{.o}）和静态归档（@option{.a}）。为 @option{.c} 和 @option{.s} 输入在内存中产出的目标走同一条路径。
+
+目标文件必须是 @code{EM_X86_64} 的小端 ELF64 @code{ET_REL} 文件（@file{C23/Elf/Rel.lean}）。@command{c23cc} 自己写出的目标与 GNU @command{as} 产出的目标都被接受：节按其节类型和标志分类，因此任何节名都会被保留，GNU @command{as} 的节符号（名字为空）以其所在节命名。不是 ELF64、不是小端、不是 @code{ET_REL} 或不是 @code{EM_X86_64} 的文件会被拒绝，并给出指名该文件的诊断，例如 @samp{x.o: not an ELF file}、@samp{x.o: not a relocatable object (e_type = 2)} 或 @samp{x.o: unsupported machine 3}（@file{C23/Elf/Rel.lean}）。
+
+归档必须采用 GNU @command{ar} 格式（@file{C23/Link/Ar.lean}）：魔数 @samp{!<arch>\n}、每个成员一个 60 字节的 ASCII 成员头（名称、mtime、uid、gid、mode、size 以及 @samp{`\n} 终止符）、填充到偶数长度的成员数据、GNU @samp{/} 符号索引成员，以及 @samp{//} 长名表（超过 15 个字符的成员名以 @samp{/N} 形式引用）。符号索引被读取后跳过：链接器用成员自身的符号表提取成员，因此没有符号索引的归档也被接受。每个归档成员都必须是可重定位目标文件；不是的成员会被拒绝，诊断以 @samp{@var{archive}(@var{member})} 的形式指名它。
+
+@cindex @command{c23ar}
+归档通常用 @command{c23ar} 创建（@pxref{Invoking c23ar}）。链接器从不读取共享对象、动态库或链接器脚本；@option{-l} 和 @option{-L} 选项只选择把哪些静态归档加入链接（@pxref{Link Options}）。
+
+@node Linker Symbol Resolution
+@section 链接器符号解析
+
+@cindex 符号解析
+@cindex 强符号
+@cindex 弱符号
+@cindex 重复定义
+@cindex 未定义引用
+链接器从所有输入目标构建一张全局符号表（@file{C23/Link/Resolve.lean}）。局部符号从不合并。对每个非局部符号名：
+
+@itemize @bullet
+@item
+强定义覆盖弱定义。弱定义从不覆盖强定义；弱定义被静默忽略。若同一个名字存在多个弱定义，使用输入顺序中的第一个。
+
+@item
+同一个名字的两个强定义是错误：@samp{multiple definition of `x'}。
+
+@item
+没有任何被选中的目标定义的强未定义引用在归档提取之后是错误：@samp{undefined reference to `x'}。
+
+@item
+弱未定义引用不需要定义：它解析为地址 0。
+@end itemize
+
+@cindex 公共符号
+不支持公共符号：具有特殊节索引 @code{SHN_COMMON} 的符号（例如 GNU @command{as} 为 @code{.comm} 伪指令产出的符号）被当作未定义引用而不是暂定定义，通常以 @samp{undefined reference to `x'} 告终。
+
+@cindex 入口符号
+@cindex @code{_start}
+入口符号是 @code{_start}；没有选择其他入口符号的命令行选项。如果没有被选中的目标定义 @code{_start}，链接以 @samp{undefined entry symbol `_start'} 失败。
+
+链接器诊断不携带源位置，以通常的诊断格式、空位置打印，例如 @samp{:0:0: error: multiple definition of `x'}。
+
+@node Linker Archive Extraction
+@section 链接器归档提取
+
+@cindex 归档，成员提取
+@cindex 归档搜索顺序
+归档成员按需被拉入链接（@file{C23/Link/Resolve.lean}）：
+
+@enumerate
+@item
+所有目标输入先被处理，按命令行顺序。
+
+@item
+归档按命令行顺序从左到右扫描，每个归档内按归档顺序考察成员。当一个成员定义了至少一个当前是未定义强引用的符号时，该成员被拉入链接。
+
+@item
+扫描反复进行，直到一整遍没有拉入新成员。因此晚拉入的成员可以满足早拉入成员的引用，两个归档之间的依赖与它们的顺序无关地被解析。
+
+@item
+当多个成员定义同一个符号时，先遇到者胜；后面的成员不会为该符号被拉入。为另一个符号拉入的成员仍可能带来与已定义名字冲突的定义，此时是 @samp{multiple definition} 错误。
+@end enumerate
+
+由于反复扫描，目标输入与归档输入的相对顺序无关紧要，这与传统的单遍 Unix 链接器语义不同——在那里 @samp{libx.a} 必须放在引用它的目标之后。没有 @option{--start-group} 或 @option{--end-group} 选项，也不需要。
+
+@node Linker Section Classification
+@section 链接器节分类
+
+@cindex 节分类
+@cindex 合并节
+每个参与分配的输入节（@code{SHF_ALLOC}）被归入七个输出类之一；TLS 节不进入这个分类（它们被合并进 TLS 模板，@ref{Linker TLS Support}），非 TLS 的非分配节被收集进各自的合并非分配输出节（@ref{Linker Output Format}）（@file{C23/Link/Layout.lean}）。这些类是：
+
+@enumerate 0
+@item
+可执行：带 @code{SHF_EXECINSTR} 的节。
+
+@item
+只读数据：不可执行、不可写、非 @code{SHF_NOBITS} 的节。
+
+@item
+可写数据：带 @code{SHF_WRITE} 的非可执行节。
+
+@item
+无位节：带 @code{SHF_NOBITS} 的节。
+
+@item
+构造函数数组：@code{.init_array}、@code{.fini_array} 和 @code{.preinit_array}（@ref{Linker Constructor Arrays}）。
+@end enumerate
+
+标志起决定作用；节名只在无区分标志的节之间打破平局：以 @code{.bss} 开头的无标志节被当作无位节，以 @code{.text} 开头的被当作可执行节，以 @code{.data} 开头的被当作可写节。GNU @command{as} 产出的任意节名（例如 @code{.text.startup}、@code{.data.rel.ro} 或 @code{.rodata.str1.1}）因此落入正确的段。
+
+在同一个类内，每个输入节被放在按该节所需对齐对齐后的下一个偏移处（对齐 0 被当作 1）。对齐产生的间隙在可执行类中用 @code{0x90}（@code{NOP}）字节填充，在其他类中用零字节填充。
+
+节组（@code{SHT_GROUP}，COMDAT）不被遵守：组节被忽略，每个被选中输入的每个成员节都被链接。两个各自定义同一个 COMDAT 节的目标因此产生重复符号错误而不是被合并。
+
+@node Linker String Merging
+@section 链接器字符串合并
+
+@cindex 字符串合并
+@cindex @code{SHF_MERGE}
+@cindex @code{SHF_STRINGS}
+@cindex @code{.rodata.str1}
+同时带有 @code{SHF_MERGE} 和 @code{SHF_STRINGS}（@code{SHF_MERGE|SHF_STRINGS}，@code{SHT_PROGBITS}）的输入节保存固定元素宽度的以 NUL 结尾的字符串，并按内容合并（@file{C23/Link/Layout.lean}）。编译器把字符串字面量放在那里：@code{char} 和 @code{char8_t} 字面量在 @code{.rodata.str1.1}，@code{char16_t} 字面量在 @code{.rodata.str1.2}，@code{char32_t}/@code{wchar_t} 字面量在 @code{.rodata.str1.4}，因此不同元素宽度的字面量从不互相合并（@ref{Linker Section Classification}）。
+
+对节名取数字后缀（@code{.rodata.str1.@var{w}}）得到元素大小，回退到节的 @code{sh_entsize}，再回退到 1。每个输入节被切分为完整单元，一个单元是从当前位置到终止零元素（含）的字节；末尾未终止的尾部保持为独立单元。单元在所有输入间去重：与已放置单元逐字节相等的单元共享其副本，是已放置单元尾部的单元共享该尾部（GNU @command{ld} 对 @code{SHF_MERGE|SHF_STRINGS} 节的行为）。同一元素宽度的合并单元按输入被处理的顺序追加在其输出类的普通节之后，按元素大小对齐。编译器自己的可合并节被标记为可写（内部汇编器给每个具名节加的虚假标志）；对名为 @code{.rodata@dots{}} 的节，起决定作用的是名字而不是标志，因此合并的字符串字面量落入只读数据区。
+
+指向合并节的每个引用——其中定义的符号，或针对它的重定位，连同其加数——都被改写到合并后的副本：符号值和重定位的有效地址从引用在其输入节内指向的偏移计算，并映射到单元放置。因此诸如 @code{"prefix:tail" + 7} 的内部指针解析到合并前它们指向的同一批字节，无论那些字节最终落在何处。
+
+带内嵌 NUL 字节的字面量不会被编译器放进可合并节（与 GCC 的 @code{mergeable_string_section} 相同的策略）：链接器按 NUL 结尾的单元合并，包含 NUL 的字面量会被撕成碎片并失去其连续字节映像。这样的字面量改放普通只读节。链接器本身会把 @code{SHF_MERGE|SHF_STRINGS} 节的内容按 NUL 单元切分并把内部引用重定位到正确的单元，因此其他工具产出的目标继续可用。
+
+@node Linker Output Segments
+@section 链接器输出段
+
+@cindex 内存布局
+@cindex 段
+@cindex 页对齐
+@cindex 基地址
+四个类变成至多三个具有固定虚拟地址的可加载区域（@file{C23/Link/Layout.lean}）；TLS 模板（若存在）成为第四个区域（@ref{Linker TLS Support}）：
+
+@enumerate
+@item
+可执行区域从 @code{0x401000} 开始（默认加载地址 @code{0x400000} 加一页）。
+
+@item
+只读数据区域从可执行区域结束后的下一个 @code{0x1000} 对齐地址开始。
+
+@item
+可写数据区域从只读区域结束后的下一个 @code{0x1000} 对齐地址开始。
+
+@item
+可写段覆盖数据和 @code{.bss}：它从可写数据区域开始，其 @code{p_memsz} 延伸覆盖 @code{.bss} 字节，后者不占用文件空间。
+@end enumerate
+
+每个非空区域成为一个 @code{PT_LOAD} 段：可执行段可读可执行，只读数据段只读，可写段可读可写。所有段的 @code{p_align} 为 @code{0x1000}，段的文件偏移为 @code{p_vaddr - 0x400000}，因此 @code{p_offset} 与 @code{p_vaddr} 模 @code{p_align} 同余。@code{.bss} 字节放在可写数据之后，按任何无位输入节的最大对齐对齐（至少 16 字节）。
+
+@cindex 入口点
+可执行文件的入口点是符号 @code{_start} 的地址（@ref{Linker Symbol Resolution}）。
+
+@node Linker TLS Support
+@section 链接器 TLS 支持
+
+@cindex TLS，线程局部存储
+@cindex @code{PT_TLS}
+@cindex TLS variant II
+链接器把所有被选中输入的 @code{SHF_TLS} 节（先 @code{.tdata}，后 @code{.tbss}）合并为一个 TLS 模板（@file{C23/Link/Layout.lean}）。模板成为自己的可读可写 @code{PT_LOAD} 段，放在可写数据段之后、按页对齐，并额外由一个 @code{PT_TLS} 程序头描述，其 @code{p_filesz} 覆盖已初始化部分（@code{.tdata}），其 @code{p_memsz} 覆盖整个模板（@code{.tdata} 加 @code{.tbss}）。
+
+@cindex @code{R_X86_64_TPOFF32}
+TLS 重定位相对于线程指针解析，线程指针指向模板末尾向上取整到模板对齐处（x86-64 TLS variant II，local-exec）：设 @code{off} 为符号在模板中的偏移，@code{tlsSize} 为向上取整后的模板大小，
+
+@multitable @columnfractions .35 .30 .35
+@headitem 名称 @tab 值 @tab 字段
+@item @code{R_X86_64_TPOFF32}
+@tab @code{off + A - tlsSize}
+@tab 4 字节，有符号
+@item @code{R_X86_64_TPOFF64}
+@tab @code{off + A - tlsSize}
+@tab 8 字节
+@item @code{R_X86_64_DTPOFF32}
+@tab @code{off}
+@tab 4 字节，有符号
+@item @code{R_X86_64_DTPOFF64}
+@tab @code{off}
+@tab 8 字节
+@item @code{R_X86_64_DTPMOD64}
+@tab 1（本地模块）
+@tab 8 字节
+@end multitable
+
+因此 @code{TPOFF32}/@code{TPOFF64} 的值为负：模板开头的变量的 @code{tpoff} 为 @code{-tlsSize}。不使用动态加载器的程序必须自己设置线程指针（例如用 @code{arch_prctl(ARCH_SET_FS, tls_vaddr + round_up(tls_memsz, tls_align))}）。
+
+@cindex TLS 块大小
+重定位使用的模板大小 @code{tlsSize = round_up(p_memsz, p_align)} 是链接器与 C 库运行时之间的契约：@file{libc/src/process/start.c} 在 @code{main_tcb - tlsSize} 处初始化主线程的副本，@code{tlsSize} 由 @code{PT_TLS} 程序头按同样的取整计算，因此链接器计算的 @code{tpoff} 总是落在运行时复制的字节上。如果双方取整方式不同（例如一方取整到 16，另一方取整到 @code{p_align}），小 @code{p_align} 模板的已初始化值会变得不可读。
+
+一个已知的布局限制：第一个 @code{PT_LOAD} 段从文件偏移 @code{0x1000} 开始，因此 ELF 头和程序头表不被任何可加载段覆盖。内核因此无法通过辅助向量报告有效的 @code{AT_PHDR}，@file{libc/src/process/start.c} 退化为从 @code{/proc/self/exe} 读取程序头以找到 @code{PT_TLS} 头。GNU ld 的静态可执行文件通过让第一个 @code{PT_LOAD} 从文件偏移 0、@code{p_vaddr} 在基址处开始来避免这一点，这样头被映射；ELF 写出器（@file{C23/Elf/Exec.lean}）目前把每个文件偏移推导为 @code{vaddr - defaultBase} 并拒绝低于 @code{defaultBase + 0x1000} 的段，这正是头未被覆盖的原因。
+
+@node Linker Constructor Arrays
+@section 链接器构造函数数组
+
+@cindex @code{.init_array}
+@cindex 构造函数数组
+名为 @code{.preinit_array}、@code{.init_array} 和 @code{.fini_array} 的可写输入节——带可选的数字优先级后缀，如 @code{.init_array.00101}——或携带匹配的 @code{SHT_INIT_ARRAY}/@code{SHT_FINI_ARRAY} 类型的节，各自被收集为一个输出节，放在 @code{.data} 之后，条目为 8 字节。数组在考察标志之前先按节类型或名字识别，因此无论汇编器是否设置可写标志，目标都能被识别；内部汇编器默认给这一族 @code{a} 和 @code{w} 标志以及匹配的 @code{@@init_array}/@code{@@fini_array} 类型，与 GNU @command{as} 相同。
+
+在每个数组内，条目按优先级排序：带数字后缀的节排在前面，按该数字升序，普通节按链接顺序跟在后面（GNU @command{ld} 和 @command{lld} 使用的顺序）。@code{.preinit_array} 的条目被合并到 @code{.init_array} 条目之前，因此对合并区域的一次前向遍历按 GNU 顺序先运行 preinit 数组，再运行 init 数组；输出没有单独的 @code{.preinit_array} 节。启动代码反向遍历 fini 数组，从而以优先级的逆序运行 @code{.fini_array} 条目。
+
+链接器为每个程序定义 @code{__preinit_array_start}/@code{__preinit_array_end}、@code{__init_array_start}/@code{__init_array_end} 和 @code{__fini_array_start}/@code{__fini_array_end}——当对应数组为空时 @code{start} 等于 @code{end}——除非某个输入自己定义了它们；启动模块可以从 @code{start} 迭代到 @code{end} 来运行构造函数。
+
+@node Linker Relocation Processing
+@section 链接器重定位处理
+
+@cindex 重定位
+@cindex @code{R_X86_64_64}
+下表中的 x86-64 重定位类型被直接解析（@file{C23/Link/Layout.lean}、@file{C23/Core/Obj.lean}）。@code{S} 是被引用符号的值，@code{A} 是重定位携带的加数，@code{P} 是被重定位字段的地址：
+
+@multitable @columnfractions .30 .10 .30 .30
+@headitem 名称 @tab 编号 @tab 值 @tab 字段
+@item @code{R_X86_64_64}
+@tab 1
+@tab @code{S + A}
+@tab 8 字节
+@item @code{R_X86_64_PC32}
+@tab 2
+@tab @code{S + A - P}
+@tab 4 字节，有符号
+@item @code{R_X86_64_PLT32}
+@tab 4
+@tab @code{S + A - P}
+@tab 4 字节，有符号
+@item @code{R_X86_64_32}
+@tab 10
+@tab @code{S + A}
+@tab 4 字节，无符号
+@item @code{R_X86_64_32S}
+@tab 11
+@tab @code{S + A}
+@tab 4 字节，有符号
+@end multitable
+
+TLS 重定位类型（@code{R_X86_64_TPOFF32}、@code{R_X86_64_TPOFF64}、@code{R_X86_64_DTPOFF32}、@code{R_X86_64_DTPOFF64} 和 @code{R_X86_64_DTPMOD64}）相对于 TLS 模板而不是虚拟地址解析（@pxref{Linker TLS Support}）。
+
+@code{R_X86_64_PLT32} 被完全按 @code{R_X86_64_PC32} 对待：没有过程链接表，因此 @code{L} 的链接期值为 @code{S}。
+
+重定位符号的值 @code{S} 是同一目标的局部符号的地址（其节的输出地址加符号值），或该符号在全局符号表中的最终地址。弱未定义符号解析为 0，对链接器提供的符号（如 @code{_GLOBAL_OFFSET_TABLE_}，GNU @command{as} 在 TLS 目标中让它保持未定义）的引用也是如此。
+
+放不进其字段的值会中止链接，并给出诸如 @samp{relocation truncated to fit: R_X86_64_32 against symbol `x'} 的诊断（@file{C23/Link/Layout.lean}）。范围是：
+
+@itemize @bullet
+@item
+@code{R_X86_64_32} 要求 @code{0 <= S + A <= 4294967295}（存储的值零扩展）。
+
+@item
+@code{R_X86_64_32S}、@code{R_X86_64_PC32} 和 @code{R_X86_64_PLT32} 要求 @code{-2147483648 <= S + A - P <= 2147483647}。
+@end itemize
+
+目标读取器不认识的重定位类型在读取目标时被拒绝，诊断指名文件，例如 @samp{x.o: unsupported relocation type 3}（@file{C23/Elf/Rel.lean}）。读取器认识但布局遍未实现的重定位类型在应用重定位时被拒绝，诊断指名文件、输入节、节内偏移、类型名和编号以及被引用符号，例如 @samp{unimplemented relocation R_X86_64_TLSGD (type 19) in section '.text' at offset 6 against `foo'}（@file{C23/Link/Layout.lean}）。未实现类型的重定位从不被静默按 @code{S + A} 解析：已实现的集合是普通数据/代码形式（@code{R_X86_64_64}、@code{R_X86_64_32}、@code{R_X86_64_32S}）、PC 相对与 PLT 形式（@code{R_X86_64_PC32}、@code{R_X86_64_PLT32}）、基于 GOT 的形式（@code{R_X86_64_GOTPCREL}、@code{R_X86_64_GOTPCRELX}、@code{R_X86_64_REX_GOTPCRELX}、@code{R_X86_64_GOTTPOFF}）以及 local-exec TLS 形式（@code{R_X86_64_TPOFF32}、@code{R_X86_64_TPOFF64}、@code{R_X86_64_DTPOFF32}、@code{R_X86_64_DTPOFF64}、@code{R_X86_64_DTPMOD64}）。其余一切——例如 @code{R_X86_64_COPY}、@code{R_X86_64_GLOB_DAT}、@code{R_X86_64_JUMP_SLOT}、@code{R_X86_64_RELATIVE}、@code{R_X86_64_PC64}、@code{R_X86_64_GOTOFF64}、@code{R_X86_64_GOTPC32}、@code{R_X86_64_TLSGD} 和 @code{R_X86_64_TLSLD}——都以该诊断中止链接。
+
+@node Linker Output Format
+@section 链接器输出格式
+
+@cindex 可执行文件，输出格式
+@cindex ELF，@code{ET_EXEC}
+@cindex 程序头
+@cindex 节头
+@cindex 符号表
+链接器为 @code{EM_X86_64} 写出静态 ELF64 @code{ET_EXEC} 可执行文件（@file{C23/Elf/Exec.lean}）。文件按此顺序包含：
+
+@itemize @bullet
+@item
+一个 ELF 头，其 @code{e_entry} 是 @code{_start} 的地址。
+
+@item
+每个段一个 @code{PT_LOAD} 程序头，程序有线程局部存储时再加一个 @code{PT_TLS} 头（@ref{Linker TLS Support}），以及一个可读可写、@code{p_align} 为 @code{0x10} 的 @code{PT_GNU_STACK} 头；栈永不可执行，@code{PT_GNU_STACK} 头本身不被加载。没有 @code{PT_INTERP}，也没有动态节：可执行文件是静态的。
+
+@item
+段内容，位于文件偏移 @code{p_vaddr - 0x400000}。
+
+@item
+非分配输出节（@code{.debug_*} 及其同类）的内容，其重定位已应用。
+
+@item
+节头表：一个 @code{NULL} 节，每个输出类和构造函数数组一节（@code{.text}、@code{.rodata}、@code{.data}、@code{.init_array}、@code{.fini_array}、@code{.preinit_array}、@code{.bss}、@code{.tdata}、@code{.tbss}，各自仅在非空时写出），每个非分配组一节，以及元数据节 @code{.symtab}、@code{.strtab} 和 @code{.shstrtab}。
+@end itemize
+
+@code{.symtab} 节总是写出，以便 @command{readelf} 和 @command{objdump} 能解析名字；它对每个非局部符号含一个全局条目，带符号的地址和大小、其类型（可执行节中的符号为 @code{FUNC}，否则为 @code{OBJECT}，线程局部符号为 @code{TLS}）以及包含它的节的索引（没有节包含时为 @code{ABS}；@code{TLS} 符号的值相对于 TLS 模板的开头）。局部符号不列出。
+
+输出文件被设为可执行：@command{c23cc} 为所有者设置读、写和执行权限，为组和其他用户设置读和执行权限。
+
+要检查链接器的输出，用 @command{c23-objdump} 反汇编目标或可执行文件的可执行节：
+@smallexample
+c23-objdump @var{file}
+@end smallexample
+
+@node Linker Shared Objects
+@section 链接器共享对象
+
+@cindex 共享对象，输出格式
+@cindex @code{ET_DYN}
+@cindex 动态节
+@cindex @code{DT_SONAME}
+在 @option{-shared}（@ref{Shared Libraries}）下，链接器为 @code{EM_X86_64} 写出 @code{ET_DYN} 共享对象（@file{C23/Elf/Dyn.lean}），而不是上一节的静态 @code{ET_EXEC} 可执行文件。映像是位置无关的：它链接在基址 @code{0}，每个可加载段按页对齐，因此加载器可以把它映射到任何地方。
+
+文件按此顺序包含：
+
+@itemize @bullet
+@item
+一个类型为 @code{ET_DYN}、没有 @code{e_entry} 的 ELF 头（共享对象没有入口点）。
+
+@item
+动态链接节，全部可分配并通过动态节寻址：@code{.dynsym}（导出与导入符号，SysV 布局的 @code{HASH} 与 @code{STRTAB} 伴随节 @code{.hash} 和 @code{.dynstr}）、@code{.rela.dyn}（@code{R_X86_64_RELATIVE}、@code{R_X86_64_GLOB_DAT} 与 TLS 重定位）和 @code{.rela.plt}（@code{R_X86_64_JUMP_SLOT}，由 @code{DT_JMPREL} 描述），外加 @code{.got} 和 @code{.got.plt}。
+
+@item
+每个段一个 @code{PT_LOAD} 程序头，库有线程局部存储时加 @code{PT_TLS}，@code{.dynamic} 节一个 @code{PT_DYNAMIC} 头，以及一个可读可写的 @code{PT_GNU_STACK} 头（栈永不可执行）。TLS 由一个 @code{PT_LOAD} 段覆盖，因为加载器通过 @code{PT_TLS} 的 @code{p_vaddr} 读取初始化映像。
+
+@item
+@code{.dynamic} 节：@code{DT_HASH}、@code{DT_STRTAB}、@code{DT_SYMTAB}、带 @code{DT_RELASZ} 和 @code{DT_RELAENT} 的 @code{DT_RELA}、有 PLT 条目时带 @code{DT_PLTREL}、@code{DT_PLTRELSZ} 和 @code{DT_JMPRELSZ} 的 @code{DT_JMPREL}、@code{DT_STRSZ}、@code{DT_SYMENT}、给出 @option{-Wl,-soname} 时的 @code{DT_SONAME}、构造函数数组的 @code{DT_INIT_ARRAY}/@code{DT_FINI_ARRAY}，以及带 @code{BIND_NOW} 的 @code{DT_FLAGS}：没有延迟绑定，每个重定位都在加载时解析。从不写 @code{DT_TEXTREL}；不支持文本重定位。
+@end itemize
+
+节头表保留可执行链接的元数据节（@code{.symtab}、@code{.strtab}、@code{.shstrtab} 和 @code{.debug_*} 节），因此 @command{readelf} 和 @command{c23-objdump} 可以用同样的方式检查输出。
+
+@cindex 共享对象，作为链接输入
+链接器从不把共享对象作为输入读取：@option{-l} 只查找 @file{lib@var{library}.a} 归档，命令行上点名的 @code{.so} 文件会被作为不受支持的输入文件拒绝。链接内的符号解析与可执行链接相同，只是解析结束时仍未定义的符号成为动态导入（加载器在加载时解析的未定义 @code{.dynsym} 条目）而不是链接错误。
+
+@node Linker Unsupported Features
+@section 链接器未实现的功能
+
+@cindex 动态链接，缺失
+@cindex 共享库，缺失
+内置链接器刻意保持最小。更完整的链接器的以下功能不存在：
+
+@itemize @bullet
+@item
+作为链接输入的共享对象、位置无关可执行文件和可执行文件的动态链接。唯一的可执行输出是静态、非 PIE 的 @code{ET_EXEC} 映像；共享对象可以被@emph{写出}（@ref{Linker Shared Objects}），但从不作为输入读取，从不为其他库创建 @code{DT_NEEDED} 条目，也没有延迟绑定（共享对象总是 @code{BIND_NOW}）。
+
+@item
+链接器脚本。内存布局是固定的（@ref{Linker Output Segments}）。
+
+@item
+未使用节的垃圾回收（@option{--gc-sections}）、节排序伪指令和节属性伪指令。每个被选中输入的每一节都被保留。
+
+@item
+公共符号分配（@ref{Linker Symbol Resolution}）和 COMDAT 节组。
+
+@item
+增量链接或可重定位链接（@option{-r}）、链接期优化、符号版本化，以及局部/全局/弱绑定可见性之外的符号可见性。
+@end itemize

@@ -1,0 +1,52 @@
+@c doc/zh_CN/invoke-machine.texi —— 中文版，译自 doc/invoke-machine.texi
+@node Machine-Dependent Options
+@section 机器相关选项
+@cindex 机器相关选项
+@cindex 目标，仅 x86-64
+@cindex x86-64 目标
+
+本工具链唯一的目标是 @samp{x86_64-pc-linux-gnu}：一台运行 Linux 的 AMD64 处理器，采用 System V AMD64 ABI 和 LP64 数据模型（@file{docs/DESIGN.md}）。目标在任何层面上都无法更改——指令集不行，ABI 不行，目标文件格式不行，链接器布局也不行。
+
+大多数 @option{-m} 选项为兼容 GCC 而被接受，但不改变任何行为，因为只有一个目标可供配置。例外是那些会请求不同目标的选项：它们是错误，这样构建就永远不会悄悄地为构建目标之外的机器生成代码（@file{C23/Driver/Options.lean}、@code{parseArgs}）。
+
+@table @code
+@item -m64
+@opindex m64
+接受并忽略：@command{c23cc} 总是生成 64 位 x86-64 代码。
+
+@item -march=x86-64
+@itemx -march=x86-64-v2
+@itemx -march=x86-64-v3
+@itemx -march=x86-64-v4
+@opindex march
+接受并忽略：这些名字就是唯一的目标，或者是代码生成器从不使用的指令集超集。任何其他 @option{-march=} 取值（例如 @option{-march=native}）都会被拒绝，诊断信息为 @samp{c23cc: error: unsupported target '@var{isa}' for '-march=' (only x86-64 is supported)}。
+
+@item -m32
+@itemx -m16
+@itemx -mx32
+@opindex m32
+@opindex m16
+@opindex mx32
+拒绝，诊断信息为 @samp{c23cc: error: unsupported option '@var{option}' (only the 64-bit x86-64 target is supported)}。不存在 32 位或 x32 模式：编译器总是生成 64 位 x86-64 代码，目标文件和可执行文件总是机器类型为 @code{EM_X86_64} 的 ELF64（@file{C23/Elf/Rel.lean}、@file{C23/Elf/Exec.lean}）。
+
+@item -m@var{anything-else}
+任何其他 @option{-m} 选项——例如 @option{-mtune=@var{cpu}}、@option{-msse2}、@option{-mno-sse2}、@option{-mavx}、@option{-msoft-float}、@option{-mfpmath=@var{unit}}、@option{-mred-zone}、@option{-mno-red-zone} 或 @option{-mcmodel=@var{model}}——会产生警告 @samp{c23cc: warning: unrecognized command-line option '@var{option}'}，然后被忽略。编译本身不受影响，该警告也从不改变退出状态。
+@end table
+
+由此产生的机器相关行为也是固定的：
+
+@itemize @bullet
+@item
+指令选择是固定的：标量整数代码使用通用寄存器，@code{float} 和 @code{double} 使用标量 SSE2（@code{movss}/@code{movsd}、@code{addss}/@code{addsd}、@code{ucomiss}/@code{ucomisd} 等），@code{long double} 使用 x87（@code{fld}/@code{fstp} 等）；从不使用打包（向量）指令和任何 ISA 扩展，也没有软浮点回退（@file{C23/CG/ISel.lean}、@file{C23/CG/ISelFloat.lean}）。@code{float} 和 @code{double} 值总是存放在向量寄存器（@code{%xmm}）中；@code{long double} 值总是存放在 16 字节的栈帧槽中，通过 x87 寄存器栈往返搬运，寄存器栈在两条指令之间保持为空。
+
+@item
+生成的代码从不依赖 @code{%rsp} 下方的 128 字节红区：序言用显式的 @code{subq} 预留整个栈帧，每个栈槽都相对 @code{%rbp} 寻址（@file{C23/CG/Frame.lean}），因此信号处理函数和中断处理程序可以自由使用红区。
+
+@item
+代码和数据总是按静态非 PIE 可执行文件的小代码模型放置：链接器把代码段布局在固定加载地址（@file{C23/Link/Layout.lean}），可执行文件写为 @code{ET_EXEC}，没有解释器，也没有动态节（@file{C23/Elf/Exec.lean}）。
+
+@item
+调用遵循 System V AMD64 psABI：整数和指针实参放在六个通用寄存器中，浮点实参放在向量寄存器中，按八字节单元逐个分类（@file{C23/CG/ABI.lean}）。
+@end itemize
+
+调用约定的细节见 @xref{Calling Conventions}，各标量类型的大小与对齐见 @ref{Data Model and Type Layout}。

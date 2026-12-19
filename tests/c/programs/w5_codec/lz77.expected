@@ -1,0 +1,13 @@
+tokens for "banana banana banana" (20 bytes -> 5 tokens)
+   1: off   0 len   0 next 'b'
+   2: off   0 len   0 next 'a'
+   3: off   0 len   0 next 'n'
+   4: off   2 len   3 next ' '
+   5: off   7 len  12 next 'a'
+decode: ok
+input 24 bytes -> 4 tokens (12 bytes) 50%  roundtrip ok
+input 36 bytes -> 2 tokens (6 bytes) 16%  roundtrip ok
+input 89 bytes -> 43 tokens (129 bytes) 144%  roundtrip ok
+input 42 bytes -> 3 tokens (9 bytes) 21%  roundtrip ok
+random 512 bytes -> 504 tokens (1512 bytes) 295%  roundtrip ok
+lz77: 6/6 round trips passed

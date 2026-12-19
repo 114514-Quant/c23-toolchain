@@ -1,0 +1,9 @@
+.lake/
+build/
+__pycache__/
+receipt-*.json
+snapshot-*.tar.gz
+.verify-*.log
+.integrate-*
+reply.md
+*.tmp

@@ -1,0 +1,41 @@
+case 1
+code table for a 127 byte text
+  ' ' x  18  101
+  'e' x  13  010
+  'r' x  11  1111
+  's' x  11  1110
+  'a' x  10  1101
+  'c' x   7  0011
+  'o' x   7  0110
+  't' x   7  0111
+  'h' x   6  0001
+  'n' x   6  0010
+  'i' x   5  11001
+  'd' x   4  10001
+  'f' x   4  10010
+  'g' x   4  10011
+  'u' x   3  00001
+  'p' x   2  110000
+  'q' x   2  110001
+  ',' x   1  0000010
+  'b' x   1  0000011
+  'l' x   1  1000001
+  'm' x   1  1000011
+  'v' x   1  000000
+  'w' x   1  1000010
+  'z' x   1  1000000
+encoding: 525 bits (66 bytes) for 1016 bits of input, 51%
+decode: ok
+case 2
+code table for a 17 byte text
+  'i' x   5  11
+  's' x   4  10
+  'p' x   2  011
+  'r' x   2  010
+  ' ' x   1  0000
+  'e' x   1  0001
+  'm' x   1  0011
+  'v' x   1  0010
+encoding: 46 bits (6 bytes) for 136 bits of input, 33%
+decode: ok
+huffman: 2/2 cases passed

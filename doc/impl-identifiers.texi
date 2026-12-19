@@ -1,0 +1,49 @@
+@c doc/impl-identifiers.texi -- DOC-IMPL-CORE
+@node Identifiers implementation
+@section Identifiers implementation
+@cindex identifiers, characters in
+@cindex universal character names, in identifiers
+@cindex dollar sign in identifiers
+
+@itemize @bullet
+@item
+@cite{Which additional multibyte characters may appear in identifiers and their correspondence to universal character names (6.4.2).}
+
+In addition to the letters, digits, and underscores that make up ordinary
+identifiers, two further kinds of characters may appear:
+
+@itemize @minus
+@item
+The dollar sign @code{$} may appear anywhere in an identifier, including
+as the first character.
+
+@item
+Any character with a scalar value of U+0080 or above may appear in an
+identifier.  The source is read as UTF-8, and such a character is
+represented in an identifier by its UTF-8 byte sequence.
+@end itemize
+
+Universal character names (@code{\u@var{hhhh}} and
+@code{\U@var{hhhhhhhh}}) are accepted in identifiers.  They are validated
+as required by C23 clause 6.4.3: a universal character name designating a
+character whose scalar value is less than U+00A0 is rejected, except for
+U+0024 (@code{$}), U+0040 (@code{@@}), and U+0060 (@code{`}), as are
+characters in the range U+D800 through U+DFFF.  A universal character name
+is @emph{not} converted to the character it designates: it is kept in the
+identifier's spelling exactly as written.  Consequently, an identifier
+written with a universal character name and an identifier written with the
+UTF-8 encoding of the same character are @emph{distinct} identifiers,
+because their spellings differ.  For example, @code{abé} and
+@code{ab\u00e9} name two different objects (@file{C23/Lex/PPTok.lean}).
+@end itemize
+
+@itemize @bullet
+@item
+@cite{The number of significant initial characters in an identifier (5.2.5.2, 6.4.2).}
+
+There is no limit on the number of significant initial characters in an
+identifier.  The full spelling of every identifier is preserved by the
+lexer and used for all comparisons, so two identifiers that differ only
+after any number of initial characters remain distinct, whatever the
+length of the identifier (@file{C23/Lex/Literal.lean}).
+@end itemize

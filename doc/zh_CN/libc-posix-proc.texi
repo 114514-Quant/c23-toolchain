@@ -1,0 +1,66 @@
+@c doc/libc-posix-proc.texi -- POSIX Process and Signal Extensions.
+@node POSIX Process and Signal Extensions
+@chapter POSIX 进程与信号扩展
+@cindex POSIX process control
+@cindex POSIX signals
+@cindex sigaction
+@cindex process termination
+
+本节记录 lean-c23 C 库为 x86-64 Linux 提供的 POSIX 进程与信号子集：头文件 @file{include/sys/wait.h}、@code{<signal.h>} 在 @file{include/bits/posix_signal.h} 中的 POSIX 扩展、@file{libc/src/signal/} 中的信号实现、@file{libc/src/posix/} 中的进程实现，以及 @file{libc/src/process/exit.c} 中的 @code{abort}。
+
+所有声明都藏在 @file{include/bits/features.h} 的特性测试逻辑之后：在默认方言（@code{gnu23}）下，以及程序定义了 @code{_POSIX_C_SOURCE}、@code{_XOPEN_SOURCE}、@code{_GNU_SOURCE}、@code{_DEFAULT_SOURCE} 或 @code{_BSD_SOURCE} 时可见；严格的 ISO 模式（@code{-std=c23} 等）会隐藏它们，除非程序主动要求。使用这些扩展的库源文件在自己的包含指令之前定义 @code{_POSIX_C_SOURCE 200809L}，以便在每种模式下都能编译。
+
+@node Signal Sets
+@section 信号集合与 sigset_t
+@cindex sigset_t
+@cindex signal sets
+
+@code{sigset_t} 是只有一个 @code{unsigned long} 成员的结构，覆盖信号 1 到 64。这恰好是 x86-64 内核与 @code{rt_*} 信号系统调用交换的 8 字节信号掩码，因此 @code{sigset_t} 可以原样交给内核，永远不需要转换或分配。它有意 @emph{不是} glibc 的 128 字节布局；只使用 POSIX 集合函数的程序察觉不到这一差别。
+
+集合函数是 @file{include/bits/posix_signal.h} 中的 static inline：@code{sigemptyset}、@code{sigfillset}、@code{sigaddset}、@code{sigdelset} 与 @code{sigismember}。1..64 之外的信号号会被以 @code{-1} 拒绝（即 POSIX 的 @code{EINVAL} 行为）；有效信号号返回 0，@code{sigismember} 则返回成员关系（0 或 1）。
+
+@node The sigaction Interface
+@section sigaction 接口
+@cindex sigaction
+@cindex SA_RESTORER
+@cindex signal handler trampoline
+
+@code{struct sigaction} 采用 POSIX 字段顺序——@code{sa_handler}、@code{sa_mask}、@code{sa_flags}——其中 @code{sa_handler} 的类型是 C23 处理函数指针（@code{SIG_DFL}、@code{SIG_IGN} 或函数）。@file{libc/src/signal/sigaction.c} 中的实现把它转换为内核的 @code{rt_sigaction} 布局，在 x86-64 上即 @code{@{handler, flags, restorer, mask@}}：掩码移到最后一个槽位，32 位的 @code{sa_flags} 被零扩展（内核标志值——包括 @code{SA_RESETHAND} 的 @code{0x80000000}——是无符号的），而内核总是收到 @code{SA_RESTORER}（@code{0x04000000}）加上蹦床函数 @code{__c23_sigrestorer}（@file{libc/arch/x86_64/sigrestorer.s}），信号帧返回到它那里执行 @code{rt_sigreturn}。读回处置时会把 @code{SA_RESTORER} 从标志中掩掉并把内核布局转换回来，因此调用者只会看到 POSIX 视图。
+
+@code{sigaction} 传入 @code{sigsetsize} 8，成功返回 0，失败（@code{sig} 无效）返回 -1。标志 @code{SA_NOCLDSTOP}、@code{SA_NOCLDWAIT}、@code{SA_RESTART}、@code{SA_NODEFER}、@code{SA_RESETHAND} 与 @code{SA_ONSTACK} 采用各自的 Linux 内核值；不支持 @code{SA_SIGINFO} 处理函数，该标志被保留。
+
+@node Signal Mask and Delivery
+@section 信号掩码、未决信号与递送
+@cindex sigprocmask
+@cindex sigpending
+@cindex sigsuspend
+@cindex kill
+
+@code{sigprocmask} 包装 @code{rt_sigprocmask}，@code{how} 原样传递（@code{SIG_BLOCK} 0、@code{SIG_UNBLOCK} 1、@code{SIG_SETMASK} 2），并使用 8 字节的 @code{sigset_t}；两个指针都可以为空。@code{sigpending} 包装 @code{rt_sigpending}，使用相同的大小，存储已引发但被阻塞的信号集合。@code{sigsuspend} 包装 @code{rt_sigsuspend}：它原子地安装 @code{*mask} 并休眠，直到有信号被递送，总是返回 -1 且 @code{errno} 等于 @code{EINTR}（POSIX：该调用总是返回 -1）；原始掩码由内核在调用返回前恢复。
+
+@code{kill} 包装 @code{kill(2)}，把 @code{sig} 发送给一个进程或进程组；信号 0 只检查存在性而不递送任何东西。
+
+@node Process Creation and Waiting
+@section 进程创建与等待
+@cindex fork
+@cindex wait
+@cindex waitpid
+@cindex WNOHANG
+
+@code{fork}（@file{libc/src/posix/proc/fork.c}）包装 @code{fork(2)}：子进程得到 0，父进程得到子进程的 pid，失败时返回 -1 并设置 @code{errno}。子进程继承信号掩码与处置；两个进程并发运行，只有地址空间被复制。
+
+@code{wait} 与 @code{waitpid}（@file{libc/src/posix/proc/wait.c}）包装 @code{wait4}：@code{waitpid} 等待 @code{pid} 选定的子进程（-1 任意子进程，0 进程组中的任意子进程，> 0 该子进程），@code{wait} 等价于 @code{waitpid(-1, status, 0)}。@code{WNOHANG} 在子进程尚未退出时报告 0，@code{WUNTRACED} 报告被 @code{SIGSTOP} 类信号停止的子进程；两者都原样传给内核。@code{<sys/wait.h>} 中的状态宏解码 Linux 等待状态：@code{WIFEXITED}/@code{WEXITSTATUS}、@code{WIFSIGNALED}/@code{WTERMSIG}、@code{WIFSTOPPED}/@code{WSTOPSIG}、@code{WIFCONTINUED}。
+
+@node Running Shell Commands with system
+@section 用 system 运行 shell 命令
+@cindex system
+@cindex shell command processor
+
+@code{system} 在 @file{libc/src/posix/proc/system.c} 中用原始系统调用实现：@code{system(NULL)} 用 @code{access(X_OK)} 探测 @code{/bin/sh}，有命令处理器可用时返回非零，否则返回 0。否则它 fork，子进程 exec @code{/bin/sh -c command}（exec 失败时子进程以 127 退出），父进程等待那个特定子进程，遇到 @code{EINTR} 时重启等待。返回值是原始等待状态：用 @code{<sys/wait.h>} 中的 @code{WIFEXITED}/@code{WEXITSTATUS} 与 @code{WIFSIGNALED}/@code{WTERMSIG} 宏解码；shell 找不到的命令报告 127。
+
+@node Abort Termination Semantics
+@section abort 终止语义
+@cindex abort
+@cindex SIGABRT
+
+@code{abort}（@file{libc/src/process/exit.c}）以真正的 @code{SIGABRT} 死亡而非退出状态实现 C23 7.24.4.1 语义：它刷新打开的输出流，用 @code{sigprocmask} 解除 @code{SIGABRT} 的阻塞并引发 @code{SIGABRT}（abort 必须能突破阻塞）。如果处理函数返回，处置被重置为 @code{SIG_DFL} 并再次引发信号，因此处理函数可以检查状态但无法阻止终止；忽略或阻塞 @code{SIGABRT} 也同样无法阻止。@code{_Exit(134)} 后备路径只有在内核拒绝递送信号时才会到达。以这种方式死亡的进程会被 @code{wait}/@code{waitpid} 观察为 @code{WIFSIGNALED} 且 @code{WTERMSIG} 为 @code{SIGABRT}——而不是退出状态 134。

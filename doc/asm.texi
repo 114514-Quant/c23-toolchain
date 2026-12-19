@@ -1,0 +1,492 @@
+@c doc/asm.texi -- The Assembler chapter (DOC-ASM)
+@node The Assembler
+@chapter The Assembler
+@cindex assembler
+@cindex assembly language
+@cindex @command{as}, internal
+
+c23cc includes a built-in assembler for x86-64, so no external assembler
+such as GNU @command{as} is needed.  The driver uses it whenever assembly
+must be turned into a relocatable object file: compiling C with
+@option{-c} assembles the code generator's output in the same process, and
+an input file named @file{*.s} is parsed and assembled directly
+(@file{C23/Driver/Main.lean}).  Object files produced by GNU @command{as}
+are also accepted as link inputs.
+
+The assembler implements the subset of the AT&T dialect that the C library
+and runtime sources of this toolchain use (@file{libc/arch/x86_64/*.s}).
+This chapter describes the input syntax the parser accepts
+(@file{C23/Asm/Parse.lean}), the directives it implements, and the object
+file format it writes (@file{C23/Elf/Rel.lean}).  The instruction set is
+covered in @ref{Assembler Instruction Set}.
+
+@menu
+* Assembler Input Syntax:: 
+* Assembler Directives:: 
+* Assembler Output Format:: 
+* Assembler Instruction Set:: 
+@end menu
+
+@node Assembler Input Syntax
+@section Assembler Input Syntax
+@cindex assembly input syntax
+@cindex assembly statements
+@cindex assembly comments
+
+An assembly file is a sequence of lines.  Each line holds zero or more
+@dfn{statements} separated by semicolons; a statement is a label, an
+instruction with its operands, or a directive.  Whitespace separates the
+mnemonic from its operands, and commas separate operands.  Blank lines are
+ignored.
+
+@menu
+* Assembler Comments and Statements:: 
+* Assembler Labels and Symbol Names:: 
+* Assembler Operand Syntax:: 
+* Assembler Expression Syntax:: 
+* Assembler String Escapes:: 
+* Unsupported Assembler Features:: 
+@end menu
+
+@node Assembler Comments and Statements
+@subsection Assembler Comments and Statements
+@cindex assembly comments
+@cindex statement separator
+
+A @samp{#} starts a comment that runs to the end of the line; it is
+stripped before parsing, except inside string literals.  Block comments
+@samp{/* ... */} are removed before the file is split into lines, so they
+may span lines.  Several statements may share one line when separated by
+@samp{;}, which is also honored only outside string literals.
+
+@smallexample
+  # whole-line comment
+  movq %rsp, %rbp;  /* block comment */  pushq %rbp
+@end smallexample
+
+@node Assembler Labels and Symbol Names
+@subsection Assembler Labels and Symbol Names
+@cindex labels
+@cindex symbol names
+@cindex local labels
+
+A label is an identifier followed by a colon, written before a statement on
+the same line.  A line is treated as a label definition only when the text
+before its first colon is a valid identifier (or a numeric local label), so
+a line such as @code{.string "a:b"} is not mistaken for a label.
+An identifier consists of letters, digits, @samp{_}, @samp{.} and
+@samp{$}, and starts with a letter, @samp{_}, @samp{.} or @samp{$}.  A
+label made of digits only is a @dfn{numeric local label}.
+
+@smallexample
+f:
+  ret
+1:  jmp 1f
+@end smallexample
+
+A reference of the form @code{@var{n}f} or @code{@var{n}b}, where
+@var{n} is a number, refers to the nearest numeric local label @var{n}
+after or before the reference (@file{C23/Asm/Parse.lean}).  Numeric labels
+appear in the symbol table as local symbols named after the number.
+
+Identifiers starting with @samp{.L} are local labels: they are excluded
+from the symbol table unless declared global or weak.
+
+@node Assembler Operand Syntax
+@subsection Assembler Operand Syntax
+@cindex AT&T syntax
+@cindex operands
+@cindex registers
+
+The assembler uses AT&T syntax: the source operand comes first, the
+destination second.  An immediate operand starts with @samp{$} and is a
+decimal integer with an optional sign, or a hexadecimal integer written
+with a @code{0x} prefix (@code{$0x10}, @code{$-0x10}); a leading zero
+digit does not select octal, so @code{$010} is the decimal value 10.
+Character and symbol immediates are not accepted.  A register operand
+starts with @samp{%}; the name may also be
+written without it in the base/index part of a memory operand.  Register
+names follow the usual x86-64 spellings: @code{%al}--@code{%dil},
+@code{%ax}--@code{%di}, @code{%eax}--@code{%edi}, @code{%rax}--@code{%rdi},
+@code{%r8}--@code{%r15} with @samp{b}/@samp{w}/@samp{d} suffixes for the
+narrow forms, and @code{%xmm0}--@code{%xmm15}.
+
+A memory operand is written @code{@var{disp}(@var{base},@var{index},@var{scale})}
+or @code{@var{symbol}+@var{disp}(@var{base},@var{index},@var{scale})}.
+Any component may be omitted; an empty base means no base register, and the
+scale defaults to 1 and must be 1, 2, 4 or 8.  The base
+@code{%rip} selects RIP-relative addressing, which is how the compiler
+accesses globals:
+
+@smallexample
+  movl g(%rip), %eax        # RIP-relative
+  movl 4(%rax,%rbx,8), %ecx # base + index*scale + disp
+  movl sym, %eax            # absolute, needs a relocation
+@end smallexample
+
+A memory operand may carry a @dfn{segment override} written as a segment
+register prefix: @code{%fs:} and @code{%gs:} are accepted
+(@code{movq %fs:0, %rax}); the other segment registers are not.
+
+A symbolic operand may carry a @dfn{relocation modifier} after the symbol
+name, written @code{@@@var{mod}} and matched case-insensitively:
+@code{v@@tpoff} (local-exec TLS offset), @code{v@@gottpoff},
+@code{v@@GOTPCREL} and @code{v@@PLT}.  The modifier selects the relocation
+type the assembler emits for the operand (@pxref{Relocation Types}).
+
+@node Assembler Expression Syntax
+@subsection Assembler Expression Syntax
+@cindex expressions
+
+An address expression is a symbol name, a plain integer, or a symbol with a
+signed integer offset, @code{@var{sym}+@var{off}} or
+@code{@var{sym}-@var{off}}.  No other operators are supported; in
+particular there is no general arithmetic and no @code{.}-current-address
+term (@file{C23/Asm/Parse.lean}).
+
+@node Assembler String Escapes
+@subsection Assembler String Escapes
+@cindex string escapes
+
+String literals for @code{.ascii}, @code{.asciz} and @code{.string} are
+written in double quotes.  The escapes @samp{\n}, @samp{\t}, @samp{\r},
+@samp{\\}, @samp{\"}, octal @samp{\@var{ooo}} (one to three octal digits)
+and hexadecimal @samp{\x@var{HH}} (one or two hex digits) are recognized;
+any other character after a backslash stands for itself.
+
+@node Unsupported Assembler Features
+@subsection Unsupported Assembler Features
+@cindex unsupported assembler features
+
+Directives not listed in @ref{Assembler Directives} are rejected with
+@code{invalid assembly} only when they collide with a known directive's
+argument syntax; an entirely unknown directive name is silently skipped,
+which keeps common GNU @command{as} boilerplate such as
+@code{.section .note.GNU-stack,"",@@progbits} assemblable.  Macro
+definitions are not implemented.  @code{.size} accepts only a numeric
+size; an expression operand is silently ignored, and a function's size is
+instead computed from the @code{.Lfe.@var{symbol}} end marker
+(@pxref{Symbol Attribute Directives}).
+
+@node Assembler Directives
+@section Assembler Directives
+@cindex assembler directives
+@cindex directives
+
+The directives below are implemented (@file{C23/Asm/Parse.lean}).  A
+malformed argument to a known directive is an error
+(@code{invalid assembly}, reported with the file and line).
+
+@menu
+* Section Selection Directives:: 
+* Symbol Attribute Directives:: 
+* Alignment Directives:: 
+* Debug Information Directives::
+* Data Definition Directives::
+@end menu
+
+@node Section Selection Directives
+@subsection Section Selection Directives
+@cindex @code{.section}
+@cindex @code{.text}
+@cindex @code{.data}
+
+@table @code
+@item .text
+@itemx .data
+@itemx .rodata
+@itemx .bss
+@itemx .tdata
+@itemx .tbss
+@itemx .init_array
+@itemx .fini_array
+Switch to the code, writable data, read-only data, zero-initialized,
+thread-local initialized, thread-local zero-initialized, constructor or
+destructor section.  The assembler always emits the four basic sections
+@code{.text}, @code{.data}, @code{.rodata} and @code{.bss} in the object
+file, in this order, even when a section stays empty; the other sections
+appear only when they hold data.
+
+@item .section @var{name}[@code{,}"@var{flags}"[@code{,}@@@var{type}]]
+Switch to the named section.  The eight names above are also accepted in
+this GNU form.  Any other name creates a real section with that name: the
+optional flags string selects section flags (@samp{a} allocated, @samp{w}
+writable, @samp{x} executable, @samp{T} thread-local, @samp{M} mergeable,
+@samp{S} strings), and the optional type mark (@code{@@progbits},
+@code{@@nobits}, @code{@@init_array}, @code{@@fini_array}, @code{@@note};
+@code{%} is accepted in place of @code{@@}) selects the section type.
+Sections used by the toolchain's own sources, such as
+@code{.note.GNU-stack}, are emitted with their name and flags.
+
+@item .section
+@itemx .pushsection @dots{}
+@itemx .popsection
+@itemx .previous
+@code{.pushsection} behaves like @code{.section} but pushes the previous
+section on a stack; @code{.popsection} and @code{.previous} switch back to
+the section saved by the most recent @code{.pushsection}.
+@end table
+
+@node Symbol Attribute Directives
+@subsection Symbol Attribute Directives
+@cindex @code{.globl}
+@cindex @code{.weak}
+@cindex @code{.local}
+@cindex @code{.set}
+@cindex @code{.type}
+@cindex @code{.size}
+
+@table @code
+@item .globl @var{symbol}
+@itemx .global @var{symbol}
+Mark @var{symbol} as a global (external) symbol.
+
+@item .weak @var{symbol}
+Mark @var{symbol} as a weak symbol.  Weak binding overrides global
+binding when both are declared.
+
+@item .local @var{symbol}
+Mark @var{symbol} as local: it stays in the symbol table as @code{STB_LOCAL}
+even when it would otherwise be global or weak.
+
+@item .set @var{alias}, @var{symbol}
+Define @var{alias} as another name for @var{symbol}: the alias denotes the
+same section and offset.  The alias appears in the symbol table after the
+labels, with the same binding rules as a label.  Forward references are
+resolved after the whole file is parsed.
+@end table
+
+@noindent
+The remaining two directives take a symbol type and size:
+
+@table @code
+@item .type @var{symbol},@@function
+@itemx .type @var{symbol},@@object
+Set the symbol's type for the symbol table: @code{@@function} (or
+@code{%function}) gives @code{STT_FUNC}, @code{@@object} (or
+@code{%object}) gives @code{STT_OBJECT}, and any other
+type argument gives @code{STT_NOTYPE}.  A label in a @code{.tdata} or
+@code{.tbss} section without a @code{.type} directive gets
+@code{STT_TLS}.
+
+@item .size @var{symbol},@var{n}
+Record @var{n} as the symbol's size in the symbol table.  The size
+defaults to 0.  An expression operand such as @code{.@var{-}f} is
+ignored; the assembler instead computes a function's size from the
+@code{.Lfe.@var{symbol}} end marker the code generator emits.
+@end table
+
+@node Alignment Directives
+@subsection Alignment Directives
+@cindex @code{.align}
+@cindex @code{.balign}
+@cindex @code{.p2align}
+
+@table @code
+@item .align @var{n}
+@itemx .balign @var{n}
+Align the current position to @var{n} bytes; @var{n} is a byte count, not
+a power of two.  In executable sections (@code{.text}, or any section
+whose flags include @samp{x}) the padding is filled with the one-byte
+@code{nop} (0x90); elsewhere with zero bytes.  A second, fill argument is
+accepted but ignored.
+
+@item .p2align @var{n}
+Align to @code{2^@var{n}} bytes, with the same padding rule.
+@end table
+
+@node Debug Information Directives
+@subsection Debug Information Directives
+@cindex @code{.file}
+@cindex @code{.loc}
+
+@table @code
+@item .file @var{n} "@var{name}"
+Register source file number @var{n} with name @var{name} for the line
+table.
+
+@item .loc @var{file} @var{line} @var{column}
+Record that the following code in the current section starts at line
+@var{line}, column @var{column} of source file @var{file}.
+@end table
+
+@noindent
+When a file contains @code{.file} or @code{.loc} directives (or the code
+generator's line markers), the assembler emits DWARF line-number
+information: the @code{.debug_line}, @code{.debug_info},
+@code{.debug_abbrev} and @code{.debug_str} sections
+(@file{C23/Asm/Dwarf.lean}).  The @option{-g} option makes the compiler
+emit these markers (@pxref{Debugging Options}).
+
+@node Data Definition Directives
+@subsection Data Definition Directives
+@cindex @code{.byte}
+@cindex @code{.quad}
+@cindex @code{.asciz}
+@cindex data definition directives
+
+@table @code
+@item .byte @var{v}[@code{,}@var{v}@dots{}]
+Emit one byte per value; values wrap to 8 bits (two's complement).
+
+@item .short @var{v}[@code{,}@var{v}@dots{}]
+@itemx .word @var{v}[@dots{}]
+@itemx .value @var{v}[@dots{}]
+Emit 2-byte little-endian values.
+
+@item .long @var{v}[@code{,}@var{v}@dots{}]
+Emit 4-byte little-endian values.  A single symbolic value
+@code{.long @var{sym}} emits a placeholder and an @code{R_X86_64_32}
+relocation.
+
+@item .quad @var{v}[@code{,}@var{v}@dots{}]
+Emit 8-byte little-endian values.  A single symbolic value
+@code{.quad @var{sym}} emits an @code{R_X86_64_64} relocation; a numeric
+value is emitted directly.
+
+@item .zero @var{n}
+@itemx .skip @var{n}
+Emit @var{n} zero bytes.  In @code{.bss} this only advances the section
+size; any other data directive in @code{.bss} is the error
+@code{.bss can only contain zeros}.
+
+@item .ascii "@var{string}"
+Emit the bytes of @var{string} without a terminating NUL.
+
+@item .asciz "@var{string}"
+@itemx .string "@var{string}"
+Emit the bytes of @var{string} followed by one NUL byte.
+@end table
+
+@node Assembler Output Format
+@section Assembler Output Format
+@cindex object file format
+@cindex ELF
+
+The assembler writes ELF64 relocatable objects (@code{ET_REL},
+@code{EM_X86_64}) through @file{C23/Elf/Rel.lean}.  The layout is the
+conventional one: ELF header, section data, then the section header
+table; the first section header is the mandatory null entry.
+
+@menu
+* Object File Sections:: 
+* Symbol Table Layout:: 
+* Relocation Types:: 
+* Branch Relaxation:: 
+* GNU as Object Compatibility:: 
+@end menu
+
+@node Object File Sections
+@subsection Object File Sections
+@cindex sections
+
+The four basic sections @code{.text}, @code{.data}, @code{.rodata} and
+@code{.bss} always appear, in that order, followed by any named or
+TLS sections the file created, then by @code{.symtab},
+@code{.strtab} and @code{.shstrtab}.  @code{.bss} has type
+@code{SHT_NOBITS} and occupies no file space.  Section flags follow the
+section kind: @code{.text} is executable and allocated, @code{.data} and
+@code{.bss} are writable and allocated, @code{.rodata} is allocated only.
+A named section is allocated only when its flags include @samp{a}, is
+writable or executable per its @samp{w}/@samp{x} flags, and is
+thread-local per its @samp{T} flag or its @code{.tdata}/@code{.tbss}
+kind; @code{@@init_array} and @code{@@fini_array} sections get the
+@code{SHT_INIT_ARRAY} and @code{SHT_FINI_ARRAY} types, @code{@@note}
+gets @code{SHT_NOTE}.  Every section with relocations is followed by a
+@code{.rela.@var{sec}} section of type @code{SHT_RELA} with 24-byte
+entries (@code{r_offset}, @code{r_info}, @code{r_addend}), where
+@code{r_info} packs the symbol index and relocation type as
+@code{@var{sym} << 32 | @var{type}}.
+
+@node Symbol Table Layout
+@subsection Symbol Table Layout
+@cindex symbol table
+@cindex section symbols
+
+The symbol table starts with the mandatory null entry, then lists one
+section symbol (@code{STT_SECTION}, local, named after the section) per
+output section, then the file's labels in program order, then the
+@code{.set} aliases, and finally the undefined symbols referenced by
+relocations (global or weak).  In the file the
+locals are written first, then globals and weak symbols; the
+@code{.symtab} header records the first global index in @code{sh_info}
+and the string table in @code{sh_link}.  Each entry is a 24-byte
+@code{Elf64_Sym}.  Labels whose names start with @samp{.L} are omitted
+unless declared global or weak.
+
+@node Relocation Types
+@subsection Relocation Types
+@cindex relocations
+
+The x86-64 relocation types the assembler emits are
+(@file{C23/Core/Obj.lean}):
+
+@table @code
+@item R_X86_64_64
+8-byte absolute; produced by @code{.quad @var{sym}}.
+
+@item R_X86_64_PC32
+4-byte PC-relative; produced by RIP-relative memory operands such as
+@code{@var{sym}(%rip)} and by the long forms of @code{jmp} and
+conditional branches.
+
+@item R_X86_64_PLT32
+4-byte PC-relative to the PLT; produced by @code{call @var{sym}} and by
+@code{@var{sym}@@PLT}.  In a static link it resolves like
+@code{R_X86_64_PC32}.
+
+@item R_X86_64_32
+4-byte absolute, zero-extended; produced by @code{.long @var{sym}}.
+
+@item R_X86_64_32S
+4-byte absolute, sign-extended; produced by absolute memory operands
+with a symbol, such as @code{movl @var{sym}, %eax}.
+
+@item R_X86_64_TPOFF32
+4-byte local-exec TLS offset; produced by @code{@@tpoff} operands.  The
+linker resolves it to the symbol's offset from the thread pointer.
+
+@item R_X86_64_GOTTPOFF
+Produced by @code{@@gottpoff} operands (initial-exec TLS through the
+GOT).
+
+@item R_X86_64_REX_GOTPCRELX
+Produced by @code{@@GOTPCREL} operands (GOT-relative).
+@end table
+
+@noindent
+The remaining types in @file{C23/Core/Obj.lean} (the dynamic, DTPMOD and
+DTPOFF forms) are produced by the linker and object reader, not by the
+assembler's own fixups.
+
+Fixups the assembler can resolve itself produce no relocation: a
+PC-relative reference to a local label in the same section is folded to a
+constant, and a reference to a local label in a different section becomes
+a relocation against that section's section symbol with the label's
+offset folded into the addend.
+
+@node Branch Relaxation
+@subsection Branch Relaxation
+@cindex branch relaxation
+
+@code{jmp} and conditional branches to a label in the same section that
+is neither global nor weak are first emitted in the long form
+(@code{E9} / @code{0F 80+@var{cc}} with a 32-bit displacement) and then,
+iterated to a fixed point, shortened to the 2-byte @code{rel8} form
+(@code{EB} / @code{70+@var{cc}}) whenever the target stays within signed
+8-bit reach.  If a shortened branch ends up out of range after later
+passes, assembly fails with @code{branch relaxation failed:
+@var{label} out of rel8 range}.
+
+@node GNU as Object Compatibility
+@subsection GNU as Object Compatibility
+@cindex GNU as
+
+The object reader accepts relocatable ELF64 objects produced by GNU
+@command{as}, so such files can be linked alongside the toolchain's own
+objects.  Sections are classified by their @code{sh_type}, so section
+names other than the four above are preserved.  Malformed input is
+rejected with a diagnostic naming the file, for example
+@code{@var{f}: not an ELF file}, @code{@var{f}: not a relocatable object
+(e_type = @var{n})}, or @code{@var{f}: unsupported relocation type
+@var{n}}.

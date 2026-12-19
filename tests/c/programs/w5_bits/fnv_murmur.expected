@@ -1,0 +1,35 @@
+alpha      fnv32=5d8b6dab fnv64=8ac625bb85ed202b murmur=a9c0133d
+bravo      fnv32=a20cec43 fnv64=b469211dfdbe6043 murmur=f96964c4
+charlie    fnv32=d056a441 fnv64=a3683978114e2021 murmur=e3460417
+delta      fnv32=6b017c21 fnv64=52076675ec13a0c1 murmur=e709432c
+echo       fnv32=d49dd484 fnv64=3000e56026044164 murmur=26ba7cfe
+foxtrot    fnv32=564b99af fnv64=e9d5f383e02ade2f murmur=887a1a73
+golf       fnv32=ee66dab9 fnv64=9cefca720ea68439 murmur=b96836e8
+hotel      fnv32=7d8c66dd fnv64=42aaef7b47cd3d5d murmur=c874c621
+india      fnv32=f801948c fnv64=83c17d8f9074ec4c murmur=9214a5ff
+juliett    fnv32=2c3f64fe fnv64=3f02d2b95aa44f1e murmur=3d040399
+kilo       fnv32=c20f40e0 fnv64=ef957fd72160ec80 murmur=86962ab4
+lima       fnv32=03e34570 fnv64=bf5591ad69578b90 murmur=df28d3f9
+mike       fnv32=8a7d34a7 fnv64=da3d21a2a7807fc7 murmur=a1bd108c
+november   fnv32=4794261f fnv64=7c5129c79bb2c83f murmur=cb43a25d
+oscar      fnv32=8ad31c6f fnv64=ea1e3c79a2bb50ef murmur=66c2d3de
+papa       fnv32=757e3b3d fnv64=03b81e0debcc629d murmur=084d7f8a
+quebec     fnv32=6551d3ec fnv64=8ac937b3ad24a24c murmur=d08e72d8
+romeo      fnv32=11b0e301 fnv64=6031394628704041 murmur=4faf3395
+sierra     fnv32=7fe67f2b fnv64=4190287e5933bd0b murmur=b204fb9d
+tango      fnv32=09a39a26 fnv64=9853e529c5dc3c06 murmur=5fba6841
+uniform    fnv32=de375a53 fnv64=246ba30e3d002a93 murmur=2d048ebe
+victor     fnv32=92e72d8e fnv64=2b3baab47172d58e murmur=401359d1
+whiskey    fnv32=44529f95 fnv64=9a6d36bc2efdfad5 murmur=c8bc7503
+xray       fnv32=54a1b549 fnv64=045df55494dfbe89 murmur=a1adeccd
+yankee     fnv32=87dd2676 fnv64=07efbc71351a45f6 murmur=fb21602b
+zulu       fnv32=5130135b fnv64=ab306e61848b98bb murmur=6cb5d1e8
+hash       fnv32=cec577d1 fnv64=2e3d9ecc741a7811 murmur=56c454fb
+table      fnv32=4a9c9bdf fnv64=77203729b376a83f murmur=0cacc161
+bucket     fnv32=f3788f37 fnv64=d4e4d9d8becd9097 murmur=cec94638
+collision  fnv32=2176db8f fnv64=ab0ea251058856af murmur=94f3aebf
+totals 30 30 30
+0 3 0 1 1 0 0 0 2 0 1 1 2 1 0 0 0 1 0 1 1 1 0 1 2 2 0 1 0 3 3 2 
+fmix distinct=1 fixed=1
+avalanche 8 of 8 differ
+long a3105366 ebbba776

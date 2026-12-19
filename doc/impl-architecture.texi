@@ -1,0 +1,459 @@
+@c doc/impl-architecture.texi -- DOC-IMPL-ARCH
+@node Architecture implementation
+@section Architecture implementation
+@cindex architecture, implementation-defined behavior
+@cindex implementation-defined behavior, architecture
+@cindex x86-64 target, data representation
+
+This section documents the implementation-defined behavior that C23
+(@cite{ISO/IEC 9899:2024}, Annex @cite{J.3.14 Architecture}) requires an
+implementation to document for its target architecture.  The target of
+@command{c23cc} is x86-64 Linux with the System V AMD64 ABI and the LP64
+data model; the decisions summarized here are recorded in
+@file{docs/DESIGN.md} and implemented in @file{C23/Core/Types.lean},
+@file{C23/Sema/Layout.lean} and the code generator under
+@file{C23/CG/}.
+
+@menu
+* Architecture Header Macro Values::
+* Threads and Automatic Storage Duration::
+* Byte Order and Encoding of Objects::
+* Alignment Support and Extended Alignments::
+* Valid Alignment Values::
+* sizeof and alignof of Scalar Types::
+@end menu
+
+@node Architecture Header Macro Values
+@subsection Architecture Header Macro Values
+@cindex macro values, float.h limits.h stdint.h
+@cindex floating-point characteristics, macros for
+@cindex integer type limits, macros for
+
+@cite{The values or expressions assigned to the macros specified in the headers <float.h>, <limits.h>, and <stdint.h> (5.2.5.3, 7.22).}
+
+The following tables list the value or expression assigned to every macro
+defined by @code{<float.h>}, @code{<limits.h>} and @code{<stdint.h>} for
+this target.  The definitions are quoted verbatim from
+@file{include/float.h}, @file{include/limits.h} and
+@file{include/stdint.h}; where the header spells the value as an
+expression, that expression is given unchanged.  The C library chapter
+refers to these tables instead of repeating the values
+(@pxref{Library functions implementation}).
+
+@subsubheading Characteristics of floating types (@code{<float.h>})
+
+@multitable @columnfractions 0.45 0.55
+@headitem Macro @tab Definition
+@item @code{FLT_RADIX} @tab @code{2}
+@item @code{FLT_MANT_DIG} @tab @code{24}
+@item @code{DBL_MANT_DIG} @tab @code{53}
+@item @code{LDBL_MANT_DIG} @tab @code{64}
+@item @code{FLT_DIG} @tab @code{6}
+@item @code{DBL_DIG} @tab @code{15}
+@item @code{LDBL_DIG} @tab @code{18}
+@item @code{FLT_DECIMAL_DIG} @tab @code{9}
+@item @code{DBL_DECIMAL_DIG} @tab @code{17}
+@item @code{LDBL_DECIMAL_DIG} @tab @code{21}
+@item @code{DECIMAL_DIG} @tab @code{LDBL_DECIMAL_DIG}
+@item @code{FLT_MIN_EXP} @tab @code{(-125)}
+@item @code{DBL_MIN_EXP} @tab @code{(-1021)}
+@item @code{LDBL_MIN_EXP} @tab @code{(-16381)}
+@item @code{FLT_MIN_10_EXP} @tab @code{(-37)}
+@item @code{DBL_MIN_10_EXP} @tab @code{(-307)}
+@item @code{LDBL_MIN_10_EXP} @tab @code{(-4931)}
+@item @code{FLT_MAX_EXP} @tab @code{128}
+@item @code{DBL_MAX_EXP} @tab @code{1024}
+@item @code{LDBL_MAX_EXP} @tab @code{16384}
+@item @code{FLT_MAX_10_EXP} @tab @code{38}
+@item @code{DBL_MAX_10_EXP} @tab @code{308}
+@item @code{LDBL_MAX_10_EXP} @tab @code{4932}
+@item @code{FLT_MAX} @tab @code{0x1.fffffep+127F}
+@item @code{DBL_MAX} @tab @code{0x1.fffffffffffffp+1023}
+@item @code{LDBL_MAX} @tab @code{0x1.fffffffffffffffep+16383L}
+@item @code{FLT_NORM_MAX} @tab @code{0x1.fffffep+127F}
+@item @code{DBL_NORM_MAX} @tab @code{0x1.fffffffffffffp+1023}
+@item @code{LDBL_NORM_MAX} @tab @code{0x1.fffffffffffffffep+16383L}
+@item @code{FLT_EPSILON} @tab @code{0x1p-23F}
+@item @code{DBL_EPSILON} @tab @code{0x1p-52}
+@item @code{LDBL_EPSILON} @tab @code{0x1p-63L}
+@item @code{FLT_MIN} @tab @code{0x1p-126F}
+@item @code{DBL_MIN} @tab @code{0x1p-1022}
+@item @code{LDBL_MIN} @tab @code{0x1p-16382L}
+@item @code{FLT_TRUE_MIN} @tab @code{0x1p-149F}
+@item @code{DBL_TRUE_MIN} @tab @code{0x1p-1074}
+@item @code{LDBL_TRUE_MIN} @tab @code{0x1p-16445L}
+@item @code{FLT_ROUNDS} @tab @code{1}
+@item @code{FLT_EVAL_METHOD} @tab @code{0}
+@item @code{FLT_IS_IEC_60559} @tab @code{1}
+@item @code{DBL_IS_IEC_60559} @tab @code{1}
+@item @code{LDBL_IS_IEC_60559} @tab @code{1}
+@item @code{FLT_HAS_SUBNORM} @tab @code{1}
+@item @code{DBL_HAS_SUBNORM} @tab @code{1}
+@item @code{LDBL_HAS_SUBNORM} @tab @code{1}
+@item @code{INFINITY} @tab @code{(__builtin_inff())}
+@item @code{NAN} @tab @code{(__builtin_nanf(""))}
+@item @code{FLT_SNAN} @tab @code{__builtin_nansf("")}
+@item @code{DBL_SNAN} @tab @code{__builtin_nans("")}
+@item @code{LDBL_SNAN} @tab @code{__builtin_nansl("")}
+@end multitable
+
+@subsubheading Characteristics of integer types (@code{<limits.h>})
+
+@multitable @columnfractions 0.45 0.55
+@headitem Macro @tab Definition
+@item @code{CHAR_BIT} @tab @code{8}
+@item @code{BOOL_WIDTH} @tab @code{1}
+@item @code{CHAR_WIDTH} @tab @code{8}
+@item @code{SCHAR_WIDTH} @tab @code{8}
+@item @code{UCHAR_WIDTH} @tab @code{8}
+@item @code{MB_LEN_MAX} @tab @code{4}
+@item @code{BITINT_MAXWIDTH} @tab @code{64}
+@item @code{SCHAR_MIN} @tab @code{(-128)}
+@item @code{SCHAR_MAX} @tab @code{127}
+@item @code{UCHAR_MAX} @tab @code{255}
+@item @code{CHAR_MIN} @tab @code{SCHAR_MIN}
+@item @code{CHAR_MAX} @tab @code{SCHAR_MAX}
+@item @code{SHRT_WIDTH} @tab @code{16}
+@item @code{USHRT_WIDTH} @tab @code{16}
+@item @code{SHRT_MIN} @tab @code{(-32767 - 1)}
+@item @code{SHRT_MAX} @tab @code{32767}
+@item @code{USHRT_MAX} @tab @code{65535}
+@item @code{INT_WIDTH} @tab @code{32}
+@item @code{UINT_WIDTH} @tab @code{32}
+@item @code{INT_MIN} @tab @code{(-2147483647 - 1)}
+@item @code{INT_MAX} @tab @code{2147483647}
+@item @code{UINT_MAX} @tab @code{4294967295U}
+@item @code{LONG_WIDTH} @tab @code{64}
+@item @code{ULONG_WIDTH} @tab @code{64}
+@item @code{LONG_MIN} @tab @code{(-9223372036854775807L - 1)}
+@item @code{LONG_MAX} @tab @code{9223372036854775807L}
+@item @code{ULONG_MAX} @tab @code{18446744073709551615UL}
+@item @code{LLONG_WIDTH} @tab @code{64}
+@item @code{ULLONG_WIDTH} @tab @code{64}
+@item @code{LLONG_MIN} @tab @code{(-9223372036854775807LL - 1)}
+@item @code{LLONG_MAX} @tab @code{9223372036854775807LL}
+@item @code{ULLONG_MAX} @tab @code{18446744073709551615ULL}
+@end multitable
+
+@subsubheading Integer types (@code{<stdint.h>})
+
+@code{<stdint.h>} defines the exact-width, minimum-width, fastest,
+pointer-holding and greatest-width integer types as @code{typedef}s, and
+the macros below.  The @code{typedef}s are: @code{int8_t} = @code{signed
+char}, @code{int16_t} = @code{short}, @code{int32_t} = @code{int},
+@code{int64_t} = @code{long}; @code{int_least@var{N}_t} is the same as
+@code{int@var{N}_t}; @code{int_fast8_t} = @code{signed char} and
+@code{int_fast16_t} = @code{int_fast32_t} = @code{int_fast64_t} =
+@code{long}; @code{intptr_t} = @code{long}, @code{uintptr_t} =
+@code{unsigned long}, @code{intmax_t} = @code{long}, @code{uintmax_t} =
+@code{unsigned long} (@file{include/stdint.h}).
+
+@multitable @columnfractions 0.45 0.55
+@headitem Macro @tab Definition
+@item @code{__STDC_VERSION_STDINT_H__} @tab @code{202311L}
+@item @code{INT8_WIDTH} @tab @code{8}
+@item @code{INT16_WIDTH} @tab @code{16}
+@item @code{INT32_WIDTH} @tab @code{32}
+@item @code{INT64_WIDTH} @tab @code{64}
+@item @code{UINT8_WIDTH} @tab @code{8}
+@item @code{UINT16_WIDTH} @tab @code{16}
+@item @code{UINT32_WIDTH} @tab @code{32}
+@item @code{UINT64_WIDTH} @tab @code{64}
+@item @code{INT_LEAST8_WIDTH} @tab @code{8}
+@item @code{INT_LEAST16_WIDTH} @tab @code{16}
+@item @code{INT_LEAST32_WIDTH} @tab @code{32}
+@item @code{INT_LEAST64_WIDTH} @tab @code{64}
+@item @code{UINT_LEAST8_WIDTH} @tab @code{8}
+@item @code{UINT_LEAST16_WIDTH} @tab @code{16}
+@item @code{UINT_LEAST32_WIDTH} @tab @code{32}
+@item @code{UINT_LEAST64_WIDTH} @tab @code{64}
+@item @code{INT_FAST8_WIDTH} @tab @code{8}
+@item @code{INT_FAST16_WIDTH} @tab @code{64}
+@item @code{INT_FAST32_WIDTH} @tab @code{64}
+@item @code{INT_FAST64_WIDTH} @tab @code{64}
+@item @code{UINT_FAST8_WIDTH} @tab @code{8}
+@item @code{UINT_FAST16_WIDTH} @tab @code{64}
+@item @code{UINT_FAST32_WIDTH} @tab @code{64}
+@item @code{UINT_FAST64_WIDTH} @tab @code{64}
+@item @code{INTPTR_WIDTH} @tab @code{64}
+@item @code{UINTPTR_WIDTH} @tab @code{64}
+@item @code{INTMAX_WIDTH} @tab @code{64}
+@item @code{UINTMAX_WIDTH} @tab @code{64}
+@item @code{PTRDIFF_WIDTH} @tab @code{64}
+@item @code{SIG_ATOMIC_WIDTH} @tab @code{32}
+@item @code{SIZE_WIDTH} @tab @code{64}
+@item @code{WCHAR_WIDTH} @tab @code{32}
+@item @code{WINT_WIDTH} @tab @code{32}
+@item @code{INT8_MIN} @tab @code{(-128)}
+@item @code{INT16_MIN} @tab @code{(-32767 - 1)}
+@item @code{INT32_MIN} @tab @code{(-2147483647 - 1)}
+@item @code{INT64_MIN} @tab @code{(-9223372036854775807L - 1)}
+@item @code{INT8_MAX} @tab @code{127}
+@item @code{INT16_MAX} @tab @code{32767}
+@item @code{INT32_MAX} @tab @code{2147483647}
+@item @code{INT64_MAX} @tab @code{9223372036854775807L}
+@item @code{UINT8_MAX} @tab @code{255}
+@item @code{UINT16_MAX} @tab @code{65535}
+@item @code{UINT32_MAX} @tab @code{4294967295U}
+@item @code{UINT64_MAX} @tab @code{18446744073709551615UL}
+@item @code{INT_LEAST8_MIN} @tab @code{INT8_MIN}
+@item @code{INT_LEAST8_MAX} @tab @code{INT8_MAX}
+@item @code{INT_LEAST16_MIN} @tab @code{INT16_MIN}
+@item @code{INT_LEAST16_MAX} @tab @code{INT16_MAX}
+@item @code{INT_LEAST32_MIN} @tab @code{INT32_MIN}
+@item @code{INT_LEAST32_MAX} @tab @code{INT32_MAX}
+@item @code{INT_LEAST64_MIN} @tab @code{INT64_MIN}
+@item @code{INT_LEAST64_MAX} @tab @code{INT64_MAX}
+@item @code{UINT_LEAST8_MAX} @tab @code{UINT8_MAX}
+@item @code{UINT_LEAST16_MAX} @tab @code{UINT16_MAX}
+@item @code{UINT_LEAST32_MAX} @tab @code{UINT32_MAX}
+@item @code{UINT_LEAST64_MAX} @tab @code{UINT64_MAX}
+@item @code{INT_FAST8_MIN} @tab @code{INT8_MIN}
+@item @code{INT_FAST8_MAX} @tab @code{INT8_MAX}
+@item @code{INT_FAST16_MIN} @tab @code{INT64_MIN}
+@item @code{INT_FAST16_MAX} @tab @code{INT64_MAX}
+@item @code{INT_FAST32_MIN} @tab @code{INT64_MIN}
+@item @code{INT_FAST32_MAX} @tab @code{INT64_MAX}
+@item @code{INT_FAST64_MIN} @tab @code{INT64_MIN}
+@item @code{INT_FAST64_MAX} @tab @code{INT64_MAX}
+@item @code{UINT_FAST8_MAX} @tab @code{UINT8_MAX}
+@item @code{UINT_FAST16_MAX} @tab @code{UINT64_MAX}
+@item @code{UINT_FAST32_MAX} @tab @code{UINT32_MAX}
+@item @code{UINT_FAST64_MAX} @tab @code{UINT64_MAX}
+@item @code{INTPTR_MIN} @tab @code{INT64_MIN}
+@item @code{INTPTR_MAX} @tab @code{INT64_MAX}
+@item @code{UINTPTR_MAX} @tab @code{UINT64_MAX}
+@item @code{INTMAX_MIN} @tab @code{INT64_MIN}
+@item @code{INTMAX_MAX} @tab @code{INT64_MAX}
+@item @code{UINTMAX_MAX} @tab @code{UINT64_MAX}
+@item @code{PTRDIFF_MIN} @tab @code{INT64_MIN}
+@item @code{PTRDIFF_MAX} @tab @code{INT64_MAX}
+@item @code{SIG_ATOMIC_MIN} @tab @code{INT32_MIN}
+@item @code{SIG_ATOMIC_MAX} @tab @code{INT32_MAX}
+@item @code{SIZE_MAX} @tab @code{UINT64_MAX}
+@item @code{WCHAR_MIN} @tab @code{(-2147483647 - 1)}
+@item @code{WCHAR_MAX} @tab @code{2147483647}
+@item @code{WINT_MIN} @tab @code{0U}
+@item @code{WINT_MAX} @tab @code{UINT32_MAX}
+@item @code{INT8_C(@var{c})} @tab @code{c}
+@item @code{INT16_C(@var{c})} @tab @code{c}
+@item @code{INT32_C(@var{c})} @tab @code{c}
+@item @code{INT64_C(@var{c})} @tab @code{c ## L}
+@item @code{UINT8_C(@var{c})} @tab @code{c}
+@item @code{UINT16_C(@var{c})} @tab @code{c}
+@item @code{UINT32_C(@var{c})} @tab @code{c ## U}
+@item @code{UINT64_C(@var{c})} @tab @code{c ## UL}
+@item @code{INTMAX_C(@var{c})} @tab @code{c ## L}
+@item @code{UINTMAX_C(@var{c})} @tab @code{c ## UL}
+@end multitable
+
+@node Threads and Automatic Storage Duration
+@subsection Threads and Automatic Storage Duration
+@cindex threads, hosted support for
+@cindex thread_local, per-thread instances
+@cindex automatic objects, access from other threads
+
+@cite{The result of attempting to indirectly access an object with
+automatic or thread storage duration from a thread other than the one
+with which it is associated (6.2.4).}
+
+Hosted programs can create threads: the library provides
+@code{<threads.h>} (built on POSIX threads) and @code{<pthread.h>}, and
+@code{__STDC_NO_THREADS__} is not predefined.  An object declared
+@code{thread_local} has true thread storage duration: each thread gets
+its own instance, placed in the @code{.tdata} or @code{.tbss} section and
+addressed through the thread pointer (@file{C23/IR/LowerExpr.lean},
+@file{C23/CG/ISel.lean}).  A block-scope @code{thread_local} declaration
+must also be @code{static} or @code{extern} (C23 6.7.1.1p5); the
+implementation diagnoses other combinations.
+
+Because each @code{thread_local} object has a distinct instance per
+thread, indirect access to a thread storage duration object from another
+thread accesses that other thread's instance, and is exactly as valid as
+any other shared access --- the program must synchronize it like any
+other shared data.  Indirect access to an @emph{automatic} object from
+another thread is undefined behavior in the standard's terms: the
+implementation performs no extra check, and the access simply operates on
+the bytes at that address, which the owning thread's frame no longer
+guarantees to hold once the frame is left.
+
+@node Byte Order and Encoding of Objects
+@subsection Byte Order and Encoding of Objects
+@cindex byte order, little-endian
+@cindex two's complement, signed integers
+@cindex IEEE 754, floating-point formats
+@cindex long double, x87 extended format
+@cindex bit-fields, storage units
+
+@itemize @bullet
+@item
+@cite{The number, order, and encoding of bytes in any object (when not
+explicitly specified in this document) (6.2.6.1).}
+
+@itemize @minus
+@item
+@code{CHAR_BIT} is 8; a byte is 8 bits (@file{include/limits.h}).
+
+@item
+Objects are stored little-endian: the least significant byte of a
+multi-byte object occupies the lowest address.  This is the native byte
+order of the x86-64 target (@file{docs/DESIGN.md}).
+
+@item
+Signed integer types use two's complement representation with no padding
+bits: the value bits are the width of the type minus the sign bit
+(@file{C23/Core/Types.lean}, @code{IntKind.width}).  The conversion of an
+out-of-range value to a signed integer type is the two's complement wrap
+of the mathematical value (@code{IntKind.wrap} in
+@file{C23/Core/Types.lean}).
+
+@item
+@code{float} is IEEE 754 binary32 and @code{double} is IEEE 754 binary64,
+computed with SSE2 (@file{docs/DESIGN.md}).  @code{long double} is the
+x87 80-bit extended format: a 64-bit significand, a 15-bit biased
+exponent and a sign bit, occupying the low 10 bytes of a 16-byte object
+(@code{LDBL_MANT_DIG} is 64).  The 6 padding bytes of a @code{long
+double} object are not written by loads and stores, which move exactly 10
+bytes (@file{C23/CG/ISelFloat.lean}); their content is unspecified.
+
+@item
+Plain @code{char} is signed and has the same representation as @code{signed
+char} (@file{docs/DESIGN.md}).
+
+@item
+Structures and unions are laid out as described in
+@pxref{Structures unions enumerations and bit-fields implementation}:
+members are placed in declaration order at the next offset aligned to the
+member's alignment, the alignment of a record is the least common
+multiple of its members' alignments, and the size is rounded up to that
+alignment (@file{C23/Sema/Layout.lean}).  Bit-fields are allocated in
+storage units of the declared type and never straddle a unit boundary; a
+zero-width bit-field advances to the next unit boundary
+(@file{C23/Sema/Layout.lean}).
+@end itemize
+@end itemize
+
+@node Alignment Support and Extended Alignments
+@subsection Alignment Support and Extended Alignments
+@cindex extended alignments, contexts for
+@cindex _Alignas, supported contexts
+@cindex alignas, supported contexts
+@cindex max_align_t
+
+The fundamental alignments of the scalar types are the powers of two
+listed in @ref{sizeof and alignof of Scalar Types}; the largest
+fundamental alignment is 16, the alignment of @code{long double}, and
+@code{max_align_t} has alignment 16 (@file{include/stddef.h}).
+
+@cite{Whether any extended alignments are supported and the contexts in
+which they are supported (6.2.8).}
+
+Extended alignments --- alignments greater than @code{_Alignof(long
+double)} --- are supported through the alignment specifier
+@code{_Alignas} (spelled @code{alignas} with @code{<stdalign.h>}).  The
+specifier is accepted in the declaration specifiers of an object
+declaration and on the members of a structure or union; the form
+@code{_Alignas(@var{type-name})} is also accepted.  The operand must be a
+non-negative integer constant expression; a negative value is rejected
+with a diagnostic (@file{C23/Sema/Decl.lean}).  An alignment specifier is
+not accepted after the declarator.
+
+The alignment requirement is honored as follows:
+
+@itemize @bullet
+@item
+On a structure or union member, the requirement participates in the
+record layout: the member is placed at the next offset meeting the
+requirement and the record alignment is raised accordingly
+(@file{C23/Sema/Layout.lean}).
+
+@item
+On an object with static storage duration that has an initializer, and on
+block-scope @code{static} objects, the requirement is emitted as the
+alignment of the object's section symbol (@file{C23/CG/Main.lean}) and is
+honored by the assembler and linker (@file{C23/Asm/Assemble.lean}).
+
+@item
+On an automatic object, the requirement selects a frame slot aligned to
+the requirement within the stack frame (@file{C23/CG/Frame.lean}).  When
+any slot needs more than 16-byte alignment, the frame is realigned the
+way GCC does it: the prologue saves a base register, rounds the stack
+pointer down to the required alignment with an @code{and}, and keeps the
+aligned base in that register, so the @emph{absolute} addresses of all
+automatic objects meet the largest requirement declared for them.
+
+@item
+On an object with file scope and no initializer (a tentative
+definition), the requirement is recorded on the placeholder that provides
+the storage and is kept when a later definition replaces the placeholder:
+the object is emitted with the maximum alignment declared for it across
+all its declarations (@file{C23/Sema/Decl.lean}).
+@end itemize
+
+@node Valid Alignment Values
+@subsection Valid Alignment Values
+@cindex alignment, valid values
+@cindex powers of two, alignment values
+
+@cite{Valid alignment values other than those returned by an alignof
+expression for fundamental types, if any (6.2.8).}
+
+Any non-negative integer constant expression is accepted as an
+@code{_Alignas} operand (@file{C23/Sema/Decl.lean}).  An operand of zero
+means no alignment requirement, and the object keeps the natural
+alignment of its type.  A positive operand should be a power of two; the
+placement of objects is rounded up to the operand as a plain byte
+multiple, so a non-power-of-two operand is accepted and produces
+byte-multiple placement, but only power-of-two values correspond to the
+alignment notion of the x86-64 psABI and of the ELF sections that carry
+the objects.  Guaranteed-correct extended values are the powers of two
+from 32 upward for static objects, members, and automatic objects: an
+automatic frame that needs them is realigned as described in
+@ref{Alignment Support and Extended Alignments}.
+
+@node sizeof and alignof of Scalar Types
+@subsection sizeof and alignof of Scalar Types
+@cindex sizeof, values of
+@cindex alignof, values of
+@cindex data model, LP64
+
+@cite{The value of the result of the sizeof and alignof operators (6.5.4.4).}
+
+@ref{Data Model and Type Layout} describes the LP64 data model of the
+target.  The following table gives the value of @code{sizeof} and
+@code{alignof} for every scalar type; @code{alignof} equals
+@code{sizeof} for all of them, because every scalar type is self-aligned
+(@file{C23/Core/Types.lean}, @code{CType.alignOf?}).
+
+@multitable @columnfractions 0.5 0.25 0.25
+@headitem Type @tab @code{sizeof} @tab @code{alignof}
+@item @code{_Bool} @tab 1 @tab 1
+@item @code{char}, @code{signed char}, @code{unsigned char} @tab 1 @tab 1
+@item @code{short}, @code{unsigned short} @tab 2 @tab 2
+@item @code{int}, @code{unsigned int} @tab 4 @tab 4
+@item @code{long}, @code{unsigned long} @tab 8 @tab 8
+@item @code{long long}, @code{unsigned long long} @tab 8 @tab 8
+@item @code{_BitInt(@var{N})}, @var{N} @leq{} 8 @tab 1 @tab 1
+@item @code{_BitInt(@var{N})}, 9 @leq{} @var{N} @leq{} 16 @tab 2 @tab 2
+@item @code{_BitInt(@var{N})}, 17 @leq{} @var{N} @leq{} 32 @tab 4 @tab 4
+@item @code{_BitInt(@var{N})}, 33 @leq{} @var{N} @leq{} 64 @tab 8 @tab 8
+@item @code{float} @tab 4 @tab 4
+@item @code{double} @tab 8 @tab 8
+@item @code{long double} @tab 16 @tab 16
+@item pointer types and @code{nullptr_t} @tab 8 @tab 8
+@item enumeration types @tab size of the underlying integer type @tab same
+@end multitable
+
+An enumeration type has the size and alignment of its underlying integer
+type: the type fixed with @code{enum E : T} when given, otherwise the
+GCC-compatible choice actually implemented (@file{C23/Sema/Decl.lean}):
+@code{unsigned int} when every enumerator is non-negative and fits in
+@code{unsigned int}, otherwise the first of @code{int}, @code{long},
+@code{unsigned long}, @code{long long}, @code{unsigned long long} that
+can represent all enumerator values (with the unsigned types considered
+only when every enumerator is non-negative); if none of them can, the
+definition is rejected with @samp{enumerator value out of range}.  The result of
+@code{sizeof} has type @code{size_t} (@code{unsigned long}) and the
+result of @code{alignof} likewise; for a variably modified type,
+@code{sizeof} is evaluated at run time.  Applying @code{sizeof} or
+@code{alignof} to an incomplete type or a function type is a diagnostic.

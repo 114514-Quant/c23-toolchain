@@ -1,0 +1,423 @@
+@c doc/pp.texi -- DOC-PP
+@node Preprocessor
+@chapter 预处理器
+@cindex 预处理器
+@cindex 预处理
+
+@command{c23cc} 的预处理器直接运行在编译器内部：不存在独立的 @command{cpp} 程序，预处理也从不会委托给另一个进程。预处理器消费词法分析器产生的记号流，执行 C23 的预处理指令，展开宏，并把结果——即第 4 阶段之后整个翻译单元的预处理记号——交给解析器（@file{C23/PP/Directive.lean}）。
+
+@command{c23cc -E} 在预处理之后停止翻译，并写出经过预处理的翻译单元（@pxref{Preprocessor Output}）。影响预处理器的命令行选项列于 @ref{Preprocessor Options}；头文件搜索目录在 @ref{Directory Options} 中描述。
+
+@menu
+* Preprocessing Directives::
+* Header Search::
+* Preprocessor Output::
+* Macro Expansion::
+* Predefined Macros::
+@end menu
+
+@node Preprocessing Directives
+@section 预处理指令
+@cindex 指令
+@cindex 空指令
+
+@menu
+* Directive Line Syntax::
+* Trigraphs::
+* Conditional Inclusion::
+* Preprocessor Arithmetic::
+* Include Directives::
+* The embed Directive::
+* Diagnostic and Control Directives::
+@end menu
+
+@node Directive Line Syntax
+@subsection 指令行语法
+@cindex 指令语法
+@cindex 二合字符
+
+预处理指令是一条逻辑源行，其第一个记号是标点符号 @code{#}（或二合字符 @code{%:}），前面可以有空白，其后是指令名（@file{C23/PP/Directive.lean}）。指令名要么是一个预处理记号（例如 @code{include}），要么是一个数字序列——后者选择 @code{#line} 的行标记形式 @code{# @var{number} ["@var{file}"]}（@pxref{Diagnostic and Control Directives}）。一条指令占据一个逻辑行；指令不能续写到下一行。（相比之下，文本行上对类函数宏的调用在其实参列表尚未闭合时可以延续到后续行。）
+
+下面列出的指令是可识别的。任何其他指令名在行处于活动状态时都是错误：
+
+@table @code
+@item #include
+包含一个头文件（@pxref{Include Directives}）。
+
+@item #embed
+嵌入一个二进制资源的字节（@pxref{The embed Directive}）。
+
+@item #define
+@itemx #undef
+定义或移除一个宏（@pxref{Macro Expansion}）。
+
+@item #if
+@itemx #ifdef
+@itemx #ifndef
+@itemx #elif
+@itemx #elifdef
+@itemx #elifndef
+@itemx #else
+@itemx #endif
+条件包含（@pxref{Conditional Inclusion}）。
+
+@item #line
+设置报告的行号和文件名（@pxref{Diagnostic and Control Directives}）。
+
+@item #error
+@itemx #warning
+发出一条诊断（@pxref{Diagnostic and Control Directives}）。
+
+@item #pragma
+由实现定义的指令；只有 @code{#pragma once} 有效果
+（@pxref{Once-Only Headers}）。
+@end table
+
+@dfn{空指令}（null directive）——即后面除空白之外什么都没有的 @code{#}——没有任何
+效果，也不产生输出。指令 @code{#ident} 和 @code{#sccs} 会被接受并忽略。
+
+在因外围条件为假而被跳过的组内，只处理条件指令；其他所有指令都被忽略而不诊断，
+即使是畸形的指令。特别地，被跳过组内的 @code{#define} 或 @code{#include} 没有
+任何效果，那里缺失头文件也不是错误。
+
+@node Trigraphs
+@subsection 三合字符
+@cindex 三合字符
+@cindex 字符翻译
+
+C23 的九个三合字符序列——@code{??=}、@code{??/}、@code{??'}、@code{??(}、@code{??)}、@code{??!}、@code{??<}、@code{??>} 和 @code{??-}——在记号化之前被替换为对应的字符（@code{#}、@code{\}、@code{^}、@code{[}、@code{]}、@code{|}、@code{@{}、@code{@}} 和 @code{~}）。在 @option{-std=gnu*} 和 @option{-std=c23} 模式下，该翻译默认是@emph{关闭}的；@option{-trigraphs} 选项以及严格 ISO 模式 @option{-std=c11} 和 @option{-std=c17} 会启用它，与 GCC 的行为一致。当翻译关闭时，@code{??} 序列原样保留，并被记号化为两个 @code{?} 标点符号（或作为条件表达式 @code{?} 的一部分）。
+
+在 @option{-Wtrigraphs} 下，编译器会对每个本可构成三合字符、却因翻译关闭而原样保留的 @code{??} 序列发出警告（@samp{trigraph ??@var{X} ignored}）；与 GCC 一样，该警告不由 @option{-Wall} 启用。
+
+@node Conditional Inclusion
+@subsection 条件包含
+@cindex 条件包含
+@cindex #ifdef
+
+条件指令 @code{#if}、@code{#ifdef}、@code{#ifndef}、@code{#elif}、@code{#elifdef}、@code{#elifndef}、@code{#else} 和 @code{#endif} 控制源代码的哪些部分被处理（@file{C23/PP/Directive.lean} 中的 @file{C23/PP/CondFrame}）。这些指令维护着一个条件组栈：
+
+@itemize @bullet
+@item
+@code{#if @var{expr}} 求值控制表达式（@pxref{Preprocessor Arithmetic}），并且当且仅当外围组处于活动状态且值非零时激活该组。
+
+@item
+@code{#ifdef @var{name}} 和 @code{#ifndef @var{name}} 测试宏 @var{name} 是否已定义；指令之后必须紧跟一个宏名，在活动组中缺少名字是一个错误。
+
+@item
+@code{#elif @var{expr}}、@code{#elifdef @var{name}} 和 @code{#elifndef @var{name}} 开始一个备选分支。当且仅当同一条件中尚无更早的分支被选中、外围组处于活动状态且条件成立时，该分支被选中。@code{#elifdef} 和 @code{#elifndef}（C23 新增）像 @code{#ifdef} 和 @code{#ifndef} 一样测试宏定义；与那些指令一样，当分支被求值时它们要求一个宏名。
+
+@item
+@code{#else} 当且仅当没有更早的分支被选中且外围组处于活动状态时激活该组。
+
+@item
+@code{#endif} 结束该条件。
+@end itemize
+
+同一条件中 @code{#else} 之后再出现 @code{#elif}、@code{#elifdef}、@code{#elifndef} 或 @code{#else} 是一个错误，没有匹配 @code{#if} 的 @code{#endif} 也是如此；文件结束时仍未闭合的条件会报告为 @w{@samp{unterminated conditional directive}}。条件指令可以嵌套；最内层的外围条件决定一行是否被处理。
+
+@code{#if} 或 @code{#elif} 的控制表达式在 @code{defined} 和 @code{__has_@var{}} 查询被替换之后求值（@pxref{Preprocessor Arithmetic}）；在被跳过的组中表达式完全不求值，因此它可以包含任何内容。
+
+@node Preprocessor Arithmetic
+@subsection 预处理器算术
+
+@code{#if} 和 @code{#elif} 的控制表达式由 @file{C23/PP/IfExpr.lean} 以 64 位二进制补码算术求值：在本目标上 @code{intmax_t} 和 @code{uintmax_t} 都是 64 位宽。
+
+@itemize @bullet
+@item
+求值之前，@code{defined @var{x}} 和 @code{defined(@var{x})} 依据宏 @var{x} 是否已定义被替换为 @code{1} 或 @code{0}，查询 @code{__has_include(@dots{})}、@code{__has_embed(@dots{})} 和 @code{__has_c_attribute(@dots{})} 被替换为它们的值（@pxref{Header Existence Queries}）。随后其余记号被宏展开；该展开不得产生 @code{defined} 运算符。
+
+@item
+展开之后，每个剩余的标识符求值为 0，@code{true}（1）和 @code{false}（0）除外。
+
+@item
+整数常量可以写成十进制、十六进制（@code{0x}）、二进制（@code{0b}）或八进制（前导 @code{0}）形式，可以包含 @code{'} 数字分隔符，并可以以任意组合携带后缀 @code{u}、@code{U}、@code{l}、@code{L}、@code{wb} 和 @code{WB}。@code{l}/@code{L} 和 @code{wb}/@code{WB} 后缀会被接受并忽略；@code{u}/@code{U}（至多一个）使常量成为无符号，而带有两个 @code{u}/@code{U} 后缀的常量会被拒绝。值放不进有符号 64 位的常量无论其进制如何都按无符号处理；对 @code{uintmax_t} 来说也太大的值按模 @math{2^64} 回绕。
+
+@item
+适用常用算术转换：如果算术或按位运算的任一操作数是无符号的，则两个操作数都按无符号处理，结果也是无符号。比较、@code{!}、@code{&&}、@code{||} 和 @code{?:} 产生有符号值 0 和 1。因此 @code{-1 < 0u} 为假，因为 @code{0u} 使比较成为无符号比较。
+
+@item
+除以零或对零求余是错误，有符号上溢 @code{INT64_MIN / -1} 也是错误。移位计数被钳制到 64：64 或更大的计数（包括负计数）等同于移位 64 位。
+
+@item
+字符常量具有 @code{int} 类型的值：值为 128..255 的普通字符常量是负数，因为 @code{char} 是有符号的；而带前缀的常量（@code{u8}、@code{u}、@code{U}、@code{L}）在该范围内是非负的。多字符常量将其字节从左到右折叠，因此 @code{'ab'} 为 @math{97*256+98}。
+
+@item
+C 的运算符以其通常的优先级和结合性可用，包括一元 @code{+}、@code{-}、@code{!} 和 @code{~}，以及条件运算符 @code{?:}。@code{&&}、@code{||} 和 @code{?:} 只求值它们需要的操作数。
+@end itemize
+
+畸形表达式、除以零或表达式之后的多余记号都会被诊断为错误；编译停止。
+
+@node Include Directives
+@subsection 包含指令
+@cindex #include
+@cindex 计算包含
+
+@code{#include} 指令就地处理指定的头文件，取代该指令行。它取以下两种形式之一
+
+@example
+#include "@var{file}"
+#include <@var{file}>
+@end example
+
+@noindent
+或者，作为@dfn{计算包含}（computed include），不是直接头文件名的操作数会被宏展开，展开结果必须具有以下两种形式之一：
+
+@example
+#define HDR "aux/comp.h"
+#include HDR
+@end example
+
+对 @var{file} 的搜索遵循 @ref{Header Search} 的规则：带引号形式从包含该指令的文件所在目录开始，尖括号形式则不然。绝对头文件名（以 @code{/} 开头的名字）按原样使用，不进行搜索。如果找不到头文件，该指令是错误（@w{@samp{'@var{file}' file not found}}）；否则文件被记号化并按与包含它的文件完全相同的方式处理，其记号被插入到指令所在的位置。文件嵌套最多可达主源文件之下 @strong{200} 层；更深的嵌套会被以 @w{@samp{include nested too deeply}} 拒绝。
+
+@node The embed Directive
+@subsection embed 指令
+@cindex #embed
+@cindex 二进制资源
+
+@code{#embed}（C23）展开为二进制资源的字节，形如逗号分隔的十进制整数常量列表，每个字节对应一个：
+
+@example
+static const unsigned char data[] = @{
+#embed "d.bin" limit(2)
+@};
+@end example
+
+@noindent
+对于一个两字节文件 @file{d.bin}（其字节为 @code{x} 和 @code{y}），它展开为 @code{@{120,121@}}。资源按与 @code{#include} 相同的搜索规则定位（@pxref{Header Search}），并且可以是像 @code{#include} 操作数那样的计算得到的操作数。
+
+该指令接受以下参数，每个参数写作资源之后的 @code{@var{name}(@var{tokens})}：
+
+@table @code
+@item limit(@var{n})
+最多使用资源的前 @var{n} 个字节。操作数要么是单个整数常量记号（十进制、十六进制、二进制或八进制写法；接受 @code{u} 和 @code{l} 后缀），要么是按 @code{#if} 的规则求值的常量表达式（@pxref{Preprocessor Arithmetic}）。该操作数@emph{不会}被宏展开；@code{limit(LIMIT)}（其中 @code{LIMIT} 是宏）是错误（@w{@samp{invalid embed limit}}）。
+
+@item if_empty(@var{tokens})
+如果资源为空（或 @code{limit} 选择了零个字节），该指令展开为 @var{tokens}（经宏展开）而不是空。
+
+@item prefix(@var{tokens})
+@itemx suffix(@var{tokens})
+@var{tokens}（经宏展开）被放置在嵌入字节之前/之后。
+@end table
+
+不识别其他参数：C23 允许的实现定义（厂商）参数不受支持，未知参数是错误（@w{@samp{unknown #embed parameter '@var{name}'}}）。没有带括号实参列表的参数同样是错误。
+
+@node Diagnostic and Control Directives
+@subsection 诊断与控制指令
+@cindex #error
+@cindex #line
+
+@table @code
+@item #error @var{message}
+以错误 @w{@samp{@var{file}:@var{line}:@var{col}: error: @var{message}}} 终止编译，其中 @var{message}
+是指令名之后的文本。消息的记号不会被宏展开。
+
+@item #warning @var{message}
+向标准错误打印 @w{@samp{@var{file}:@var{line}:@var{col}: warning: #warning @var{message} [-Wcpp]}}
+并继续；编译不受影响。
+
+@item #line @var{n} ["@var{file}"]
+把后续行报告的行号设置为 @var{n}，如果给出了文件名，还设置 @code{__FILE__} 报告的
+以及在诊断中使用的文件名。操作数在使用前被宏展开，@var{n} 必须是 1..2147483647
+范围内的整数常量，且指令名之后至多两个操作数。行标记形式 @code{# @var{n} ["@var{file}"]}
+（在指令名的位置是一个数字序列）被接受为同义形式。
+@end table
+
+@code{#pragma} 被识别但除了 @code{#pragma once}（@pxref{Once-Only Headers}）之外没有
+任何效果；所有其他 pragma，包括 C23 的 @code{STDC} pragma（如
+@code{#pragma STDC FP_CONTRACT}），都被静默忽略。同样，文本行中接受
+@code{_Pragma("@var{string}")} 运算符：该运算符序列会从输出中移除，但它所指名的
+pragma 从不执行，因此 @code{_Pragma("once")} 也没有效果。
+
+@node Header Search
+@section 头文件搜索
+@cindex 头文件搜索
+@cindex 包含搜索路径
+
+预处理器在由命令行构建的目录列表中搜索 @code{#include}、@code{#embed} 或
+@code{__has_include} 查询所指名的头文件（@file{C23/Driver/Main.lean}，函数
+@code{ppConfig}）：
+
+@itemize @bullet
+@item
+以 @option{-I@var{dir}} 给出的目录（按命令行顺序）；
+
+@item
+以 @option{-isystem @var{dir}} 给出的目录（按命令行顺序）；
+
+@item
+sysroot 的系统包含目录 @file{@var{sysroot}/include}，除非给出了 @option{-nostdinc}。
+sysroot 通过 @option{--sysroot} 或环境变量 @env{C23_SYSROOT} 选择
+（@pxref{Directory Options}）。
+@end itemize
+
+引号形式和尖括号形式以不同的顺序搜索该列表：
+
+@itemize @bullet
+@item
+@code{#include "@var{file}"} 按以下顺序搜索：包含该指令的文件所在目录；主源文件
+所在目录；@option{-I} 目录；@option{-isystem} 目录；sysroot 包含目录。
+
+@item
+@code{<@var{file}>} 按以下顺序搜索：主源文件所在目录；@option{-I} 目录；
+@option{-isystem} 目录；sysroot 目录。与大多数 C 编译器不同，尖括号形式@emph{不}
+搜索包含文件所在目录，而主源文件所在目录对两种形式都会搜索。
+@end itemize
+
+@code{__has_include} 或 @code{__has_embed} 查询使用与 @code{#include} 相同的目录，
+但从不使用包含该查询的文件所在目录：引号形式按主源文件目录、@option{-I} 目录、
+@option{-isystem} 目录、sysroot 目录的顺序搜索；尖括号形式按 @option{-isystem}
+目录、sysroot 目录、主源文件目录、@option{-I} 目录的顺序搜索。
+
+@menu
+* Once-Only Headers::
+* Header Existence Queries::
+@end menu
+
+@node Once-Only Headers
+@subsection 仅包含一次的头文件
+@cindex pragma once
+@cindex 包含保护
+@cindex 仅包含一次的头文件
+
+头文件内的 @code{#pragma once} 指令标记该头文件：之后解析到@emph{同一文件}的
+@code{#include} 会被静默跳过。该标记保存在文件的解析路径上，因此通过不同相对路径
+到达的同一文件——或一次通过引号形式、一次通过尖括号形式——仍然只会被包含一次。
+@code{#pragma once} 是经典包含保护惯用法的替代方案：
+
+@example
+#ifndef PP_GUARD_H
+#define PP_GUARD_H
+/* ... body of the header ... */
+#endif
+@end example
+
+@noindent
+它不需要指令支持，并且适用于任何 C 编译器。
+
+@node Header Existence Queries
+@subsection 头文件存在性查询
+@cindex __has_include
+@cindex __has_embed
+@cindex __has_c_attribute
+@cindex __has_attribute
+@cindex __has_builtin
+@cindex 头文件存在性查询
+
+C23 的三个查询在 @code{#if} 和 @code{#elif} 行中被识别，并在控制表达式求值之前
+被替换为整数常量（@pxref{Preprocessor Arithmetic}）；它们也可以由宏展开产生：
+
+@table @code
+@item __has_include("@var{file}")
+@itemx __has_include(<@var{file}>)
+如果按照 @ref{Header Search} 的搜索规则能找到该头文件则展开为 1，否则展开为 0。
+
+@item __has_embed("@var{file}")
+@itemx __has_embed(<@var{file}>)
+如果找不到或无法读取该文件则展开为 @code{__STDC_EMBED_NOT_FOUND__}（0）；如果找到
+且非空则展开为 1；如果找到且为空则展开为 @code{__STDC_EMBED_EMPTY__}（2）。写在
+资源之后的 embed 参数（如 @code{__has_embed("d.bin" limit(2))}）会被接受并忽略：
+结果只取决于资源是否存在以及是否为空。
+
+@item __has_c_attribute(@var{attr})
+对标准属性 @code{deprecated}、@code{fallthrough}、@code{maybe_unused}、
+@code{nodiscard}、@code{noreturn}、@code{reproducible} 和 @code{unsequenced}
+展开为 1，对任何其他名字（包括带命名空间前缀的厂商属性）展开为 0。
+@end table
+
+在相同位置识别并以相同方式替换的还有两个 GNU 扩展：
+
+@table @code
+@item __has_attribute(@var{attr})
+对编译器识别的每个属性——@code{__has_c_attribute} 的 C23 标准属性加上
+@code{__attribute__}（@pxref{Attribute Syntax}）接受的 GNU 属性——展开为 1，
+对任何其他名字展开为 0。
+
+@item __has_builtin(@var{name})
+当 @var{name} 是编译器实现的 @code{__builtin_} 函数（对其的调用可以编译）时展开为
+1，否则展开为 0。被识别的名字有 @code{__builtin_va_start}、@code{__builtin_va_end}、
+@code{__builtin_va_copy}、@code{__builtin_alloca}、@code{__builtin_expect}、
+@code{__builtin_unreachable}、@code{__builtin_trap}、@code{__builtin_constant_p}、
+@code{__builtin_add_overflow}、@code{__builtin_sub_overflow}、
+@code{__builtin_mul_overflow}、@code{__builtin_bswap16}、@code{__builtin_bswap32}、
+@code{__builtin_bswap64}、@code{__builtin_clz}、@code{__builtin_ctz}、
+@code{__builtin_popcount}、@code{__builtin_inf}、@code{__builtin_inff}、
+@code{__builtin_infl}、@code{__builtin_huge_val}、@code{__builtin_huge_valf}、
+@code{__builtin_huge_vall}、@code{__builtin_nan}、@code{__builtin_nanf}、
+@code{__builtin_nanl}、@code{__builtin_nans}、@code{__builtin_nansf}、
+@code{__builtin_nansl}，以及所有以 @code{__atomic_}、@code{__c11_atomic_} 或
+@code{__sync_} 开头的名字。编译器未实现的名字展开为 0，因此像
+@code{#if __has_builtin(__builtin_popcountll)} 这样的保护能正确选择回退方案：
+在 GCC 实现而本编译器未实现的名字中，有 @code{ll} 形式的 @code{__builtin_clzll}、
+@code{__builtin_ctzll} 和 @code{__builtin_popcountll}，以及
+@code{__builtin_frame_address}/@code{__builtin_return_address} 这一对。
+@end table
+
+没有带括号操作数的查询是错误
+（@w{@samp{'__has_include' requires a parenthesized operand}}）。
+
+@node Preprocessor Output
+@section 预处理器输出
+@cindex 预处理器输出
+@cindex -E 输出
+
+@command{c23cc -E} 只运行预处理器，并把经过预处理的翻译单元写到标准输出，或写到
+@option{-o} 指定的文件（@ref{Preprocessor Options}）。输出由 @file{C23/PP/Print.lean}
+依据整个翻译单元的预处理记号产生——指令已执行、宏已展开、头文件已内联包含——并
+具有如下形态：
+
+@itemize @bullet
+@item
+每个逻辑源行成为一行输出：在每个逻辑行的第一个记号之前写出一个换行符。空行，以及
+记号全部展开消失的行，完全不产生输出行。
+
+@item
+不生成行标记（@code{# @var{line} "@var{file}"} 注解，其他编译器会发出这种注解）。
+行标记形式在输入端被接受（@pxref{Diagnostic and Control Directives}），但从不写到
+输出中。
+
+@item
+记号之间在源代码中有空白的地方用一个空格分隔，否则不加分隔地打印——但当两个记号
+相邻打印可能构成不同记号时会插入一个空格：在两个标识符或数字之间、在两个标点符号
+之间，以及在数字与标点符号 @code{.}、@code{+} 或 @code{-} 之一之间。
+
+@item
+@code{#embed} 的字节以逗号分隔的十进制整型常量列表的形式出现
+（@pxref{The embed Directive}）。
+@end itemize
+
+例如，输入
+
+@example
+#include "inc/answer.h"
+int value = ANSWER;
+@end example
+
+@noindent
+其中 @file{inc/answer.h} 的内容为 @code{#define ANSWER 40}，产生
+
+@example
+int value = 40;
+@end example
+
+@noindent
+而输入
+
+@example
+#define EMPTY
+EMPTY
+int x = 1;
+#if 0
+this is skipped
+#endif
+int y = 2;
+@end example
+
+@noindent
+产生两行
+
+@example
+int x = 1;
+int y = 2;
+@end example
+
+

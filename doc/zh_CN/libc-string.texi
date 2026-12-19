@@ -1,0 +1,354 @@
+@c doc/zh_CN/libc-string.texi -- DOC-LIBC-STRING（简体中文版，译自 doc/libc-string.texi）
+@node String Handling
+@section 字符串处理
+
+头文件 @code{<string.h>} 声明了 C23 的字符串处理工具（ISO/IEC 9899:2024
+第 7.26 节）：内存块操作、字符串复制与拼接、逐字节比较、搜索、记号切分
+以及错误消息查找。实现位于 @file{libc/src/string/string.c} 和
+@file{libc/src/string/strerror.c}；每个函数都是朴素的逐字节循环，不含
+任何隐藏的平台代码，并且整组函数都以 @option{-fno-builtin} 编译，因此
+编译器绝不会用自身的内建函数替换这些定义。
+
+本章有两个贯穿始终的性质，值得预先说明。第一，本库是单线程的：带有
+内部状态的函数（最典型的是 @code{strtok}）把状态保存在普通的静态对象
+中，因此不可重入。第二，本库只提供 @samp{C} 区域设置，因此对区域设置
+敏感的函数 @code{strcoll} 和 @code{strxfrm} 的行为与它们的逐字节对应
+版本 @code{strcmp} 以及恒等变换完全一致
+（@file{libc/src/string/string.c}）。
+
+@menu
+* String Header Definitions::     @code{<string.h>} 自身定义的内容
+* Memory Block Functions::        @code{memcpy}、@code{memmove}、@code{memccpy}、@code{memset}
+* String Copying and Concatenation::  @code{strcpy}、@code{strncpy}、@code{strcat}、@code{strncat}、@code{strdup}、@code{strndup}
+* String Comparison Functions::   @code{memcmp}、@code{strcmp}、@code{strncmp}
+* Collation Order in the C Locale::  @code{strcoll} 与 @code{strxfrm}
+* Memory and String Search::      @code{memchr}、@code{strchr}、@code{strrchr}、跨度与前缀函数
+* String Tokenization State::     @code{strtok} 及其静态保存指针
+* String Length Function::        @code{strlen}
+* Error Message Lookup::          @code{strerror} 与错误编号表
+@end menu
+
+@node String Header Definitions
+@subsection String Header Definitions
+
+@cindex string header definitions
+@cindex @code{size_t} in @code{<string.h>}
+@cindex @code{NULL} in @code{<string.h>}
+
+@code{<string.h>} 对独立环境友好：它自己定义 @code{size_t} 和
+@code{NULL}，而不是包含 @code{<stddef.h>}，因此该头文件可以在独立环境
+头文件存在之前、在 @option{-nostdinc} 下独立编译。这两个定义分别由
+@code{_C23_SIZE_T_DEFINED} 和 @code{NULL} 守护，与 @code{<stddef.h>}
+提供的定义完全相同；C11 及以后允许完全相同的 typedef 重定义，因此两个
+头文件可以以任意顺序包含（@file{include/string.h}）。@code{size_t} 是
+@code{unsigned long}，即 x86-64 SysV 数据模型的 64 位无符号类型。
+
+@node Memory Block Functions
+@subsection 内存块函数
+
+@cindex memory block functions
+@cindex overlapping copy
+
+@deffn Function void *memcpy (void *restrict s1, const void *restrict s2, size_t n)
+从 @var{s2} 复制 @var{n} 个字节到 @var{s1}，并返回 @var{s1}。复制按
+地址递增的顺序逐字节进行。由于两个指针都是 @code{restrict}，两个对象
+不得重叠；如果可能重叠，请使用 @code{memmove}。当 @var{n} 为零时，函数
+不触碰内存，直接返回 @var{s1}
+（@file{libc/src/string/string.c}，由 wave-5 边界测试套件中的
+@file{tests/c/libc/w5_string/memcpy_zero_ret.c} 测试）。
+@end deffn
+
+@deffn Function void *memmove (void *s1, const void *s2, size_t n)
+从 @var{s2} 复制 @var{n} 个字节到 @var{s1}，并返回 @var{s1}，能正确
+处理重叠的对象。如果目标起点在源之前，复制向前进行，否则从末尾向后
+进行；指针相同或长度为零时立即返回
+（@file{libc/src/string/string.c}）。两个方向分别由
+@file{tests/c/libc/string/memmove_overlap_fwd.c} 和
+@file{tests/c/libc/string/memmove_overlap_back.c} 覆盖。
+@end deffn
+
+@deffn Function void *memccpy (void *restrict s1, const void *restrict s2, int c, size_t n)
+从 @var{s2} 复制至多 @var{n} 个字节到 @var{s1}，在复制完等于
+@code{(unsigned char)@var{c}} 的字节后停止，并返回 @var{s1} 中紧邻该
+字节之后的指针。如果 @var{c} 在前 @var{n} 个字节中不出现，函数在复制
+完全部 @var{n} 个字节后返回 @code{NULL}；当 @var{n} 为零时返回
+@code{NULL} 且不复制任何内容。停止字节会先转换为 @code{unsigned char}，
+因此像 @code{0x141} 这样的值匹配的是字节 @code{0x41}
+（@file{libc/src/string/string.c}）。@code{memccpy} 是标准 C23 函数
+（子条款 7.26.2.2），并非扩展。
+@end deffn
+
+@deffn Function void *memset (void *s, int c, size_t n)
+用 @code{(unsigned char)@var{c}} 填充 @var{s} 的前 @var{n} 个字节，
+并返回 @var{s}。转换为 @code{unsigned char} 意味着填充值 @code{0x141}
+会在每个字节中存入 @code{0x41}
+（@file{libc/src/string/string.c}）。
+@end deffn
+
+@deffn Function void *memset_explicit (void *s, int c, size_t n)
+@code{memset} 的 C23 安全填充变体：它通过 @code{volatile unsigned char *}
+指针进行存储，即使对象随后即告死亡，编译器也不得省略这些存储。请用它
+清除曾保存机密的缓冲区；返回值为 @var{s}
+（@file{libc/src/string/string.c}）。
+@end deffn
+
+@node String Copying and Concatenation
+@subsection 字符串复制与拼接
+
+@cindex string copying
+@cindex string concatenation
+@cindex string duplication
+
+@deffn Function char *strcpy (char *restrict s1, const char *restrict s2)
+把 @var{s2}（包括结尾的空字符）复制到 @var{s1} 中，并返回 @var{s1}。
+两个数组不得重叠。
+@end deffn
+
+@deffn Function char *strncpy (char *restrict s1, const char *restrict s2, size_t n)
+从 @var{s2} 复制至多 @var{n} 个字节到 @var{s1}，并返回 @var{s1}。复制
+在 @var{s2} 的空字符处提前停止，剩余的字节用零填充；如果 @var{s2} 的
+长度不小于 @var{n} 个字节，则不写入空字符，@var{s1} 不会以空字符结尾
+（@file{libc/src/string/string.c}；参见
+@file{tests/c/libc/string/strncpy_pad.c} 和
+@file{tests/c/libc/string/strncpy_truncate.c}）。
+@end deffn
+
+@deffn Function char *strcat (char *restrict s1, const char *restrict s2)
+把 @var{s2} 的副本（包括其空字符）追加到 @var{s1} 中字符串的末尾，
+并返回 @var{s1}。
+@end deffn
+
+@deffn Function char *strncat (char *restrict s1, const char *restrict s2, size_t n)
+从 @var{s2} 追加至多 @var{n} 个字符到 @var{s1}，然后恰好追加一个空
+字符，并返回 @var{s1}。与 @code{strncpy} 不同，结果总是以空字符结尾，
+且从不用零填充（@file{libc/src/string/string.c}；参见
+@file{tests/c/libc/string/strncat_nlarger.c}）。
+@end deffn
+
+@deffn Function char *strdup (const char *s)
+用 @code{malloc} 分配 @code{strlen(@var{s}) + 1} 个字节，把 @var{s}
+复制进去，并返回新字符串；若分配失败则返回 @code{NULL}。副本与原字符串
+相互独立（@file{tests/c/libc/string/strdup_basic.c}）。@code{strdup}
+在 @code{<string.h>} 中作为 C23 函数声明；它调用的 @code{malloc} 声明
+于 @code{<stdlib.h>}。
+@end deffn
+
+@deffn Function char *strndup (const char *s, size_t n)
+与 @code{strdup} 类似，但至多复制 @var{n} 个字符，并且总是用空字符
+终止结果。若分配失败则返回 @code{NULL}
+（@file{libc/src/string/string.c}）。
+@end deffn
+
+@node String Comparison Functions
+@subsection 字符串比较函数
+
+@cindex string comparison
+@cindex unsigned char comparison semantics
+
+@deffn Function int memcmp (const void *s1, const void *s2, size_t n)
+把 @var{s1} 和 @var{s2} 处对象的前 @var{n} 个字节作为 @code{unsigned
+char} 值进行比较，并根据第一处差异返回正值、零或负值；若函数返回零，
+则这些字节相等。实现返回第一对不相同字节的算术差
+@code{(int)*a - (int)*b}，因此只有结果的符号是有规定的
+（@file{libc/src/string/string.c}）。
+@end deffn
+
+@deffn Function int strcmp (const char *s1, const char *s2)
+把 @var{s1} 和 @var{s2} 处的字符串逐字节作为 @code{unsigned char} 值
+进行比较，在第一处差异或结尾的空字符处停止，两个空字符彼此相等。只有
+结果的符号是有规定的。
+@end deffn
+
+@deffn Function int strncmp (const char *s1, const char *s2, size_t n)
+与 @code{strcmp} 类似，但至多比较 @var{n} 个字符。如果前 @var{n} 个
+字符一致，即使两个字符串都还在继续，函数也返回零。
+@end deffn
+
+@node Collation Order in the C Locale
+@subsection C 区域设置下的排序次序
+
+@cindex collation order
+@cindex locale, C locale
+@cindex string transformation
+
+@deffn Function int strcoll (const char *s1, const char *s2)
+按当前区域设置的排序次序比较字符串。本库只提供 @samp{C} 区域设置，
+其排序次序就是字节次序，因此 @code{strcoll} 只是简单地调用
+@code{strcmp}（@file{libc/src/string/string.c}）。
+@end deffn
+
+@deffn Function size_t strxfrm (char *restrict s1, const char *restrict s2, size_t n)
+变换 @var{s2}，使得对两个变换后的字符串调用 @code{strcmp} 所得结果的
+符号，与对原字符串调用 @code{strcoll} 所得结果的符号相同，并返回变换后
+字符串所需的完整长度。在 @samp{C} 区域设置中，该变换是恒等变换：函数
+计算 @code{len = strlen(@var{s2})}，当 @var{n} 大于零时复制
+@code{min(len, @var{n} - 1)} 个字节，仅当 @var{n} 大于 @code{len} 时
+写入结尾的空字符，并且总是返回 @code{len}
+（@file{libc/src/string/string.c}）。以 @var{n} 等于零调用时，@var{s1}
+保持不变，并给出后续调用所需的缓冲区大小。变换后 @code{strcoll} 与
+@code{strcmp} 的等价性由
+@file{tests/c/libc/w5_string/strcoll_strxfrm.c} 检查。
+@end deffn
+
+@node Memory and String Search
+@subsection 内存与字符串搜索
+
+@cindex search functions
+@cindex prefix length functions
+
+@deffn Function void *memchr (const void *s, int c, size_t n)
+在 @var{s} 的前 @var{n} 个字节中扫描字节 @code{(unsigned char)@var{c}}，
+返回指向它的指针；若不出现则返回 @code{NULL}。
+@end deffn
+
+@deffn Function char *strchr (const char *s, int c)
+返回指向字符串 @var{s} 中第一次出现的 @code{(unsigned char)@var{c}}
+的指针，若无则返回 @code{NULL}。结尾的空字符是字符串的一部分，因此
+@code{strchr(@var{s}, 0)} 返回指向其末尾的指针
+（@file{libc/src/string/string.c}；参见
+@file{tests/c/libc/string/strchr_nul.c}）。
+@end deffn
+
+@deffn Function char *strrchr (const char *s, int c)
+与 @code{strchr} 类似，但返回指向@emph{最后}一次出现的指针，同样包括
+结尾的空字符；若无则返回 @code{NULL}。
+@end deffn
+
+@deffn Function size_t strspn (const char *s1, const char *s2)
+返回 @var{s1} 开头一段的长度，该段完全由 @var{s2} 中的字符组成。
+@end deffn
+
+@deffn Function size_t strcspn (const char *s1, const char *s2)
+返回 @var{s1} 开头一段的长度，该段完全由@emph{不属于} @var{s2} 的字符
+组成。
+@end deffn
+
+@deffn Function char *strpbrk (const char *s1, const char *s2)
+返回指向 @var{s1} 中第一个也出现在 @var{s2} 中的字符的指针；若没有
+这样的字符则返回 @code{NULL}。
+@end deffn
+
+@deffn Function char *strstr (const char *s1, const char *s2)
+返回指向字符串 @var{s2} 在字符串 @var{s1} 中第一次出现的指针；若
+@var{s2} 不出现则返回 @code{NULL}。空的 @var{s2} 匹配 @var{s1} 的
+开头，因此此时函数返回 @var{s1}
+（@file{libc/src/string/string.c}）。
+@end deffn
+
+@node String Tokenization State
+@subsection 字符串记号切分状态
+
+@cindex tokenization
+@cindex reentrancy, single-threaded library
+
+@deffn Function char *strtok (char *restrict s1, const char *restrict s2)
+把 @var{s1} 切分为由 @var{s2} 中的字符定界的记号。第一次调用时
+@var{s1} 指向要切分的字符串；后续调用时它必须为 @code{NULL}，函数在上
+一次调用保存的字符串中继续。前导的定界符用 @code{strspn} 跳过；记号
+通过把第一个定界符改写为空字符而终止，内部保存指针则停在其后。函数
+返回该记号；当没有记号剩余时返回 @code{NULL}，此时保存指针被重置。
+
+保存指针是 @file{libc/src/string/string.c} 中的静态对象
+@code{strtok_save}；本库是单线程的，因此该函数不可重入，两次交错的
+切分需要输入的各自副本。定界符集合可以在每次调用之间改变。
+@end deffn
+
+@node String Length Function
+@subsection 字符串长度函数
+
+@cindex string length
+
+@deffn Function size_t strlen (const char *s)
+返回字符串 @var{s} 的结尾空字符之前的字符数，不计空字符本身。
+@end deffn
+
+@node Error Message Lookup
+@subsection 错误消息查找
+
+@cindex error messages
+@cindex error numbers
+@cindex @code{errno} message strings
+
+@deffn Function char *strerror (int errnum)
+把错误编号 @var{errnum} 映射为一条描述性消息，并返回指向它的指针。
+消息来自 @file{libc/src/string/strerror.c} 中以错误编号索引的静态表；
+措辞遵循惯用的 Linux/glibc 消息，编号遵循 @file{include/errno.h}，后者
+采用 Linux x86-64 内核 ABI 编号，因此每个常量与内核 ABI 中的值相同。
+已知错误的消息是静态字符串字面量，绝不会被修改，因此调用者可以保留
+这些指针。对于表外的错误编号，或表中缺失的条目，函数会把
+@samp{Unknown error @var{n}}（负数带负号）格式化到一个私有的静态
+缓冲区中并返回指向该缓冲区的指针；该缓冲区会被下一次未知错误调用
+复用，因此其内容仅在那时之前有效。
+@end deffn
+
+下表列出常用的错误编号、它们在 @code{<errno.h>} 中的值，以及
+@code{strerror} 返回的确切消息（@file{libc/src/string/strerror.c}、
+@file{include/errno.h}）。源文件中的完整表以 glibc 措辞覆盖
+@code{<errno.h>} 的每个常量；只有 @code{<errno.h>} 未定义的错误编号
+才会落入 @samp{Unknown error} 消息。为便于对照，下表的消息一栏保留
+运行时输出的英文原文。
+
+@multitable @columnfractions 0.30 0.12 0.58
+@headitem 错误编号 @tab 值 @tab 消息
+@item @code{0} @tab 0 @tab Success
+@item @code{EPERM} @tab 1 @tab Operation not permitted
+@item @code{ENOENT} @tab 2 @tab No such file or directory
+@item @code{ESRCH} @tab 3 @tab No such process
+@item @code{EINTR} @tab 4 @tab Interrupted system call
+@item @code{EIO} @tab 5 @tab Input/output error
+@item @code{ENXIO} @tab 6 @tab No such device or address
+@item @code{E2BIG} @tab 7 @tab Argument list too long
+@item @code{ENOEXEC} @tab 8 @tab Exec format error
+@item @code{EBADF} @tab 9 @tab Bad file descriptor
+@item @code{ECHILD} @tab 10 @tab No child processes
+@item @code{EAGAIN} @tab 11 @tab Resource temporarily unavailable
+@item @code{ENOMEM} @tab 12 @tab Cannot allocate memory
+@item @code{EACCES} @tab 13 @tab Permission denied
+@item @code{EFAULT} @tab 14 @tab Bad address
+@item @code{ENOTBLK} @tab 15 @tab Block device required
+@item @code{EBUSY} @tab 16 @tab Device or resource busy
+@item @code{EEXIST} @tab 17 @tab File exists
+@item @code{EXDEV} @tab 18 @tab Invalid cross-device link
+@item @code{ENODEV} @tab 19 @tab No such device
+@item @code{ENOTDIR} @tab 20 @tab Not a directory
+@item @code{EISDIR} @tab 21 @tab Is a directory
+@item @code{EINVAL} @tab 22 @tab Invalid argument
+@item @code{ENFILE} @tab 23 @tab Too many open files in system
+@item @code{EMFILE} @tab 24 @tab Too many open files
+@item @code{ENOTTY} @tab 25 @tab Inappropriate ioctl for device
+@item @code{ETXTBSY} @tab 26 @tab Text file busy
+@item @code{EFBIG} @tab 27 @tab File too large
+@item @code{ENOSPC} @tab 28 @tab No space left on device
+@item @code{ESPIPE} @tab 29 @tab Illegal seek
+@item @code{EROFS} @tab 30 @tab Read-only file system
+@item @code{EMLINK} @tab 31 @tab Too many links
+@item @code{EPIPE} @tab 32 @tab Broken pipe
+@item @code{EDOM} @tab 33 @tab Numerical argument out of domain
+@item @code{ERANGE} @tab 34 @tab Numerical result out of range
+@item @code{EDEADLK} @tab 35 @tab Resource deadlock avoided
+@item @code{ENAMETOOLONG} @tab 36 @tab File name too long
+@item @code{ENOLCK} @tab 37 @tab No locks available
+@item @code{ENOSYS} @tab 38 @tab Function not implemented
+@item @code{ENOTEMPTY} @tab 39 @tab Directory not empty
+@item @code{ELOOP} @tab 40 @tab Too many levels of symbolic links
+@item @code{ENOMSG} @tab 42 @tab No message of desired type
+@item @code{EIDRM} @tab 43 @tab Identifier removed
+@item @code{EOVERFLOW} @tab 75 @tab Value too large for defined data type
+@item @code{EILSEQ} @tab 84 @tab Invalid or incomplete multibyte sequence
+@item @code{ENOTSOCK} @tab 88 @tab Socket operation on non-socket
+@item @code{EOPNOTSUPP} @tab 95 @tab Operation not supported
+@item @code{ENETRESET} @tab 102 @tab Network dropped connection on reset
+@item @code{ECONNRESET} @tab 104 @tab Connection reset by peer
+@item @code{ENOBUFS} @tab 105 @tab No buffer space available
+@item @code{EAFNOSUPPORT} @tab 97 @tab Address family not supported by protocol
+@item @code{EADDRINUSE} @tab 98 @tab Address already in use
+@item @code{ECONNREFUSED} @tab 111 @tab Connection refused
+@item @code{EHOSTUNREACH} @tab 113 @tab No route to host
+@item @code{EALREADY} @tab 114 @tab Operation already in progress
+@item @code{ETIMEDOUT} @tab 110 @tab Connection timed out
+@end multitable
+
+此范围内没有条目的错误编号（例如 41，或 44 到 74）会落入
+@samp{Unknown error @var{n}} 格式。宏 @code{EWOULDBLOCK} 在
+@code{<errno.h>} 中是 @code{EAGAIN} 的同义词，因此两者共用消息
+@samp{Resource temporarily unavailable}。

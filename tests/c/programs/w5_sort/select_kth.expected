@@ -1,0 +1,6 @@
+ranks checked: 64
+mismatches: quickselect=0 mom=0
+value 0 occupies ranks [30, 31), count=1
+quickselect at first/last rank of 0: 0 0
+perm sums equal: 1 1
+sample ranks 0, N/2, N-1: -20 1 19

@@ -1,0 +1,9 @@
+insertion sorted=1 perm=1 stable=1
+merge     sorted=1 perm=1 stable=1
+selection sorted=1 perm=1 stable=0
+quick     sorted=1 perm=1 stable=0
+stable pair agrees: 1
+unstable pair differs: 1
+key=1002 ids insertion: 0 3 7 11 16 20
+key=1002 ids selection: 0 11 3 16 7 20
+key=1002 ids quick:     20 16 7 3 0 11

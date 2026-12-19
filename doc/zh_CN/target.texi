@@ -1,0 +1,245 @@
+@c doc/target.texi -- DOC-TARGET
+@node x86-64 Linux Target
+@chapter x86-64 Linux 目标平台
+
+@cindex x86-64 Linux 目标
+@cindex 目标，x86-64 Linux
+@cindex System V AMD64 psABI
+@cindex ABI，System V AMD64
+@cindex ELF64
+@cindex 可执行文件，静态非 PIE
+@cindex Linux，目标
+
+@command{c23cc} 只针对一个平台：@dfn{x86-64 Linux}。它把 C23 源代码编译为遵循
+System V AMD64 应用程序二进制接口（此体系结构上 Linux 及其他类 Unix 操作系统
+使用的 @dfn{psABI}）的 64 位 x86-64 机器代码，并针对 Linux 内核把程序链接为
+类型为 @code{ET_EXEC} 的静态、非地址无关（@dfn{non-PIE}）@code{ELF64} 可执行
+文件。第一个可加载段放在虚拟地址 @code{0x401000} 处；入口点是符号
+@code{_start}，由 C 运行时启动代码提供。编译器定义宏 @code{__x86_64__}、
+@code{__linux__}、@code{__unix__}、@code{__ELF__}、@code{__LP64__} 和
+@code{__c23cc__} 以标识目标，且 @code{__BYTE_ORDER__} 为
+@code{__ORDER_LITTLE_ENDIAN__}（@code{1234}）：x86-64 体系结构是小端
+（@file{C23/PP/Types.lean}）。
+
+指令集基线是带 @dfn{SSE2} 的 x86-64：整数代码使用通用寄存器，标量浮点算术
+使用 @code{xmm} 寄存器上的标量指令。@code{long double} 用传统的 @dfn{x87}
+浮点单元计算，并使用其 80 位扩展格式。不使用打包（向量）SSE 指令、
+@dfn{AVX} 家族、MMX 以及针对 @code{float} 和 @code{double} 的 x87 浮点算术
+（@file{C23/CG/ISel.lean}）。用 @command{c23cc} 编译的程序可以是多线程的：
+@code{_Thread_local} 对象位于线程局部存储中（@pxref{Thread-Local Storage}），
+并且 C 库提供 @code{<threads.h>} 和 @code{<stdatomic.h>}
+（@pxref{C Library}）。复数类型也已实现，因此编译器不定义
+@code{__STDC_NO_COMPLEX__}、@code{__STDC_NO_THREADS__} 或
+@code{__STDC_NO_ATOMICS__}。
+
+本章描述该平台的特定于目标的属性：数据模型与类型在内存中的布局
+（@ref{Data Model and Type Layout}）、调用约定（@ref{Calling Conventions}）、
+线程局部存储（@ref{Thread-Local Storage}）、与 Linux 内核的接口
+（@ref{System Call Interface}），以及程序如何启动和终止
+（@ref{Program Startup and Termination}）。
+
+@menu
+* Data Model and Type Layout::     数据模型与类型布局
+* Calling Conventions::            调用约定
+* Thread-Local Storage::           @code{_Thread_local} 对象与 TLS ABI
+* System Call Interface::          运行时使用的 Linux 内核服务
+* Program Startup and Termination::  从 @code{_start} 到 @code{exit}
+@end menu
+
+@node Data Model and Type Layout
+@section 数据模型与类型布局
+@cindex 数据模型，LP64
+@cindex LP64
+@cindex 类型布局
+@cindex 对齐
+@cindex 填充
+
+@command{c23cc} 使用 @dfn{LP64} 数据模型：@dfn{long} 和@dfn{指针}是 64 位，
+而 @code{int} 保持 32 位。这是 x86-64 上 Linux 使用的数据模型，并且与预定义
+宏 @code{__SIZEOF_INT__}（4）、@code{__SIZEOF_LONG__}（8）和
+@code{__SIZEOF_POINTER__}（8）相匹配。字节序为小端，且 @code{__CHAR_BIT__}
+为 8：一个字节有 8 位。
+
+@menu
+* Scalar Type Sizes and Alignments::  标量类型的大小与对齐
+* Target Structures::  聚合类型与填充
+* Target Bitfields::  位域的打包方式
+* Target Alignment::  自然对齐与 @code{_Alignas}
+* Target Enum Layout::  @code{enum} 选择的底层类型
+* Target Data Sections::  @code{.text}、@code{.rodata}、@code{.data}、@code{.bss}
+@end menu
+
+@node Scalar Type Sizes and Alignments
+@subsection 标量类型的大小与对齐
+@cindex 标量类型，大小与对齐
+@cindex 标量类型的大小
+@cindex 标量类型的对齐
+
+每个标量类型都自然对齐：其对齐等于其大小，包括 @code{long double}，它大小
+为 16 字节、按 16 字节对齐（80 位 x87 值被填充到 16 字节）。下表列出此目标
+平台上各标量类型的大小与对齐；这些值由 @file{C23/Core/Types.lean} 和
+@file{C23/Sema/Layout.lean} 中的布局规则计算得出。
+
+@multitable @columnfractions .34 .12 .12 .42
+@headitem 类型 @tab 大小 @tab 对齐 @tab 说明
+@item @code{char}、@code{signed char}、@code{unsigned char}
+@tab 1 @tab 1 @tab 普通 @code{char} 是@emph{有符号}的。
+@item @code{_Bool}
+@tab 1 @tab 1 @tab 存储为一个字节；任何非零值都转换为 1。
+@item @code{short}、@code{unsigned short}
+@tab 2 @tab 2 @tab
+@item @code{int}、@code{unsigned int}
+@tab 4 @tab 4 @tab
+@item @code{long}、@code{unsigned long}
+@tab 8 @tab 8 @tab LP64：@code{long} 是 64 位。
+@item @code{long long}、@code{unsigned long long}
+@tab 8 @tab 8 @tab
+@item @code{_BitInt(@var{N})}
+@tab 1--8 @tab 1--8 @tab @var{N} 为 1 到 64；见下文。
+@item @code{float}
+@tab 4 @tab 4 @tab IEEE-754 binary32。
+@item @code{double}
+@tab 8 @tab 8 @tab IEEE-754 binary64。
+@item @code{long double}
+@tab 16 @tab 16 @tab x87 80 位扩展格式，填充到 16 字节。
+@item 任意指针类型
+@tab 8 @tab 8 @tab 包括 @code{char *} 和函数指针。
+@item @code{wchar_t}
+@tab 4 @tab 4 @tab @code{int} 的 typedef（UTF-32）。
+@item @code{char8_t}
+@tab 1 @tab 1 @tab @code{unsigned char} 的 typedef。
+@item @code{char16_t}
+@tab 2 @tab 2 @tab @code{unsigned short} 的 typedef（UTF-16）。
+@item @code{char32_t}
+@tab 4 @tab 4 @tab @code{unsigned int} 的 typedef（UTF-32）。
+@item @code{size_t}、@code{uintptr_t}
+@tab 8 @tab 8 @tab @code{unsigned long} 的 typedef。
+@item @code{ptrdiff_t}、@code{intptr_t}、@code{intmax_t}
+@tab 8 @tab 8 @tab @code{long} 的 typedef。
+@item @code{nullptr_t}
+@tab 8 @tab 8 @tab 与指针具有相同的大小和对齐。
+@end multitable
+
+所有整型都是二进制补码。@code{_BitInt(@var{N})} 对 1 到 64 的 @var{N} 受支持
+（@code{<limits.h>} 中 @code{BITINT_MAXWIDTH} 为 64）；其存储是能容纳 @var{N}
+位的 1、2、4、8 字节中最小者，其对齐等于其存储大小
+（@file{C23/Core/Types.lean}）。
+
+@node Target Structures
+@subsection 结构、联合与数组的布局
+@cindex 结构布局
+@cindex 联合布局
+@cindex 数组布局
+@cindex 填充，结构
+@cindex 尾部填充
+
+@code{struct} 的成员按声明顺序布局。每个成员都从下一个是其对齐倍数的偏移处
+开始；成员之前的间隙是@dfn{填充}。结构的对齐是其成员中最大的对齐，其大小
+向上取整到该对齐的倍数；末尾的字节是@dfn{尾部填充}，使得在结构体数组中每个
+元素都对齐。
+
+例如，在此目标平台上：
+
+@smallexample
+struct S @{ char c; int i; @};
+@end smallexample
+
+@noindent
+@code{c} 位于偏移 0，@code{i} 位于偏移 4（其前有 3 字节填充），而
+@code{sizeof(struct S)} 为 8，对齐为 4。
+
+@code{union} 的成员都从偏移 0 开始。其大小是其对齐的倍数中能覆盖最大成员的
+最小者，其对齐是最大的成员对齐。
+
+数组的元素按元素类型的步长紧凑排列：元素 @var{i} 的地址是基地址加上 @var{i}
+乘以元素类型的 @code{sizeof}，元素之间没有填充。数组具有其元素类型的对齐。
+
+柔性数组成员在结构体本身中不占用空间；结构体的大小是其具名成员的大小向上
+取整到其对齐。
+
+@node Target Bitfields
+@subsection 位域的分配
+@cindex 位域，分配
+@cindex 位域，打包
+
+位域在声明中所指类型的存储单元内分配（@code{_Bool}、@code{char}、
+@code{short}、@code{int}、@code{long}、@code{long long} 或对应的无符号类型）。
+位域若能放入当前单元的剩余位中，就放在那里；否则分配移动到该类型的下一个
+单元。零宽度位域强制下一个位域从下一个单元边界开始。不能对位域应用
+@code{&} 运算符，且 @code{_Bool} 类型的位域最多 1 位宽。
+
+例如，@code{struct @{ int a:5; int b:20; int c:10; @}} 占用 8 字节：
+@code{a} 和 @code{b} 填满第一个 4 字节单元（32 位中的 25 位），而 @code{c}
+开启第二个单元。@code{struct @{ char a:6; char b:4; @}} 占用 2 字节，因为
+@code{b} 放不进第一个字节剩余的 2 位。在 @code{struct @{ char a; int:0;
+int b:4; @}} 中，零宽度域结束了 @code{char} 单元，因此 @code{b} 从偏移 4
+开始，结构体为 8 字节。
+
+@node Target Alignment
+@subsection 对象的对齐与过度对齐
+@cindex 对象对齐
+@cindex 过度对齐
+@cindex _Alignas
+@cindex alignas
+@cindex _Alignof
+@cindex max_align_t
+
+对象自然对齐，除非 @code{_Alignas}（或 @code{alignas}）增大了对齐。
+@code{_Alignas} 在结构体成员和块作用域对象上得到遵守：带 @code{_Alignas(16)}
+的成员被放在下一个 16 的倍数处，包含它的结构的对齐相应增大。
+@code{<stddef.h>} 中的类型 @code{max_align_t} 的对齐为 16（它包含一个
+@code{long double}）；它适合用作 @code{aligned_alloc} 的对齐参数。
+
+自动对象上更大的对齐同样得到遵守：序言会先重新对齐栈指针（例如用
+@code{andq $-32, %rsp}）再分配栈帧，因此带 @code{_Alignas(32)} 的自动对象
+会对齐到 32 字节。静态对象（包括有或没有初始化器的文件作用域定义）也
+遵守更大的对齐。
+
+@strong{实现说明：}@code{_Alignof} 和 @code{alignof} 给出上表所示的对齐；
+对结构和联合，则是最大的成员对齐。
+
+@node Target Enum Layout
+@subsection 枚举的底层类型
+@cindex 枚举，底层类型
+@cindex enum，底层类型
+
+没有固定底层类型的 @code{enum} 会被给予能表示所有枚举器值的最小标准整型，
+顺序为 @code{int}、@code{unsigned int}、@code{long}、@code{unsigned long}、
+@code{long long}、@code{unsigned long long}；仅当所有值都非负时才考虑无符号
+类型。在 C23 中，@code{enum} 可以声明固定底层类型，@code{enum E : T}；此时
+直接使用 @code{T}（必须是整型），且 @code{sizeof(enum E)} 为
+@code{sizeof(T)}。@code{enum} 的大小和对齐就是其底层类型的大小和对齐。
+
+@node Target Data Sections
+@subsection 数据在节中的放置
+@cindex 数据节
+@cindex .rodata 节
+@cindex .data 节
+@cindex .bss 节
+@cindex 字符串字面量，位于 .rodata
+
+编译器和链接器把静态存储放入四个输出节（@file{C23/Asm/Print.lean}、
+@file{C23/Link/Layout.lean}）：
+
+@itemize @bullet
+@item
+@code{.text} 存放函数的机器代码。
+
+@item
+@code{.rodata} 存放只读数据：在文件作用域声明为 @code{const} 的对象（包括
+@code{static const}），以及字符串字面量。
+
+@item
+@code{.data} 存放已初始化的可写对象。其@emph{元素}带 @code{const} 限定但声明
+本身不带 @code{const} 的数组（例如 @code{const char a[2] = @{1,2@};}）被放在
+@code{.data} 中，因为数组对象本身可以通过它的非 const 视图修改。显式的全零
+初始化器同样产生 @code{.data}，而不是 @code{.bss}。
+
+@item
+@code{.bss} 存放完全没有初始化器的对象：它们在文件中不占字节，由加载器在
+程序启动时填零。
+@end itemize
+
+链接器按类别合并输入节，并为每个类别给出自己的按页对齐的段：text 位于
+@code{0x401000}，然后是只读数据，再是可写数据，@code{.bss} 作为 nobits
+存储跟在 @code{.data} 之后。

@@ -1,0 +1,381 @@
+@c doc/limitations.texi -- DOC-LIMITS
+@node Known Limitations
+@chapter Known Limitations
+
+This chapter collects the limitations of the lean-c23 toolchain that
+users are most likely to meet in practice.  Each item states what the
+toolchain does today and, where possible, points to the chapter that
+documents the behavior in detail.  The list is a summary, not a
+specification: the authoritative description of any behavior is the
+corresponding chapter of this manual and the implementation itself.
+
+The toolchain is a self-contained C23 compiler, assembler, linker and C
+library for x86_64 Linux, written in Lean 4 (@file{docs/DESIGN.md}).  It
+deliberately implements a working subset of C23 and of the GCC
+command-line interface rather than the full breadth of GCC.  Many of the
+limitations below are visible in the test suite: the end-to-end tests
+under @file{tests/c} and the recorded passing sets in
+@file{reports/ratchet.json} define exactly which behaviors are verified
+on every build.
+
+@menu
+* Language Features Not Supported::
+* Optimization Level Mapping::
+* Silently Ignored Command-Line Options::
+* Diagnostic Limitations::
+* Debugging Information::
+* Position-Independent Code and Shared Libraries::
+* Bit-Integer Width Limit::
+* Locale and Threading Limitations::
+* Runtime Library Gaps::
+* Known Failing Test Areas::
+@end menu
+
+@node Language Features Not Supported
+@section Language Features Not Supported
+
+@cindex unsupported language features
+@cindex inline assembly
+
+The following C23 (and common GCC-extension) features are not
+implemented.  Using them produces a diagnostic at parse or
+semantic-analysis time, or an error from the driver:
+
+@itemize @bullet
+@item
+Inline assembly.  The @code{asm} and @code{__asm__} keywords are not part
+of the grammar; a source file using them fails with a syntax error such
+as @samp{expected declaration specifiers (at 'asm')}.  There is no
+mechanism to pass raw assembly text from a C source file to the
+assembler; programs that need hand-written assembly must keep it in
+separate @file{.s} files and pass them to @command{c23cc} as inputs
+(@pxref{Assembler Input Syntax}).  The C library itself is built this
+way: its system-call stubs live in @file{libc/arch/x86_64/*.s}
+(@file{docs/DESIGN.md}).
+
+@item
+Atomics.  @code{_Atomic} is not implemented and @code{__STDC_NO_ATOMICS__}
+is predefined as @code{1}; @code{<stdatomic.h>} refuses the include with
+a diagnostic (@file{include/stdatomic.h}).
+
+@item
+Threads.  The implementation is single-threaded
+(@pxref{Locale and Threading Limitations}).
+
+@item
+Decimal floating types (@code{_Decimal32}, @code{_Decimal64},
+@code{_Decimal128}) are not implemented (@file{docs/DESIGN.md}).
+@end itemize
+
+Variable-length arrays (VLAs) @emph{are} supported, and
+@code{__STDC_NO_VLA__} is @emph{not} defined; however, several
+VLA-related semantics (pointer compatibility, @code{sizeof} of VLA rows,
+VLA function parameters) are among the known failing areas described in
+@ref{Known Failing Test Areas}.
+
+@node Optimization Level Mapping
+@section Optimization Level Mapping
+
+@cindex optimization levels
+@cindex -O option
+
+The optimizer recognizes only two effective levels.  Any @option{-O}
+option other than @option{-O0} selects the same single optimization
+pipeline; there is no distinction between @option{-O1}, @option{-O2},
+@option{-O3}, @option{-Os} or @option{-Ofast} (@file{Opt/Main.lean},
+@code{optimize}; @file{C23/Driver/Options.lean} maps every
+@option{-O@var{n}} with @var{n} not 0 to level 1).
+
+Level 1 runs a fixed pipeline over the IR: constant folding, CFG
+simplification, and constant folding again.  Level 0 (@option{-O0}, the
+default) performs no optimization at all.  In particular:
+
+@itemize @bullet
+@item
+There is no instruction scheduling, no loop optimizations, no function
+inlining, and no interprocedural optimization.
+@item
+@option{-O2} and @option{-O3} do not enable more transformations than
+@option{-O1}; code compiled with them is identical to @option{-O1} code.
+@item
+Optimization level has no effect on diagnostics: the compiler does not
+implement the flow-sensitive compile-time checks that GCC performs at
+@option{-O2} and above.
+@end itemize
+
+@node Silently Ignored Command-Line Options
+@section Silently Ignored Command-Line Options
+
+@cindex ignored options
+@cindex -W options
+@cindex -f options
+@cindex -m options
+
+Several widely used GCC options are @emph{accepted but silently
+ignored}: they change nothing about the compilation
+(@file{C23/Driver/Options.lean}, @code{parseArgs}).  This differs from
+GCC, where most of them either work or produce a warning.  The ignored
+families are:
+
+@itemize @bullet
+@item
+@option{-std=@var{standard}} --- the input language is always the C23
+dialect described in this manual; there is no GNU dialect switch and no
+support for older standards.
+@item
+@option{-g} and all other debugging options --- see @ref{Debugging
+Information}.
+@item
+@option{-w}, @option{-Wall}, @option{-Werror} and every other
+@option{-W@var{anything}} option, including unknown ones such as
+@option{-Wfoo} --- see @ref{Diagnostic Limitations}.
+@item
+@option{-static} and related link-mode options --- the link mode is
+fixed (@pxref{Position-Independent Code and Shared Libraries}).  Other
+link-mode options such as @option{-shared} and @option{-pie} are
+@emph{not} ignored: they are rejected like any other unknown option.
+@end itemize
+
+Unknown options that do @emph{not} start with @option{-W}, @option{-f},
+@option{-m} or match one of the ignored spellings above are rejected
+with an error of the form @samp{c23cc: error: unknown option '-x'} and
+the exit status is 1.
+
+Because ignored options produce no diagnostic, a command line that
+works with GCC may silently do something different here.  For example,
+@command{c23cc -g -O2 foo.c} compiles @file{foo.c} without debug
+information and at the single available optimization level, with no
+warning that @option{-g} was discarded.
+
+@node Diagnostic Limitations
+@section Diagnostic Limitations
+
+@cindex diagnostics
+@cindex warnings
+@cindex first error stops compilation
+
+The compiler's diagnostic output is much smaller than GCC's, in three
+ways:
+
+@itemize @bullet
+@item
+@strong{Compilation stops at the first error.}  The pipeline is written
+in an error monad: the first error diagnostic aborts the whole
+compilation (@file{C23/Driver/Main.lean}, @code{compileC}).  Unlike GCC,
+the compiler does not attempt error recovery and does not report several
+errors from one file.  Fix the first reported error and recompile to
+find the next one.
+@item
+@strong{No warnings are emitted.}  The semantic analyzer has a warning
+mechanism (@file{C23/Sema/Env.lean}, @code{warn}), but no check
+currently produces a warning.  Consequently @option{-w}, @option{-Wall}
+and @option{-Werror} have nothing to act on and are accepted and ignored
+(@pxref{Silently Ignored Command-Line Options}).
+@item
+Many C23 constraint violations are not diagnosed.  A number of negative
+tests in @file{tests/c} (invalid redeclarations, incomplete types,
+modifications of @code{const} objects in specific positions,
+preprocessor constraint violations, lexical escape-range violations)
+currently compile without a diagnostic where the standard requires one;
+these cases are catalogued in the triage reports under
+@file{reports/w4} (@pxref{Known Failing Test Areas}).
+@end itemize
+
+Diagnostics that @emph{are} produced use the GCC-style form
+@samp{@var{file}:@var{line}:@var{column}: error: @var{message}} on
+standard error, and the driver exits with status 1
+(@pxref{Diagnostic Message Formatting Options}).
+
+@node Debugging Information
+@section Debugging Information
+
+@cindex debugging information
+@cindex -g option
+
+The compiler does not emit any debugging information --- no DWARF, no
+stabs, no line-number tables.  The @option{-g} option is accepted and
+silently ignored (@pxref{Silently Ignored Command-Line Options}).
+Object files and executables produced by the toolchain contain no
+@code{.debug_*} sections, so source-level debuggers (for example
+@command{gdb}) cannot map machine code back to C source.  Programs can
+still be debugged at the assembly level with @command{gdb} or with the
+bundled disassembler @command{c23-objdump}.
+
+@node Position-Independent Code and Shared Libraries
+@section Position-Independent Code and Shared Libraries
+
+@cindex shared libraries
+@cindex PIC
+
+The toolchain produces @strong{static, non-PIE} executables only.  The
+linker writes a single ELF64 @code{ET_EXEC} image with no
+@code{PT_INTERP} segment and no dynamic section
+(@file{C23/Elf/Exec.lean}); it cannot produce shared objects
+(@code{ET_DYN}), position-independent executables, or loadable modules,
+and the code generator has no @option{-fPIC}/@option{-fpic} code model.
+The produced programs depend only on the Linux kernel system-call
+interface, not on any dynamic linker (@file{docs/DESIGN.md}).
+
+Static archives (@file{.a}) are supported, both as linker input and via
+@command{c23ar} (@pxref{Invoking c23ar}); shared archives and thin
+archives are not.
+
+@node Bit-Integer Width Limit
+@section Bit-Integer Width Limit
+
+@cindex _BitInt
+@cindex BITINT_MAXWIDTH
+
+The maximum width of a bit-precise integer type is @code{BITINT_MAXWIDTH}
+= 64 (@file{C23/Core/Types.lean}); that is, @code{_BitInt(@var{N})} requires
+@code{1 <= N <= 64}.  C23 permits an implementation to support larger
+widths; programs that use wider bit-precise integers must emulate them
+with fixed-width types.  Storage of @code{_BitInt(@var{N})} is the
+smallest of 1, 2, 4 or 8 bytes that holds @var{N} bits, and the type is
+not padded to a wider container in the C type system; the @emph{IR}
+representation, however, maps each bit-integer type to its container
+width, which is the root cause of several known failing tests
+(@pxref{Known Failing Test Areas}).
+
+@node Locale and Threading Limitations
+@section Locale and Threading Limitations
+
+@cindex locale
+@cindex threads
+
+@itemize @bullet
+@item
+The library supports exactly one locale, @code{"C"}, with UTF-8 as the
+multibyte encoding.  @code{setlocale} accepts @code{"C"} and @code{""}
+(both select @code{"C"}), rejects every other request by returning a
+null pointer and leaving the current setting unchanged, and
+@code{localeconv} returns the @code{"C"}-locale values
+(@file{libc/src/locale/locale.c}).  There are no other locales and no
+dynamic locale loading.
+
+@item
+The implementation is single-threaded: @code{__STDC_NO_THREADS__} is
+predefined, @code{<threads.h>} refuses the include with a diagnostic
+(@file{include/threads.h}), and @code{thread_local} objects are given
+static storage duration (@file{docs/DESIGN.md}).  Programs that link
+threading libraries of their own do so outside this toolchain's model;
+the runtime library is not reentrant across threads.
+@end itemize
+
+@node Runtime Library Gaps
+@section Runtime Library Gaps
+
+@cindex runtime library
+@cindex abort
+
+The C library implements the headers and functions listed in @ref{Library
+Status Summary}; this section records behavioral gaps that are known at
+the time of writing.  A produced program's only runtime dependency is
+the Linux kernel system-call interface, but the library defines
+@code{__STDC_HOSTED__} as @code{1} (@file{C23/PP/Types.lean}).
+
+@itemize
+@item
+@strong{@code{abort()}.}  As recorded in the triage reports
+(@file{reports/w4}), @code{abort} terminates the process with exit
+status 134: the kernel never kills the process by signal, so the
+termination is always observed as exit code 134.  A user-installed
+@code{SIGABRT} handler is run once (through @code{raise}) before
+termination, but with the default disposition the signal itself is not
+delivered (@file{libc/src/process/exit.c}).
+@item
+@strong{Floating-point edge cases.}  A few floating-point behaviors
+(@code{issignaling} on x87 pseudo-infinities, wide-argument @code{fma},
+@code{pow} with variable exponents, infinity/NaN handling in
+freestanding tests) are covered by failing tests listed in @ref{Known
+Failing Test Areas}.
+@end itemize
+
+@node Known Failing Test Areas
+@section Known Failing Test Areas
+
+@cindex failing tests
+@cindex test suite
+
+The end-to-end C test suite lives in @file{tests/c}; the tests that
+currently pass are recorded in the two lists of
+@file{reports/ratchet.json} (@code{c23cc} for the pure-toolchain
+configuration, @code{c23cc_hostlibc} for the hybrid configuration where
+tests are compiled by @command{c23cc} and linked against a clang-built
+libc).  As of this writing the suite contains 3156 tests; 43 of them are
+not in the pure-@command{c23cc} list.  The areas below group those
+tests by their top-level directory; for each area we list the count and
+a few representative test ids.  The triage reports in @file{reports/w4}
+analyze the root causes behind most of them.
+
+@table @asis
+@item Language semantics (@file{tests/c/lang}, 25 tests)
+VLA semantics: pointer compatibility of VLA types
+(@code{lang/decl/t44_vla_func_param}, @code{lang/decl/t45_vla_ptr}),
+@code{sizeof} of a VLA row (@code{lang/expr_ptr/szvla_2d}) and of an
+expression with side effects (@code{lang/expr_ptr/szvla_eval}), basic
+VLA declarations (@code{lang/w5_declr/a08_vla_basic},
+@code{lang/w5_declr/a11_vla_param}).  File-scope declarations:
+@code{constexpr} objects (@code{lang/c23decl/constexpr-int}),
+@code{register} at file scope (@code{lang/w5_extdef/n09_file_scope_register}),
+@code{auto} at file scope (@code{lang/w5_extdef/n10_file_scope_auto}),
+multi-TU inline functions (@code{lang/w5_extdef/m06_inline_multi_tu}).
+Constant evaluation: address constants from string literals
+(@code{lang/w5_const/addr_string}), ICE folding of boolean operators
+(@code{lang/w5_const/ice_bool_ops}).  Calling conventions for many
+floating-point arguments (@code{lang/func_abi/farg_9double},
+@code{farg_12double}, @code{farg_float9}); @code{va_copy}
+(@code{lang/varargs/va_copy}); @code{alignof} of an expression
+(@code{lang/struct/s08_alignof_expr}); bit-fields of enumerated type
+(@code{lang/w5_tags/p16_bitfield_enum}); @code{register} address
+(@code{lang/w5_spec/n02_register_addr}), @code{_Thread_local} block
+scope (@code{lang/w5_spec/n05_tls_block}), @code{restrict} on
+non-pointers (@code{lang/w5_spec/n11_restrict_nonptr}); keywords as
+identifiers (@code{lang/w5_lex/neg_keyword_as_ident}); whitespace
+normalization in stringized arguments
+(@code{lang/w5_ppmacro/str-ws-norm}); linking of static functions in
+blocks (@code{lang/w5_concepts/neg_link_static_func_block}).
+
+@item Library behavior (@file{tests/c/libc}, 11 tests)
+Floating-point environment and classification
+(@code{libc/freestanding/t47_float_inf_nan},
+@code{libc/w5_freestanding/t32_float_max},
+@code{libc/w5_freestanding/t33_float_min_eps},
+@code{libc/w5_math1/w5m03_issignaling}), @code{sqrt} and @code{nan}
+(@code{libc/math/sqrt}, @code{libc/math/nan_func}),
+variable-exponent @code{pow} (@code{libc/math2/c23_powvar}), wide
+@code{fma} (@code{libc/w5_fma/fma_d_wide}), @code{_Alignas} alignment
+of automatic objects (@code{libc/freestanding/t63_stdalign_alignas};
+this test is flaky and was removed from the ratchet by FIX-RATCHET-1),
+and @code{abort} without signal handlers
+(@code{libc/stdlib_mem/t_abort_no_handlers}).
+
+@item Diagnostics (@file{tests/c/neg}, 1 test)
+Duplicate parameter declarations in a function definition body
+(@code{neg/decl/dup-parameter-body}) is accepted without a diagnostic.
+
+@item Preprocessor (@file{tests/c/pp}, 1 test)
+@code{#embed} prefix/suffix handling (@code{pp/misc/embed_prefix_suffix}).
+
+@item Whole programs (@file{tests/c/programs}, 5 tests)
+@code{programs/algo/fibonacci}, @code{programs/w5_bignum/p04_rational},
+@code{programs/w5_bignum/p06_matdet}, @code{programs/w5_bits/bitset_sieve},
+@code{programs/w5_sim/life_torus}.
+@end table
+
+Four of the 43 tests (@code{libc/math/nan_func},
+@code{libc/math/sqrt}, @code{libc/w5_math1/w5m04_fabs_nan},
+@code{programs/w5_bits/bitset_sieve}) pass in the hybrid
+@code{c23cc_hostlibc} configuration and fail only in the pure-toolchain
+configuration; they are therefore linked-libc issues rather than
+compiler issues.
+
+The root causes recorded in @file{reports/w4} for these and earlier
+failures fall into a small number of recurring classes: IR-level
+bit-width handling of narrow @code{_BitInt} types, x87 long-double
+constant materialization, register allocation of spilled SSE operands,
+varargs overflow-area offsets, missing constraint diagnostics in the
+semantic analyzer, and missing preprocessor constraint checks.  The
+reports also record issues that were fixed after triage; the current
+authoritative list of failing tests is always the difference between
+@file{tests/c} and @file{reports/ratchet.json}, not the reports.

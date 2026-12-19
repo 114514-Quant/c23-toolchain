@@ -1,0 +1,483 @@
+@c doc/zh_CN/libc-math-exact.texi -- DOC-LIBC-MATH1（简体中文版，译自 doc/libc-math-exact.texi）
+@node Mathematics Exact Functions
+@section 精确数学函数
+@cindex 数学函数，精确
+@cindex @code{<math.h>} 精确函数
+@cindex 浮点，精确函数
+
+本节记录 @code{<math.h>}（@file{include/math.h}）中声明的类型、宏与@dfn{精确}函数。@dfn{精确}意味着结果由 @file{libc/src/math/exact/} 中的位级整数软件计算，因此每个结果要么精确、要么正确舍入；不涉及任何多项式逼近。指数、对数与幂函数见 @ref{Mathematics Exponential and Power Functions}，三角、双曲与特殊函数见 @ref{Mathematics Trigonometric Hyperbolic and Special Functions}。
+
+浮点模型由目标平台固定（@file{docs/DESIGN.md}）：@code{float} 是 IEEE binary32，@code{double} 是 IEEE binary64，而 @code{long double} 是 x87 80 位扩展格式，存储于 16 字节中、含 10 个有效字节。三种格式对每个值都只有唯一的规范编码，下文的规范化与全序函数正依赖于此。
+
+@menu
+* Mathematics Types and Error Handling::
+* Mathematics Classification Macros::
+* Mathematics Comparison Macros::
+* Mathematics NaN Constants and Payloads::
+* Mathematics Canonicalization and Total Order::
+* Mathematics Sign and Adjacent Value Manipulation::
+* Mathematics Maximum Minimum and Positive Difference::
+* Mathematics Remainder Functions::
+* Mathematics Rounding to Integer Valued Floating::
+* Mathematics Scaling and Exponent Manipulation::
+* Mathematics Square Root and Fused Multiply Add::
+* Mathematics Rounding to Integer of Given Width::
+* Mathematics Narrowing Floating Arithmetic::
+* Mathematics NaN Payload Functions::
+@end menu
+
+@node Mathematics Types and Error Handling
+@subsection 数学类型与错误处理
+@cindex @code{float_t}
+@cindex @code{double_t}
+@cindex @code{math_errhandling}
+@cindex 错误处理，数学函数
+
+@code{<math.h>} 定义了求值类型（@file{include/math.h}）：
+
+@table @code
+@item float_t
+表达式求值中使用的最宽浮点操作数。在本目标上 @code{FLT_EVAL_METHOD} 为 0（SSE2），因此 @code{float_t} 即 @code{float}。
+
+@item double_t
+最宽的中等操作数；在 @code{FLT_EVAL_METHOD} 为 0 时它是 @code{double}。
+@end table
+
+这些定义依据 @code{__FLT_EVAL_METHOD__} 选择：值 1 使两者皆为 @code{double}，值 2 选择 @code{long double}，而默认值（0，即本目标）选择 @code{float_t} = @code{float}、@code{double_t} = @code{double}。测试 @file{tests/c/libc/math/float_t.c} 检查这些定义，并检查 @code{float_t} 中的运算保持 float 宽度。
+
+错误处理由 @code{math_errhandling} 对外声明（@file{include/math.h}）：
+
+@table @code
+@item MATH_ERRNO
+1. 定义域错误将 @code{errno} 置为 @code{EDOM}，值域错误将其置为 @code{ERANGE}。
+
+@item MATH_ERREXCEPT
+2. 错误还会引发相应的 IEEE 754 异常标志（@code{FE_INVALID}、@code{FE_DIVBYZERO}、@code{FE_OVERFLOW}、@code{FE_UNDERFLOW}）。
+
+@item math_errhandling
+@code{(MATH_ERRNO | MATH_ERREXCEPT)}，即两种机制都被宣告。
+@end table
+
+在本实现中，这两种机制分属两个数学目录：
+
+@itemize @bullet
+@item
+@file{libc/src/math/exact/} 中的精确例程通过软件覆盖层 @code{__c23_fenv_raise} 引发 IEEE 754 异常；其中唯一也触及 @code{errno} 的是 @code{sqrt}，其负实参的定义域错误在引发 @code{FE_INVALID} 的同时还将 @code{errno} 置为 @code{EDOM}。例如 @code{sqrt(-1)} 返回 NaN、引发 @code{FE_INVALID} 并将 @code{errno} 置为 @code{EDOM}。
+
+@item
+@file{libc/src/math/trans/} 中的超越例程通过 @file{libc/src/math/trans/matherr.c} 中的辅助函数报告错误，这些辅助函数在引发异常标志之外还将 @code{errno} 置为 @code{EDOM}（定义域错误）或 @code{ERANGE}（溢出/下溢/极点错误）。
+@end itemize
+
+异常标志是硬件 MXCSR 位与软件覆盖层的并集；两者都使用与 @code{<fenv.h>} 相同的编码（@file{libc/src/fenv/fenv.c}）。按照 IEC 60559 的要求，引发上溢或下溢标志时也会引发 @code{FE_INEXACT}。
+
+@node Mathematics Classification Macros
+@subsection 数学分类宏
+@cindex 分类宏
+@cindex @code{fpclassify}
+@cindex @code{isnan}
+@cindex @code{signbit}
+
+分类宏完全在头文件（@file{include/math.h}）中实现，是 @code{static inline} 位级辅助函数加 @code{sizeof} 分派；它们从不引发浮点异常。
+
+@table @code
+@item fpclassify(x)
+返回 @code{FP_ZERO}、@code{FP_SUBNORMAL}、@code{FP_NORMAL}、@code{FP_INFINITE}、@code{FP_NAN} 之一。实参按其大小分派：4 字节实参交给 @code{float} 辅助函数，8 字节实参交给 @code{double} 辅助函数，其余交给 @code{long double} 辅助函数。整数实参会被转换，因此 @code{fpclassify(1)} 报告 @code{FP_NORMAL}。
+
+@item iscanonical(x)
+总是返回 1：三种格式对每个值都只有唯一的规范编码。
+
+@item isfinite(x)
+除非 @code{fpclassify(x)} 为 @code{FP_INFINITE} 否则为真（实现为 @code{fpclassify(x) < FP_INFINITE}，由于 @code{FP_NAN} 为 4、是最大的类别值，这也排除了 NaN）。
+
+@item isinf(x)
+对 @code{FP_INFINITE} 为真。
+
+@item isnan(x)
+对 @code{FP_NAN} 为真。
+
+@item isnormal(x)
+对 @code{FP_NORMAL} 为真。
+
+@item issubnormal(x)
+对 @code{FP_SUBNORMAL} 为真。
+
+@item issignaling(x)
+对触发信号的 NaN 为真：指数全 1、尾数非零且安静位为 0（@code{float} 的第 22 位、@code{double} 的第 51 位、x87 80 位尾数的第 62 位）。@code{NAN} 宏是安静 NaN，因此 @code{issignaling(NAN)} 为 0。
+
+@item iszero(x)
+对 @code{FP_ZERO} 为真（@code{+0} 与 @code{-0} 皆是）。
+
+@item signbit(x)
+返回符号位：对负值（包括 @code{-0.0}、负 NaN 与 @code{-INFINITY}）返回 1。
+@end table
+
+@node Mathematics Comparison Macros
+@subsection 数学比较宏
+@cindex 比较宏
+@cindex @code{isgreater}
+@cindex @code{isunordered}
+@cindex @code{iseqsig}
+
+@table @code
+@item isgreater(x, y)
+@itemx isgreaterequal(x, y)
+@itemx isless(x, y)
+@itemx islessequal(x, y)
+@itemx islessgreater(x, y)
+这些宏展开为普通的关系运算符。对安静 NaN 操作数它们是安静的（不引发 @code{FE_INVALID}）；头文件注明触发信号的 NaN 输入并非保证不引发，与参照实现一致。@code{islessgreater(x, y)} 为 @code{((x) < (y)) || ((x) > (y))}。
+
+@item isunordered(x, y)
+当任一实参为 NaN 时返回 1，否则返回 0。辅助函数用 @code{_Generic} 依 @code{(x) + (y)} 选择，实现为 @code{x != x || y != y}。
+
+@item iseqsig(x, y)
+对数字是安静的相等比较；对 NaN 操作数它会在运行时执行一次 @code{volatile} 减法，让硬件引发 @code{FE_INVALID}，并返回 0。
+@end table
+
+@node Mathematics NaN Constants and Payloads
+@subsection 数学 NaN 常量与载荷
+@cindex NaN 常量
+@cindex @code{HUGE_VAL}
+@cindex @code{INFINITY}
+@cindex @code{NAN}
+
+@table @code
+@item HUGE_VAL
+@itemx HUGE_VALF
+@itemx HUGE_VALL
+@code{double}、@code{float} 与 @code{long double} 的正无穷，来自编译器内建 @code{__builtin_huge_val}、@code{__builtin_huge_valf} 与 @code{__builtin_huge_vall}（@file{include/math.h}）。
+
+@item INFINITY
+正无穷（@code{float}，按需加宽），来自 @code{__builtin_inff}。
+
+@item NAN
+一个安静 NaN，来自 @code{__builtin_nanf("")}。
+@end table
+
+@code{nan} 函数族返回安静 NaN 并忽略其标签实参；不解码任何载荷（@file{libc/src/math/exact/manip.c}）：
+
+@table @code
+@item nan(const char *tagp)
+@itemx nanf(const char *tagp)
+@itemx nanl(const char *tagp)
+分别返回 @code{double}、@code{float} 与 @code{long double} 的安静 NaN。@code{tagp} 被忽略。
+@end table
+
+@node Mathematics Canonicalization and Total Order
+@subsection 规范化与全序
+@cindex 规范化
+@cindex 全序
+@cindex @code{canonicalize}
+@cindex @code{totalorder}
+
+@table @code
+@item canonicalize(double *res, const double *x)
+@itemx canonicalizef(float *res, const float *x)
+@itemx canonicalizel(long double *res, const long double *x)
+将 @code{*@var{x}} 的规范编码复制到 @code{*@var{res}} 并返回 0。由于每种格式对每个值只有唯一的规范编码，这是一次恒等复制，唯一的例外是伪表示会被折叠到规范表示上：零只保留其符号位，而指数域为零的 x87 80 位值会将其尾数清零（@file{libc/src/math/exact/canonicalize.c}）。
+
+@item totalorder(const double *x, const double *y)
+@itemx totalorderf(const float *x, const float *y)
+@itemx totalorderl(const long double *x, const long double *y)
+当 @code{*@var{x}} 在覆盖包括零与 NaN 在内的所有值的 IEEE 754 全序中小于等于 @code{*@var{y}} 时返回非零。符号–数值编码被映射为单调无符号键，因此 @code{-0} 排在 @code{+0} 之前，NaN 按载荷排在所有数值之后（@file{libc/src/math/exact/totalorder.c}）。
+
+@item totalordermag(const double *x, const double *y)
+@itemx totalordermagf(const float *x, const float *y)
+@itemx totalordermagl(const long double *x, const long double *y)
+对数值的同一全序：比较的是绝对位模式，因此忽略符号（@code{totalordermagl} 先比较指数域，再比较尾数）。
+@end table
+
+@node Mathematics Sign and Adjacent Value Manipulation
+@subsection 符号与相邻值操作
+@cindex 操作函数
+@cindex @code{copysign}
+@cindex @code{nextafter}
+@cindex @code{nextup}
+
+@table @code
+@item fabs(double x)
+@itemx fabsf(float x)
+@itemx fabsl(long double x)
+清除符号位；NaN 的载荷被保留，@code{fabs(-0.0)} 的结果为 @code{+0}（@file{libc/src/math/exact/manip.c}）。
+
+@item copysign(double x, double y)
+@itemx copysignf(float x, float y)
+@itemx copysignl(long double x, long double y)
+用 @code{y} 的符号位替换 @code{x} 的符号位；不执行任何算术运算，因此 NaN 载荷被保留。
+
+@item nextafter(double x, double y)
+@itemx nextafterf(float x, float y)
+@itemx nextafterl(long double x, long double y)
+@itemx nexttoward(double x, long double y)
+@itemx nexttowardf(float x, long double y)
+@itemx nexttowardl(long double x, long double y)
+返回 @code{x} 在 @code{y} 方向上的下一个可表示值。若任一实参为 NaN，结果为 @code{x + y}（一个 NaN）；若 @code{x == y} 则结果为 @code{y}；若 @code{x} 为零，结果为带 @code{y} 符号的最小次正规数。@code{nexttoward} 函数族接受 @code{long double} 第二实参；当 @code{(long double)x == y} 时它们返回 @code{(double)y}（或更窄的类型），否则视情况将 @code{x} 向无穷或负无穷步进（@file{libc/src/math/exact/next.c}）。
+
+@item nextup(double x)
+@itemx nextupf(float x)
+@itemx nextupl(long double x)
+@itemx nextdown(double x)
+@itemx nextdownf(float x)
+@itemx nextdownl(long double x)
+@code{nextup} 向无穷方向步进一个可表示值，@code{nextdown} 向负无穷方向步进；它们实现为 @code{nextafter(x, infinity)} 与 @code{nextafter(x, -infinity)}。
+@end table
+
+@node Mathematics Maximum Minimum and Positive Difference
+@subsection 数学最大值、最小值与正差值
+@cindex 最大值与最小值函数
+@cindex @code{fmax}
+@cindex @code{fmaximum}
+@cindex @code{fdim}
+
+@table @code
+@item fdim(double x, double y)
+@itemx fdimf(float x, float y)
+@itemx fdiml(long double x, long double y)
+正差值：若 @code{x > y} 则为 @code{x - y}，否则为 @code{+0}。若任一实参为 NaN，结果为 @code{x + y}（一个 NaN）。
+
+@item fmax(double x, double y)
+@itemx fmaxf(float x, float y)
+@itemx fmaxl(long double x, long double y)
+@itemx fmin(double x, double y)
+@itemx fminf(float x, float y)
+@itemx fminl(long double x, long double y)
+忽略 NaN 的最大与最小：若一个实参为 NaN 则返回另一个；若两者皆为 NaN 则结果为 NaN。对相等的零返回第一个实参，因此 @code{+0}/@code{-0} 对的结果符号跟随实参顺序（C23 将其留作未指定，测试也回避了它）。
+
+@item fmaximum
+@itemx fminimum
+@itemx fmaximum_mag
+@itemx fminimum_mag
+@itemx fmaximum_num
+@itemx fminimum_num
+@itemx fmaximum_mag_num
+@itemx fminimum_mag_num
+C23 函数族（@file{libc/src/math/exact/minmax.c}），各带 @code{f}、@code{l} 变体：
+@itemize @bullet
+@item
+@code{fmaximum}/@code{fminimum} 传播 NaN（@code{x + y}）并规范化零：@code{+0}/@code{-0} 对的结果对 @code{fmaximum} 为 @code{+0}，对 @code{fminimum} 为 @code{-0}。
+@item
+@code{fmaximum_mag}/@code{fminimum_mag} 比较 @code{|x|} 与 @code{|y|}：返回绝对值较大者，数值相等时返回 @code{x}。NaN 会传播。
+@item
+@code{fmaximum_num}/@code{fminimum_num} 像 @code{fmax}/@code{fmin} 一样忽略 NaN（一个 NaN：返回另一个操作数；两个 NaN：@code{x + y}）。
+@item
+@code{fmaximum_mag_num}/@code{fminimum_mag_num} 忽略 NaN 并比较数值大小。
+@end itemize
+@end table
+
+@node Mathematics Remainder Functions
+@subsection 余数函数
+@cindex 余数函数
+@cindex @code{fmod}
+@cindex @code{remainder}
+@cindex @code{remquo}
+
+所有三个函数族都在 @file{libc/src/math/exact/fmod.c} 中通过对尾数的精确整数归约计算，因此结果总是精确的。
+
+@table @code
+@item fmod(double x, double y)
+@itemx fmodf(float x, float y)
+@itemx fmodl(long double x, long double y)
+向零截断的余数 @code{x - n*y}。若 @code{x} 为无穷或 @code{y} 为零，结果为 NaN（一个定义域错误）；实现返回 NaN 而不引发异常标志、也不设置 @code{errno}。若 @code{y} 为无穷或 @code{x} 为零，结果为 @code{x}。
+
+@item remainder(double x, double y)
+@itemx remainderf(float x, float y)
+@itemx remainderl(long double x, long double y)
+IEEE 754 余数 @code{x - n*y}，其中 @code{n} 是最接近 @code{x/y} 的整数（平局取偶）。
+
+@item remquo(double x, double y, int *quo)
+@itemx remquof(float x, float y, int *quo)
+@itemx remquol(long double x, long double y, int *quo)
+余数值 @code{remainder}，外加 @code{*@var{quo}} 中整数商 @code{n} 的低 7 位，并带有数学商的符号（当操作数符号不同时为负）。在上述特殊情形下 @code{*@var{quo}} 被置为 0。
+@end table
+
+@node Mathematics Rounding to Integer Valued Floating
+@subsection 舍入到整数值浮点数
+@cindex 舍入函数
+@cindex @code{round}
+@cindex @code{rint}
+@cindex @code{nearbyint}
+
+@table @code
+@item trunc(double x)
+@itemx truncf(float x)
+@itemx truncl(long double x)
+向零舍入；对尾数做位级掩蔽。
+
+@item floor(double x)
+@itemx floorf(float x)
+@itemx floorl(long double x)
+@itemx ceil(double x)
+@itemx ceilf(float x)
+@itemx ceill(long double x)
+对非整数值在相应方向上比 @code{trunc} 多调整一。
+
+@item round(double x)
+@itemx roundf(float x)
+@itemx roundl(long double x)
+舍入到最近整数，平局远离零。
+
+@item roundeven(double x)
+@itemx roundevenf(float x)
+@itemx roundevenl(long double x)
+舍入到最近的整数，平局取偶数邻居（C23）。
+
+@item rint(double x)
+@itemx rintf(float x)
+@itemx rintl(long double x)
+@itemx nearbyint(double x)
+@itemx nearbyintf(float x)
+@itemx nearbyintl(long double x)
+按当前舍入模式（@code{fegetround()}，从 MXCSR 读取）取整到整数；在 @code{FE_TONEAREST} 下结果为 @code{roundeven(x)}。@code{nearbyint} 是 @code{rint} 的别名。
+
+@item lrint(double x)
+@itemx lrintf(float x)
+@itemx lrintl(long double x)
+@itemx llrint(double x)
+@itemx llrintf(float x)
+@itemx llrintl(long double x)
+@itemx lround(double x)
+@itemx lroundf(float x)
+@itemx lroundl(long double x)
+@itemx llround(double x)
+@itemx llroundf(float x)
+@itemx llroundl(long double x)
+@code{rint}/@code{round} 的结果转换为 @code{long} 或 @code{long long}。转换前不执行任何范围检查。
+@end table
+
+@node Mathematics Scaling and Exponent Manipulation
+@subsection 缩放与指数操作
+@cindex 缩放函数
+@cindex @code{frexp}
+@cindex @code{ldexp}
+@cindex @code{ilogb}
+@cindex @code{modf}
+
+@table @code
+@item frexp(double x, int *exp)
+@itemx frexpf(float x, int *exp)
+@itemx frexpl(long double x, int *exp)
+将 @code{x} 分解为 [0.5, 1) 中的尾数 @code{m} 与指数 @code{*@var{exp}}，满足 @code{x = m * 2^*@var{exp}}。对于零，结果是同一个零且 @code{*@var{exp}} 为 0；对于 NaN 或无穷，结果是实参本身且 @code{*@var{exp}} 为 0。次正规实参会被规范化。三种浮点类型共享相同的特殊情况（@file{libc/src/math/exact/frexp.c}）。
+
+@item ldexp(double x, int n)
+@itemx ldexpf(float x, int n)
+@itemx ldexpl(long double x, int n)
+@itemx scalbn(double x, int n)
+@itemx scalbnf(float x, int n)
+@itemx scalbnl(long double x, int n)
+@itemx scalbln(double x, long n)
+@itemx scalblnf(float x, long n)
+@itemx scalblnl(long double x, long n)
+将 @code{x} 乘以 @code{2^n}，由 @code{frexp} 计算，因此即使结果是次正规数也至多舍入一次。指数在使用前被钳制到正负 100000（binary32/64）或正负 20000（x87）。上溢返回带符号的无穷并引发 @code{FE_OVERFLOW}|@code{FE_INEXACT}；下溢返回带符号的零并引发 @code{FE_UNDERFLOW}|@code{FE_INEXACT}（@file{libc/src/math/exact/scalbn.c}）。
+
+@item modf(double x, double *ip)
+@itemx modff(float x, float *ip)
+@itemx modfl(long double x, long double *ip)
+将 @var{x} 分解为存入 @code{*@var{ip}} 的整数部分与作为结果返回的小数部分；两者都保留 @var{x} 的符号。对于整数 @var{x}，结果为带 @var{x} 符号的零。NaN 实参会传播到两个输出；对于无穷，@code{*@var{ip}} 为该无穷而结果为带符号的零（@file{libc/src/math/exact/manip.c}）。
+
+@item logb(double x)
+@itemx logbf(float x)
+@itemx logbl(long double x)
+作为浮点值的 @code{x} 的指数：@code{ilogb(x)} 转换为结果类型。@code{logb(0)} 引发 @code{FE_DIVBYZERO} 并返回 @code{-infinity}；@code{logb(infinity)} 返回 @code{+infinity}；NaN 实参返回该 NaN。
+
+@item ilogb(double x)
+@itemx ilogbf(float x)
+@itemx ilogbl(long double x)
+无偏指数，以 @code{int} 表示：对零为 @code{FP_ILOGB0}（等于 @code{INT_MIN}），对 NaN 为 @code{FP_ILOGBNAN}（等于 @code{INT_MAX}），对无穷为 @code{INT_MAX}；次正规实参先被规范化。
+
+@item llogb(double x)
+@itemx llogbf(float x)
+@itemx llogbl(long double x)
+与 @code{ilogb} 相同的值转换为 @code{long}。
+@end table
+
+@node Mathematics Square Root and Fused Multiply Add
+@subsection 平方根与融合乘加
+@cindex 融合乘加
+@cindex @code{fma}
+@cindex @code{sqrt}
+
+@table @code
+@item fma(double a, double b, double c)
+@itemx fmaf(float a, float b, float c)
+@itemx fmal(long double a, long double b, long double c)
+真正的单次舍入融合乘加（@file{libc/src/math/exact/fma.c}）：乘积在 256 位定点框架中精确构成（64×64 位尾数乘积，加数按粘滞位对齐），随后一次性舍入到目标精度，因此即使结果是次正规数也不会发生双重舍入。NaN 实参按 @code{a + b + c} 传播；@code{infinity * 0} 为 NaN；@code{fma(inf, inf, -inf)} 为 NaN；上溢返回带符号的无穷。
+
+@item sqrt(double x)
+@itemx sqrtf(float x)
+@itemx sqrtl(long double x)
+软件平方根，正确舍入：将尾数缩放使根具有完整尾数，逐位计算整数平方根，再由余数决定最终舍入（平方根从不会恰好处于平局）。带符号零的 @code{sqrt} 返回同一个带符号零；@code{sqrt(+infinity)} 返回 @code{+infinity}；负实参（包括 @code{-infinity}）引发 @code{FE_INVALID} 并返回 NaN。@emph{偏差：}@code{sqrtf(-infinity)} 返回 NaN 而不引发 @code{FE_INVALID}，而 @code{sqrt} 与 @code{sqrtl} 则会引发它（@file{libc/src/math/exact/sqrt.c}）。
+@end table
+
+@node Mathematics Rounding to Integer of Given Width
+@subsection 给定宽度舍入到整数
+@cindex fromfp
+@cindex 给定宽度舍入到整数
+
+@table @code
+@item fromfp(double x, int round, unsigned int width)
+@itemx fromfpf(float x, int round, unsigned int width)
+@itemx fromfpl(long double x, int round, unsigned int width)
+@itemx ufromfp(double x, int round, unsigned int width)
+@itemx ufromfpf(float x, int round, unsigned int width)
+@itemx ufromfpl(long double x, int round, unsigned int width)
+@itemx fromfpx(double x, int round, unsigned int width)
+@itemx fromfpxf(float x, int round, unsigned int width)
+@itemx fromfpxl(long double x, int round, unsigned int width)
+@itemx ufromfpx(double x, int round, unsigned int width)
+@itemx ufromfpxf(float x, int round, unsigned int width)
+@itemx ufromfpxl(long double x, int round, unsigned int width)
+将 @code{x} 按 @code{round} 方向（@code{FP_INT_UPWARD}、@code{FP_INT_DOWNWARD}、@code{FP_INT_TOWARDZERO}、@code{FP_INT_TONEAREST}、@code{FP_INT_TONEARESTFROMZERO} 之一；最后一种平局远离零，@code{FP_INT_TONEAREST} 为平局取偶）舍入到整数并作为浮点值返回。结果必须可用 @code{width} 位表示（有符号：@code{[-2^(w-1), 2^(w-1)-1]}，无符号：@code{[0, 2^w-1]}）；否则 @code{fromfp} 函数返回 @code{+0}，@code{fromfpx} 函数引发 @code{FE_INVALID}。当 @code{x} 不是整数时 @code{fromfpx} 函数还会引发 @code{FE_INEXACT}。@code{width} 为 0 或超过 64、@code{round} 超出 @code{0..4}、以及 NaN 实参，都会产生不可表示行为。计算在 @code{long double} 中进行并转换到结果类型（@file{libc/src/math/exact/fromfp.c}）。
+@end table
+
+@node Mathematics Narrowing Floating Arithmetic
+@subsection 收窄浮点算术
+@cindex 收窄算术
+
+C23 声明了收窄运算，每种运算有三种拼写（@code{f}@var{op}@code{(double, double) -> float}、@code{f}@var{op}@code{l(long double, long double) -> float}、@code{d}@var{op}@code{l(long double, long double) -> double}）；结果一次性舍入到较窄的返回类型：
+
+@table @code
+@item fadd
+@itemx faddl
+@itemx daddl
+@item fsub
+@itemx fsubl
+@itemx dsubl
+@item fmul
+@itemx fmull
+@itemx dmull
+@item fdiv
+@itemx fdivl
+@itemx ddivl
+@item ffma
+@itemx ffmal
+@itemx dfmal
+@item fsqrt
+@itemx fsqrtl
+@itemx dsqrtl
+@end table
+
+全部十八个函数都实现于 @file{libc/src/math/narrow.c}。每种运算都在 @code{long double} 内核中计算：将 @code{double} 或 @code{float} 实参转换为 @code{long double} 是精确的，因此 @code{f} 与 @code{fl} 拼写使用同一个内核、目标尾数为 24 位，而 @code{dl} 拼写使用同一个内核、目标尾数为 53 位。每次内核计算都在 256 位定点框架中构造精确结果并一次性舍入，因此结果绝不会遭受双重舍入误差。
+
+错误处理遵循通用的 @code{math_errhandling} 方案：无效运算（例如 @code{fadd(inf, -inf)}、@code{fmul(inf, 0)} 或 @code{fsqrt(-1)}）返回安静 NaN 并将 @code{errno} 置为 @code{EDOM}；极点（对有限非零 @code{x} 的 @code{fdiv(x, 0)}）返回带符号无穷并将 @code{errno} 置为 @code{ERANGE}；上溢返回带符号无穷、下溢返回零，两者都将 @code{errno} 置为 @code{ERANGE} 并引发相应的异常标志。NaN 实参会安静地传播，不触及 @code{errno}。
+
+@node Mathematics NaN Payload Functions
+@subsection 数学 NaN 载荷函数
+@cindex NaN 载荷
+@cindex @code{getpayload}
+@cindex @code{setpayload}
+
+@table @code
+@item getpayload(const double *x)
+@itemx getpayloadf(const float *x)
+@itemx getpayloadl(const long double *x)
+返回 @code{*@var{x}} 的 NaN 载荷作为浮点值：安静位以下的尾数位（@code{double} 为 51 位，@code{float} 为 22 位，x87 80 位为掩码后的 63 位）。若 @code{*@var{x}} 不是 NaN，结果为 @code{-1}（@file{libc/src/math/exact/payload.c}）。
+
+@item setpayload(double *res, double payload)
+@itemx setpayloadf(float *res, float payload)
+@itemx setpayloadl(long double *res, long double payload)
+将带给定载荷的安静 NaN 存入 @code{*@var{res}} 并返回 0。载荷必须是小于 @code{2^51}（@code{double}）、@code{2^22}（@code{float}）或 @code{2^62}（@code{long double}）的非负整数；否则将 @code{*@var{res}} 置为 @code{+0} 并返回 1。
+
+@item setpayloadsig(double *res, double payload)
+@itemx setpayloadsigf(float *res, float payload)
+@itemx setpayloadsigl(long double *res, long double payload)
+相同，但安静位保持清零，产生触发信号的 NaN；载荷 0 会被拒绝。@emph{偏差：}@code{setpayload} 与 @code{setpayloadsig} 的 @code{long double} 版本写入相同的位模式（符号位置 1、指数域全 1、尾数等于载荷且安静位清零），因此两者都产生触发信号的 NaN；@file{libc/src/math/exact/payload.c} 中的注释声称安静位被置位，与代码不符。
+@end table

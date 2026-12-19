@@ -1,0 +1,17 @@
+N=1 solutions=1
+N=2 solutions=0
+N=3 solutions=0
+N=4 solutions=2
+N=5 solutions=10
+N=6 solutions=4
+N=7 solutions=40
+N=8 solutions=92
+Q.......
+....Q...
+.......Q
+.....Q..
+..Q.....
+......Q.
+.Q......
+...Q....
+first_valid=1 all_ok=1

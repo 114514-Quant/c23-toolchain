@@ -1,0 +1,275 @@
+@c doc/libc-posix-fs.texi -- POSIX File Status and Directories.
+@node POSIX File Status and Directories
+@chapter POSIX File Status and Directories
+
+The headers @code{<fcntl.h>}, @code{<sys/stat.h>} and @code{<dirent.h>}
+provide the POSIX file-control layer of the library: opening files by
+name and manipulating descriptor flags, obtaining file status, changing
+permissions and timestamps, and iterating directories.  The
+implementation lives in @file{libc/src/posix/fs/fcntl.c},
+@file{libc/src/posix/fs/stat.c} and @file{libc/src/posix/fs/dirent.c};
+every function is a thin wrapper over the raw x86-64 Linux syscalls of
+@file{libc/src/internal/syscall.h}, with no glibc-style buffering or
+caching in between.
+
+@menu
+* Shared Type Definitions::     @code{mode_t}, @code{off_t} and the guard macros
+* File Control Header::         @code{<fcntl.h>}: open flags and @code{fcntl} commands
+* Opening Files::               @code{open}, @code{openat}, @code{creat}
+* Descriptor Control::          @code{fcntl}
+* Record Locks::                @code{F_GETLK}/@code{F_SETLK}/@code{F_SETLKW} and @code{struct flock}
+* File Status Header::          @code{<sys/stat.h>}: @code{struct stat} and mode macros
+* Status Functions::            @code{stat}, @code{fstat}, @code{lstat}, @code{fstatat}
+* Permissions and Timestamps::  @code{mkdir}-family, @code{chmod}-family, @code{umask}
+* Device and Time Functions::   @code{mkfifo}, @code{mknod}, @code{utimensat}-family
+* Directory Header Definitions::  @code{<dirent.h>}: @code{DIR} and @code{struct dirent}
+* Directory Iteration::         @code{opendir}, @code{readdir}, @code{closedir}
+* Directory Sorting::           @code{scandir} and @code{alphasort}
+@end menu
+
+@node Shared Type Definitions
+@section Shared Type Definitions
+
+@cindex shared type definitions
+@cindex @code{mode_t}
+@cindex @code{off_t}
+
+POSIX requires several typedefs to appear in more than one of these
+headers (@code{mode_t} in both @code{<fcntl.h>} and @code{<sys/stat.h>},
+@code{off_t} in all three).  The headers agree on the underlying types
+and coordinate through guard macros of the form
+@code{__C23_DEFINED_@var{name}}, the same convention used by
+@code{<sys/types.h>}: each definition is wrapped in
+
+@example
+#ifndef __C23_DEFINED_mode_t
+#define __C23_DEFINED_mode_t
+typedef unsigned int mode_t;
+#endif
+@end example
+
+@noindent
+so the headers can be included in any order, alone or together, and the
+type is defined exactly once.  The types are the LP64/x86-64 natural
+widths: @code{mode_t} is @code{unsigned int}, @code{off_t} is
+@code{long} (64 bits), @code{ino_t}, @code{dev_t}, @code{nlink_t} are
+@code{unsigned long}, and @code{uid_t}, @code{gid_t} are
+@code{unsigned int}.
+
+@node File Control Header
+@section File Control Header
+
+@cindex file control header
+@cindex @code{<fcntl.h>}
+
+@code{<fcntl.h>} defines the open flags and @code{fcntl} commands with
+the Linux x86-64 ABI values taken from the kernel's @code{<asm/fcntl.h>}
+(@file{include/fcntl.h}).  This is deliberate: the values are passed to
+@code{SYS_openat} and @code{SYS_fcntl} unchanged, so no translation
+layer can drift from the kernel.  The access modes are
+@code{O_RDONLY} (0), @code{O_WRONLY} (1) and @code{O_RDWR} (2), selected
+by @code{O_ACCMODE}; the creation and behaviour flags are
+@code{O_CREAT}, @code{O_EXCL}, @code{O_NOCTTY}, @code{O_TRUNC},
+@code{O_APPEND}, @code{O_NONBLOCK}, @code{O_DSYNC}, @code{O_SYNC}
+(with @code{O_RSYNC} equal to @code{O_SYNC}), @code{O_DIRECTORY},
+@code{O_NOFOLLOW} and @code{O_CLOEXEC}.
+
+The @code{*at()} functions take a directory file descriptor, and
+@code{AT_FDCWD} (-100) selects the current working directory;
+@code{AT_SYMLINK_NOFOLLOW}, @code{AT_SYMLINK_FOLLOW},
+@code{AT_REMOVEDIR} and @code{AT_EMPTY_PATH} carry the flag semantics
+of the Linux @code{at} family.
+
+@node Opening Files
+@section Opening Files
+
+@cindex opening files
+@cindex @code{open}
+@cindex @code{openat}
+@cindex @code{creat}
+
+@code{open} and @code{openat} are variadic: the third argument, a
+@code{mode_t} file mode, is required when @code{O_CREAT} or
+@code{O_TMPFILE} is given and must be absent otherwise.  The
+implementation reads the mode with @code{va_arg} and issues
+@code{SYS_openat} directly (@file{libc/src/posix/fs/fcntl.c});
+@code{open} passes @code{AT_FDCWD}.  @code{creat(path, mode)} is
+exactly @code{open(path, O_CREAT|O_WRONLY|O_TRUNC, mode)}.  On failure
+the functions return -1 with @code{errno} set by the kernel through the
+common syscall return path.
+
+@node Descriptor Control
+@section Descriptor Control
+
+@cindex descriptor control
+@cindex @code{fcntl}
+
+@code{fcntl(fd, cmd, ...)} supports the commands @code{F_DUPFD},
+@code{F_GETFD}, @code{F_SETFD}, @code{F_GETFL} and @code{F_SETFL}, plus
+the Linux-specific @code{F_DUPFD_CLOEXEC}.  @code{F_DUPFD} and
+@code{F_DUPFD_CLOEXEC} duplicate the descriptor onto the lowest free
+number at least as large as the third argument; the @code{_CLOEXEC}
+form always sets @code{FD_CLOEXEC} on the new descriptor regardless of
+the @code{FD_CLOEXEC} state of the original.  @code{F_GETFD} and
+@code{F_SETFD} manipulate the per-descriptor flags (only
+@code{FD_CLOEXEC} exists); @code{F_GETFL} and @code{F_SETFL} read and
+modify the open file status flags, so @code{O_APPEND} and
+@code{O_NONBLOCK} can be toggled after the file is open.
+
+@node Record Locks
+@section Record Locks
+
+@cindex record locks
+@cindex @code{struct flock}
+@cindex @code{F_SETLK}
+
+The record-lock commands @code{F_GETLK} (5), @code{F_SETLK} (6) and
+@code{F_SETLKW} (7) take a pointer to a @code{struct flock} as the
+third argument, with the Linux x86-64 layout defined in
+@file{include/fcntl.h}:
+
+@example
+struct flock @{
+    short l_type;    /* F_RDLCK (0), F_WRLCK (1) or F_UNLCK (2) */
+    short l_whence;  /* SEEK_SET, SEEK_CUR or SEEK_END           */
+    off_t l_start;   /* offset from l_whence                     */
+    off_t l_len;     /* 0 means "to end of file"                 */
+    pid_t l_pid;     /* F_GETLK: lock holder, else ignored       */
+@};
+@end example
+
+@code{F_SETLK} attempts to set or clear (@code{l_type} =
+@code{F_UNLCK}) the lock described by the structure and fails with
+@code{errno} = @code{EAGAIN} when a conflicting lock is held by
+another process.  @code{F_SETLKW} is the blocking variant: it waits
+until the conflicting lock is released (or a signal arrives).
+@code{F_GETLK} never sets a lock: it overwrites @code{l_type} with
+@code{F_UNLCK} when the lock could be placed, or fills in the
+structure with the first conflicting lock (including @code{l_pid})
+otherwise.  The commands are passed to @code{SYS_fcntl} with the Linux
+ABI values unchanged, so locks are enforced across processes by the
+kernel.  Locks are released when the descriptor is closed or the
+process exits; they are not inherited by child processes.
+
+@node File Status Header
+@section File Status Header
+
+@cindex file status header
+@cindex @code{struct stat}
+@cindex @code{S_ISREG}
+
+@code{<sys/stat.h>} defines @code{struct stat} with the exact Linux
+x86-64 kernel layout (@file{include/sys/stat.h}), 144 bytes with no
+padding beyond the kernel's own @code{__pad0} and the three trailing
+reserved longs: @code{st_dev}, @code{st_ino}, @code{st_nlink},
+@code{st_mode}, @code{st_uid}, @code{st_gid}, @code{st_rdev},
+@code{st_size}, @code{st_blksize}, @code{st_blocks}, then the three
+@code{struct timespec} fields @code{st_atim}, @code{st_mtim},
+@code{st_ctim}.  The glibc-compatible spellings @code{st_atime},
+@code{st_mtime} and @code{st_ctime} are provided as macros for the
+seconds halves of the timespec fields.  Because the buffer is filled
+directly by the kernel, a mismatch in this layout would corrupt memory
+rather than merely return wrong values.
+
+The file type is extracted from @code{st_mode} with the @code{S_IS*}
+macros (@code{S_ISREG}, @code{S_ISDIR}, @code{S_ISCHR}, @code{S_ISBLK},
+@code{S_ISFIFO}, @code{S_ISLNK}, @code{S_ISSOCK}), built on the
+@code{S_IF*} type values; the permission bits @code{S_IRWXU} through
+@code{S_IXOTH} and the set-id bits @code{S_ISUID}, @code{S_ISGID},
+@code{S_ISVTX} use the Linux values unchanged.
+
+@node Status Functions
+@section Status Functions
+
+@cindex status functions
+@cindex @code{stat}
+@cindex @code{fstatat}
+
+@code{stat}, @code{fstat}, @code{lstat} and @code{fstatat} fill a
+@code{struct stat} (@file{libc/src/posix/fs/stat.c}).  @code{stat} and
+@code{lstat} are @code{fstatat(AT_FDCWD, @dots{})} with and without
+@code{AT_SYMLINK_NOFOLLOW}; @code{fstat} uses @code{SYS_fstat}.  All of
+them hand the caller's buffer straight to the kernel, which is why the
+structure layout below must match the kernel's byte for byte.
+
+@node Permissions and Timestamps
+@section Permissions and Timestamps
+
+@cindex permissions
+@cindex @code{mkdir}
+@cindex @code{chmod}
+@cindex @code{umask}
+
+@code{mkdir}, @code{mkdirat}, @code{chmod}, @code{fchmod},
+@code{fchmodat} and @code{umask} are direct wrappers over
+@code{SYS_mkdir}, @code{SYS_mkdirat}, @code{SYS_chmod},
+@code{SYS_fchmod}, @code{SYS_fchmodat} and @code{SYS_umask}.
+@code{umask} never fails and returns the previous mask; the mask is
+inherited from the process and applies to every @code{O_CREAT} open and
+@code{mkdir} in the process.
+
+@node Device and Time Functions
+@section Device and Time Functions
+
+@cindex @code{mkfifo}
+@cindex @code{utimensat}
+
+@code{mkfifo}, @code{mkfifoat},
+@code{mknod} and @code{mknodat} create FIFOs and device nodes through
+@code{SYS_mknodat}; creating a device node other than a FIFO normally
+requires privileges and fails with @code{EPERM} for unprivileged
+callers.  @code{utimensat} and @code{futimens} set access and
+modification times through @code{SYS_utimensat}; a @code{NULL} times
+argument sets the file's times to the current time.
+
+@node Directory Header Definitions
+@section Directory Header Definitions
+
+@cindex directory header definitions
+@cindex @code{<dirent.h>}
+@cindex @code{struct dirent}
+
+@code{<dirent.h>} defines @code{struct dirent} with the fields
+@code{d_ino} (inode number), @code{d_off}, @code{d_reclen},
+@code{d_type} and @code{d_name[256]}.  @code{d_type} carries one of the
+@code{DT_*} values: @code{DT_UNKNOWN}, @code{DT_FIFO}, @code{DT_CHR},
+@code{DT_DIR}, @code{DT_BLK}, @code{DT_REG}, @code{DT_LNK},
+@code{DT_SOCK}.  @code{DIR} is an opaque type; its layout is private to
+@file{libc/src/posix/fs/dirent.c}, which keeps the descriptor, the
+@code{getdents64} buffer and the read cursor.
+
+@node Directory Iteration
+@section Directory Iteration
+
+@cindex directory iteration
+@cindex @code{opendir}
+@cindex @code{readdir}
+
+@code{opendir} opens the directory with @code{open(name,
+O_RDONLY|O_DIRECTORY|O_CLOEXEC)} and returns a @code{DIR} whose
+@code{dirfd} is that descriptor; @code{fdopendir} adopts an
+already-open descriptor (the caller must not use it independently
+afterwards).  @code{readdir} returns entries one at a time, including
+@code{.} and @code{..}, refilling the buffer with @code{SYS_getdents64}
+when it is exhausted; the returned @code{struct dirent} is owned by the
+@code{DIR} and is overwritten by the next call.  @code{rewinddir}
+restarts iteration from the first entry, @code{dirfd} exposes the
+underlying descriptor, and @code{closedir} closes it.  Because
+@code{readdir} results are only valid until the next call on the same
+@code{DIR}, programs that need to keep names must copy them.
+
+@node Directory Sorting
+@section Directory Sorting
+
+@cindex directory sorting
+@cindex @code{scandir}
+@cindex @code{alphasort}
+
+@code{scandir(dir, &list, sel, cmp)} reads the whole directory,
+collects the entries for which @code{sel} returns nonzero, sorts them
+with @code{cmp} and returns the count; each entry is an individually
+allocated @code{struct dirent} and the caller frees both the array and
+its elements.  @code{alphasort} is the conventional comparison,
+@code{strcmp} on @code{d_name}.  Passing @code{NULL} for @code{sel}
+selects every entry; passing @code{NULL} for @code{cmp} leaves the
+directory order.

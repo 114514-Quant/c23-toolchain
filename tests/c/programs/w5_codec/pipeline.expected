@@ -1,0 +1,11 @@
+text: 40 bytes, 21 pairs, rle 42 bytes, b64 56 chars
+  crc32: input 2E05B1AA, rle 7296515D, b64 B83941ED
+  roundtrip ok, size 105% of input
+  b64: AXQCbwJsBG8FbAMgAWIDYQFzB2UBNgE0ASABcAFpAXABZQFsAWkBbgFl
+runs: 351 bytes, 4 pairs, rle 8 bytes, b64 12 chars
+  crc32: input C58968A7, rle F17780CB, b64 148F110D
+  roundtrip ok, size 2% of input
+random: 300 bytes, 281 pairs, rle 562 bytes, b64 752 chars
+  crc32: input 8AC0AD83, rle 06611138, b64 8229D178
+  roundtrip ok, size 187% of input
+pipeline: done

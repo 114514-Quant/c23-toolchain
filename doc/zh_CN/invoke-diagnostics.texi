@@ -1,0 +1,97 @@
+@c doc/zh_CN/invoke-diagnostics.texi —— 中文版，译自 doc/invoke-diagnostics.texi
+@node Diagnostic Message Formatting Options
+@section 诊断消息格式选项
+@cindex 诊断，格式
+@cindex 诊断消息
+@cindex 错误消息，格式
+@cindex 警告，格式
+
+@command{c23cc} 把每条诊断写到标准错误，每行一条，采用固定的文本格式。没有彩色输出，没有源行摘录，也没有指向出错列的插入符；消息本身就是完整的诊断（@file{C23/Core/Basic.lean}）。格式为
+
+@menu
+* Diagnostic Location Fields:: 诊断位置字段
+* Diagnostic Severity Words:: 诊断严重级别词
+* Diagnostic Error Handling:: 诊断错误处理
+* Driver Error Messages:: 驱动器错误消息
+* Unrecognized Diagnostic Options:: 未识别的诊断选项
+@end menu
+
+
+@smallexample
+@var{file}:@var{line}:@var{column}: @var{severity}: @var{message}
+@end smallexample
+
+@noindent
+其中 @var{severity} 是单个词 @code{error} 或 @code{warning}（诊断渲染器也认识 @code{note} 这个词，但目前没有编译器阶段会产生注记）。一个典型的错误如下所示：
+
+@smallexample
+bad.c:1:24: error: use of undeclared identifier 'x'
+@end smallexample
+
+同一个渲染器产生所有编译器诊断，从预处理器到语义分析、代码生成和汇编器；各阶段之间只有消息文本不同（@file{C23/Core/Basic.lean}）。
+
+@node Diagnostic Location Fields
+@subsection 诊断位置字段
+@cindex 诊断位置
+@cindex 诊断中的行号
+@cindex 诊断中的列号
+
+严重级别词之前的三个字段标识诊断所指的源位置（@file{C23/Core/Basic.lean}）：
+
+@table @code
+@item @var{file}
+文件名与它在 @command{c23cc} 命令行上出现时的拼写完全一致；编译器不会把它变成绝对路径，也不会再打印一份路径。内建启动代码产生的诊断使用伪文件名 @code{<builtin _start>}。
+
+@item @var{line}
+出错记号所在行的行号（从 1 开始）。行拼接（反斜杠-换行）会使行计数器前进，因此被拼接行上的诊断报告的是记号结束所在的行。
+
+@item @var{column}
+列号（从 1 开始），从行首按字符计数；制表符不展开，也不试图与文本编辑器的列概念对齐。列计数器在每个换行和每次行拼接之后重置为 1。
+@end table
+
+从未被设置过的位置以空文件名和零渲染，即 @samp{:0:0:}；位置结构默认行 0、列 0，表示“未知”（@file{C23/Core/Basic.lean}）。
+
+@node Diagnostic Severity Words
+@subsection 诊断严重级别词
+@cindex 诊断的严重级别
+
+@table @code
+@item error
+当前输入文件的编译失败。每个错误都是致命的：见 @ref{Diagnostic Error Handling}。
+
+@item warning
+编译继续。警告由 @code{#warning} 预处理指令（@pxref{Preprocessing Directives}）和各编译器阶段经由警告选项状态（@file{C23/Core/LangOpts.lean}）产生；@option{-w} 和各 @option{-W} 选项如何关闭警告、把它们提升为错误或限制其数量，见 @ref{Warning Options}。
+@end table
+
+@node Diagnostic Error Handling
+@subsection 诊断错误处理
+@cindex c23cc 的退出状态
+@cindex 在第一个错误处停止
+
+编译不会在第一个错误处停止。解析器在语句和声明边界处恢复并继续解析，并且当翻译单元的解析产生了错误时，语义分析仍会在恢复后的语法树上运行，因此已运行阶段——预处理器、词法分析器、解析器和语义分析——的诊断会被收集并一起打印，一次编译可以打印多条诊断（@file{C23/Driver/Main.lean}）。打印的诊断数量按 GCC 的 @option{-fmax-errors} 的方式限制：@option{-fmax-errors=@var{n}} 保留前 @var{n} 条诊断，@option{-Wfatal-errors} 只保留第一条（@file{C23/Core/LangOpts.lean}，@code{WarnOpts.truncate}）。当一次调用编译多个输入文件时，第一个编译失败的文件会结束整个调用；后面的输入文件不再处理。
+
+退出状态反映了这一点：当调用成功完成时 @command{c23cc} 以状态 0 退出；一旦打印了任何错误诊断（包括命令行解析中的错误），就以状态 1 退出（@file{C23/Driver/Main.lean}）。
+
+@node Driver Error Messages
+@subsection 驱动器错误消息
+@cindex 驱动器错误消息
+@cindex c23cc: error
+
+由驱动器自身检测到的错误——命令行解析错误、缺失的输入文件、不支持的输入文件类型、链接器问题——以 @samp{c23cc: error:} 前缀打印，而不是源位置（@file{C23/Driver/Main.lean}）：
+
+@smallexample
+c23cc: error: no input files
+c23cc: error: unknown option '-Zfoo'
+c23cc: error: unsupported input file 'extra.txt'
+c23cc: error: cannot specify -o with -c, -S or -E and multiple source files
+@end smallexample
+
+带有源位置的诊断（预处理器、编译器和汇编器错误）不带此前缀打印，采用上文描述的 @var{file}:@var{line}:@var{column}: @code{error:} 格式。
+
+@node Unrecognized Diagnostic Options
+@subsection 诊断格式化选项
+@cindex 诊断格式化选项，不存在
+
+c23cc 没有用于重新格式化、着色、重定位或重命名诊断的选项。GCC 的 @option{-fdiagnostics-@var{...}} 选项族（例如 @option{-fdiagnostics-color=always} 或 @option{-fdiagnostics-show-caret}）不会被静默忽略：每一个都会在标准错误上产生一条 @code{c23cc: warning: unrecognized command-line option} 警告，编译继续进行。@emph{已}实现的唯一一个限制诊断数量的选项是 @option{-fmax-errors=@var{n}}（@pxref{Diagnostic Error Handling}）。
+
+驱动器自身也可以在编译开始之前打印警告，针对它认识但未实现的命令行选项（未知的 @option{-W} 选项、@option{-fPIE} 及其同类、依赖生成选项 @option{-M} 及其同类）。它们使用相同的 @samp{c23cc: warning:} 前缀，从不影响退出状态，并且与它们所属的选项族一起描述（@pxref{C Dialect Options}）。

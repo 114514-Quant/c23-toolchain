@@ -1,0 +1,19 @@
+parsed 12 pairs, 0 errors
+host=0.0.0.0 port=8443 backlog=128 verbose=1
+log=/var/log/miniad.log level=debug rotate=1
+workers=8 queue=4096 timeout=2500ms
+limits: clients=1024 body=1048576
+negative lookups: unknown-key bad-value range
+server.host = 0.0.0.0
+server.port = 8443
+server.backlog = 128
+server.verbose = Yes
+logging.file = /var/log/miniad.log
+logging.level = debug
+logging.rotate = on
+workers.count = 8
+workers.queue = 4096
+workers.timeout_ms = 2500
+limits.max_clients = 1024
+limits.max_body = 1048576
+checksum 0d356a2ace928602

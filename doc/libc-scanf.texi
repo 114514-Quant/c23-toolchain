@@ -1,0 +1,516 @@
+@node Formatted Input
+@section Formatted Input (@code{scanf})
+
+@cindex formatted input
+@cindex @code{scanf} family
+@cindex input, formatted
+The @code{scanf} family reads text from a stream or a string and converts it
+under the control of a format string, storing the results through the pointer
+arguments that follow the format.  The six narrow functions of this section
+are declared in @code{<stdio.h>} (@file{include/stdio.h}) and are implemented
+in @file{libc/src/scanf/scanf.c}, which also contains the shared scanning
+core and the wide-string pair @code{swscanf} and @code{vswscanf}; the
+remaining wide entry points live in @file{libc/src/wchar/wscanf.c}
+(@pxref{Scanf Wide Forms}).
+
+Every function reads its input one byte at a time through the internal
+contract of @file{libc/src/internal/stdio_impl.h}: a @code{get} callback
+yields the next input byte or @code{EOF}, and an @code{unget} callback pushes
+one byte back.  The scanner keeps its own small hold stack on top of that
+contract, so a conversion never has to read far ahead of the longest prefix
+it accepts.  Only the @samp{C} locale exists in this library; all input is
+treated as bytes, and the wide conversions decode UTF-8
+(@pxref{Scanf Wide Forms}).
+
+All six functions are implemented; none of them is a stub.  Their behavior is
+exercised by the test programs in @file{tests/c/libc/scanf} and
+@file{tests/c/libc/w5_scanf}, whose expected outputs were verified against a
+host C library.
+
+@menu
+* Formatted Input Functions::            The six entry points.
+* Scanf Format String::                  Whitespace, literal characters, conversions.
+* Scanf Conversion Specifiers::          Complete list of conversions and length modifiers.
+* Scanf Integer Conversions::            @code{%d} @code{%i} @code{%u} @code{%o} @code{%x} @code{%b}.
+* Scanf Floating Conversions::           @code{%f} @code{%e} @code{%g} @code{%a} and friends.
+* Scanf String and Character Conversions::  @code{%s} and @code{%c}.
+* Scanf Scanning Sets::                  The @code{%[} conversion.
+* Scanf Pointer and Count Conversions::  @code{%p} and @code{%n}.
+* Scanf Field Width and Suppression::    Field widths and @code{*}.
+* Scanf Whitespace Handling::            What skips white space and what does not.
+* Scanf Return Values::                  Counts, matching and input failures.
+* Scanf Input Pushback::                 How much input can be left unread.
+* Scanf Wide Forms::                     @code{swscanf} and the wide forms.
+@end menu
+
+@node Formatted Input Functions
+@subsection Formatted Input Functions
+
+@cindex @code{fscanf}
+@cindex @code{scanf}
+@cindex @code{sscanf}
+@cindex @code{vfscanf}
+@cindex @code{vscanf}
+@cindex @code{vsscanf}
+The three plain functions read from a stream or a string; the three
+@code{v}-functions take a @code{va_list} and are the primitives the others
+wrap.  All six are defined in @file{libc/src/scanf/scanf.c}:
+
+@smallexample
+int fscanf(FILE *restrict stream, const char *restrict format, ...);
+int scanf(const char *restrict format, ...);
+int sscanf(const char *restrict s, const char *restrict format, ...);
+int vfscanf(FILE *restrict stream, const char *restrict format, va_list arg);
+int vscanf(const char *restrict format, va_list arg);
+int vsscanf(const char *restrict s, const char *restrict format, va_list arg);
+@end smallexample
+
+@table @code
+@item fscanf (@var{stream}, @var{format}, @dots{})
+Reads from the input stream @var{stream} through the stream's own buffer
+(@pxref{Streams and Files}).
+
+@item scanf (@var{format}, @dots{})
+Reads from standard input; it calls @code{vfscanf} with @code{stdin}
+(@file{libc/src/scanf/scanf.c}).
+
+@item sscanf (@var{s}, @var{format}, @dots{})
+Reads from the null-terminated string @var{s}.  The terminating null byte of
+the string acts as end of file: the scanner's string source reports @code{EOF}
+when it reaches it, so the input is never read past the string.
+
+@item vfscanf (@var{stream}, @var{format}, @var{ap})
+@itemx vsscanf (@var{s}, @var{format}, @var{ap})
+The @code{va_list} forms of @code{fscanf} and @code{sscanf}.
+
+@item vscanf (@var{format}, @var{ap})
+Reads from standard input with a @code{va_list} argument pointer.
+@end table
+
+Each conversion consumes one pointer argument from the list, in the order the
+conversions appear in @var{format}; the argument must be a pointer to the
+type named by the conversion and its length modifier
+(@pxref{Scanf Conversion Specifiers}).  All functions return the number of
+assignments made, or @code{EOF} on an input failure before the first
+assignment (@pxref{Scanf Return Values}).
+
+@cindex @code{EOF}
+@cindex @code{stdin}
+@cindex @code{FILE}
+@cindex @code{va_list}
+The declarations use the following types and macros from @code{<stdio.h>} and
+@code{<stdarg.h>}:
+
+@table @code
+@item FILE
+The opaque stream type (@file{include/stdio.h}).
+
+@item stdin
+The standard input stream, declared as @code{extern FILE *stdin}.
+
+@item EOF
+The end-of-file value, @code{(-1)} (@file{include/stdio.h}); it is also the
+return value that reports an input failure.
+
+@item va_list
+The argument-list type of @code{<stdarg.h>} used by the @code{v}-functions.
+@end table
+
+@node Scanf Format String
+@subsection Scanf Format String
+
+@cindex @code{scanf} format string
+@cindex format string, @code{scanf}
+The format string is a sequence of @dfn{directives} of three kinds:
+
+@itemize @bullet
+@item
+White space in the format matches any amount of white space in the input,
+including none (@pxref{Scanf Whitespace Handling}).
+
+@item
+Any other ordinary character (including @code{%} written as @code{%%}) must
+match the next input byte exactly.  A mismatch is a matching failure and
+leaves the offending input byte unread; end of file at this point is an input
+failure (@pxref{Scanf Return Values}).
+
+@item
+A conversion begins with @code{%}, followed by an optional assignment
+suppression flag @code{*}, an optional decimal field width, an optional length
+modifier, and a conversion specifier (@pxref{Scanf Conversion Specifiers}).
+@end itemize
+
+The format is processed left to right and stops at its terminating null byte.
+Scanning also stops, without a diagnostic, at a conversion the scanner does
+not recognize: the return value is the number of assignments made so far, and
+the rest of the format is ignored.  This is what happens, for example, to the
+C23 @code{w@var{N}} and @code{wf@var{N}} length modifiers, which are not
+supported (@pxref{Scanf Conversion Specifiers}).
+
+@node Scanf Conversion Specifiers
+@subsection Scanf Conversion Specifiers
+
+@cindex @code{scanf} conversion specifiers
+@cindex conversion specifiers, @code{scanf}
+The conversion specifier determines the form of the input item and the type
+of the receiving argument.  The complete set implemented by
+@file{libc/src/scanf/scanf.c} is:
+
+@multitable @columnfractions 0.14 0.36 0.50
+@headitem Specifier @tab Input item @tab Receiving argument
+@item @code{%d} @tab decimal integer, optionally signed @tab @code{int *} (per length modifier)
+@item @code{%i} @tab integer with @code{0x}, @code{0b} and @code{0} base prefixes @tab @code{int *}
+@item @code{%u} @tab decimal integer, optionally signed @tab @code{unsigned int *}
+@item @code{%o} @tab octal integer @tab @code{unsigned int *}
+@item @code{%x}, @code{%X} @tab hexadecimal integer, @code{0x} prefix allowed @tab @code{unsigned int *}
+@item @code{%b}, @code{%B} @tab binary integer (C23), @code{0b} prefix allowed @tab @code{unsigned int *}
+@item @code{%f} @code{%e} @code{%g} @code{%a} and uppercase forms @tab floating number @tab @code{float *}
+@item @code{%s} @tab non-white-space characters @tab @code{char []}
+@item @code{%[}@var{set}@code{]} @tab characters from a scanning set @tab @code{char []}
+@item @code{%c} @tab characters, white space included @tab @code{char []}
+@item @code{%p} @tab pointer value @tab @code{void **}
+@item @code{%n} @tab nothing; stores the count of bytes read so far @tab @code{int *}
+@end multitable
+
+The uppercase and lowercase forms of the floating conversions are exactly
+equivalent, as are @code{%x} and @code{%X}; the implementation treats them as
+the same conversion (@file{libc/src/scanf/scanf.c}).  @code{%b} and
+@code{%B} are the C23 binary conversions and behave identically.
+
+The length modifiers select the receiving type:
+
+@multitable @columnfractions 0.12 0.44 0.44
+@headitem Modifier @tab Integer conversions @tab Floating conversions
+@item @code{hh} @tab @code{signed char *} / @code{unsigned char *} @tab (treated as @code{float *})
+@item @code{h} @tab @code{short *} / @code{unsigned short *} @tab (treated as @code{float *})
+@item none @tab @code{int *} / @code{unsigned int *} @tab @code{float *}
+@item @code{l} @tab @code{long *} / @code{unsigned long *} @tab @code{double *}
+@item @code{ll} @tab @code{long long *} / @code{unsigned long long *} @tab (treated as @code{long long})
+@item @code{j} @tab @code{intmax_t *} / @code{uintmax_t *} @tab (treated as @code{long long})
+@item @code{z} @tab @code{size_t *} for unsigned conversions @tab (treated as @code{long long})
+@item @code{t} @tab @code{ptrdiff_t *} for signed conversions @tab (treated as @code{long long})
+@item @code{L} @tab treated as @code{long long} @tab @code{long double *}
+@end multitable
+
+With @code{%s}, @code{%c} and @code{%[}, the @code{l} modifier selects the
+wide forms @code{%ls}, @code{%lc} and @code{%l[}, which take
+@code{wchar_t *} arguments (@pxref{Scanf Wide Forms}).  A length modifier
+that is not meaningful for the conversion is accepted and ignored; for
+floating conversions any modifier except @code{l} and @code{L} leaves the
+argument type at @code{float *} (@file{libc/src/scanf/scanf.c}).
+
+The C23 length modifiers @code{w@var{N}} and @code{wf@var{N}} (for example
+@code{%w32d}) are @emph{not} supported.  The scanner does not recognize
+@code{w} as a length modifier, so the conversion is unknown to it and
+processing of the format stops there (@file{libc/src/scanf/scanf.c}).
+
+@node Scanf Integer Conversions
+@subsection Scanf Integer Conversions
+
+@cindex integer conversions, @code{scanf}
+@cindex @code{%d}
+@cindex @code{%i}
+@cindex @code{%b}
+The integer conversions @code{%d}, @code{%i}, @code{%u}, @code{%o},
+@code{%b}, @code{%B}, @code{%x} and @code{%X} skip leading white space, then
+accept an optional @code{+} or @code{-} sign, then one or more digits in the
+conversion's base:
+
+@multitable @columnfractions 0.14 0.86
+@headitem Conversion @tab Base
+@item @code{%d}, @code{%u} @tab 10
+@item @code{%o} @tab 8
+@item @code{%x}, @code{%X} @tab 16; a @code{0x} or @code{0X} prefix is accepted
+@item @code{%b}, @code{%B} @tab 2; a @code{0b} or @code{0B} prefix is accepted
+@item @code{%i} @tab determined by the prefix: @code{0x}/@code{0X} hexadecimal, @code{0b}/@code{0B} binary (C23), a leading @code{0} followed by an octal digit octal, otherwise decimal
+@end multitable
+
+A field width, if present, limits the number of characters consumed
+(@pxref{Scanf Field Width and Suppression}); the sign and a consumed
+@code{0x}/@code{0b} prefix count toward it.  A prefix is consumed only when a
+valid digit follows it, so the input @code{0x} alone converts as the value 0
+and leaves @code{x} unread (@file{tests/c/libc/w5_scanf/t03_i_bases.c},
+@file{tests/c/libc/w5_scanf/t07_uox.c}).  A sign with no digits after it is a
+matching failure; the sign itself is consumed.
+
+The value is accumulated in an @code{unsigned long long}.  If the digit
+sequence overflows that accumulator, the value saturates at
+@code{ULLONG_MAX}, as @code{strtoul} would; the value is then converted to
+the receiving type, and a value that the receiving type cannot represent
+wraps modulo @math{2^N} (for example @code{%hhu} stores @code{44} for the
+input @code{300}).  There is no @code{ERANGE} indication: none of the
+@code{scanf} functions sets @code{errno} (@file{libc/src/scanf/scanf.c}).
+@file{tests/c/libc/w5_scanf/t08_len_mods.c} and
+@file{tests/c/libc/w5_scanf/t25_int_limits.c} pin these conversions down.
+
+@node Scanf Floating Conversions
+@subsection Scanf Floating Conversions
+
+@cindex floating conversions, @code{scanf}
+@cindex @code{%f}
+@cindex @code{%a}
+The conversions @code{%a}, @code{%A}, @code{%e}, @code{%E}, @code{%f},
+@code{%F}, @code{%g} and @code{%G} are all implemented by the same code and
+accept the same input: the subject-sequence grammar of @code{strtod}
+(@pxref{Numeric Conversion Functions}).  After optional white space and an
+optional sign, the input item is one of:
+
+@itemize @bullet
+@item
+@code{inf} or @code{infinity}, case-insensitive; the shortest form
+@code{inf} is enough, and any characters after @code{infinity} that do not
+extend it are left unread.
+
+@item
+@code{nan}, case-insensitive, optionally followed by
+@code{(@var{n-char-sequence})} where the characters between the parentheses
+are letters, digits or underscore, at most 24 of them.  If the parenthesis
+part is not closed it is left unread.  The value stored is a quiet NaN; a
+leading @code{-} negates it.
+
+@item
+A decimal literal: digits with an optional period, and an optional exponent
+@code{e} or @code{E} with an optional sign and digits.
+
+@item
+A hexadecimal literal: @code{0x} or @code{0X}, hexadecimal digits with an
+optional period, and an optional binary exponent @code{p} or @code{P} with an
+optional sign and digits.  The binary exponent is optional; @code{0x1}
+converts as 1.0.
+@end itemize
+
+The longest valid prefix of the field is converted; characters collected into
+the field that the final parse does not use --- for example the trailing
+@code{e} of the input @code{1e} at end of file --- are discarded rather than
+left unread (@file{libc/src/scanf/scanf.c}).  If no digits at all are
+present, the conversion is a matching failure and the whole field, sign
+included, is pushed back.
+
+The value is computed in @code{long double} (x87 80-bit): the decimal
+mantissa is kept exactly in a 64-bit integer for up to 19 digits, further
+digits are folded in with a sticky bit, and the power-of-ten scaling is done
+in steps of at most 27 digits, so short decimal literals are converted with
+at most one rounding on the way to @code{double}.  Hexadecimal literals are
+exact power-of-two scalings for up to 16 hexadecimal digits.  Fields longer
+than that can differ from a correctly rounded conversion by a small amount;
+the implementation does not call @code{strtod} but parses the field itself
+(@file{libc/src/scanf/scanf.c}).  Out-of-range results become @code{inf}
+or zero without an @code{ERANGE} indication.
+
+@node Scanf String and Character Conversions
+@subsection Scanf String and Character Conversions
+
+@cindex string conversions, @code{scanf}
+@cindex @code{%s}
+@cindex @code{%c}
+@table @code
+@item %s
+Skips leading white space, then reads characters until white space, end of
+file or the field width.  A terminating null byte is appended.  Without a
+field width the field is unbounded, so the receiving buffer must be large
+enough, as in C generally.
+
+@item %c
+Reads exactly the number of characters given by the field width (one by
+default), without skipping white space and without appending a null byte.
+White space is a character like any other.  If end of file is reached before
+any character is read, the conversion is an input failure; if it is reached
+after at least one character, the partial field is stored and the conversion
+@emph{succeeds}, where C23 requires exactly @var{width} characters.
+@end table
+
+Both conversions take a @code{char *} argument; with the @code{l} modifier
+they become the wide forms @code{%ls} and @code{%lc}
+(@pxref{Scanf Wide Forms}).  Suppressed conversions still consume the
+field from the input (@pxref{Scanf Field Width and Suppression}).
+
+@node Scanf Scanning Sets
+@subsection Scanf Scanning Sets
+
+@cindex scanning sets, @code{scanf}
+@cindex @code{%[}
+The @code{%[} conversion matches the longest sequence of characters that
+appear in a @dfn{scanning set} written between @code{[} and @code{]} and
+stores it with a terminating null byte.  The set is interpreted byte by
+byte:
+
+@itemize @bullet
+@item
+A @code{^} immediately after @code{[} negates the set: the conversion matches
+characters @emph{not} in the set, and stops at end of file as well.
+
+@item
+A @code{]} immediately after @code{[} (or after @code{[^}) is a member of the
+set, not its end; @code{%[]]} matches @code{]}.
+
+@item
+A @code{-} between two characters @var{lo}@code{-}@var{hi} with
+@code{@var{lo} <= @var{hi}} adds the whole byte range.  A @code{-} that is
+the first or last character of the set, or that does not form an increasing
+range (as in @code{z-a}), is a literal member.
+
+@item
+A @code{^} that is not the first character is a literal member.
+@end itemize
+
+The conversion stops at the first character outside the set (inside it, for a
+negated set), at end of file, or after @var{width} characters.  If no
+character at all was matched, end of file makes the conversion an input
+failure and anything else a matching failure.  The set is a byte set: with
+the wide form @code{%l[}, a wide character is a member only if its scalar
+value is below 256 and its byte is in the set
+(@file{libc/src/scanf/scanf.c}).  The tests
+@file{tests/c/libc/scanf/sscan_bracket.c} and
+@file{tests/c/libc/w5_scanf/t19_bracket_basic.c} through
+@file{t21_bracket_edge.c} cover the set syntax.
+
+@node Scanf Pointer and Count Conversions
+@subsection Scanf Pointer and Count Conversions
+
+@cindex pointer conversion
+@cindex count of characters read
+@table @code
+@item %p
+Matches a pointer value in one of two forms: the exact text @code{(nil)},
+which stores a null pointer, or a hexadecimal integer, which is converted to
+@code{unsigned long long} and then to @code{void *}.  The hexadecimal form
+may carry a sign and a @code{0x} or @code{0X} prefix, and leading white space
+is skipped before it; the @code{(nil)} form must start at the current input
+position.  The accepted forms are exactly the ones this implementation's
+@code{printf} writes for @code{%p} --- @code{(nil)} for a null pointer and
+@code{0x}@var{digits} otherwise (@file{libc/src/printf/core.c}) --- so
+@code{%p} output round-trips through @code{%p} input, which is what the tests
+@file{tests/c/libc/scanf/sscan_ptr.c} and
+@file{tests/c/libc/w5_scanf/t26_ptr.c} check.
+
+@item %n
+Stores the number of bytes read from the input so far, as an @code{int} (per
+length modifier), into the argument.  Nothing is consumed from the input, and
+the assignment is not counted in the return value.  The count includes every byte the call has obtained from
+the input, whether matched by a conversion, a white-space directive or a
+literal character, minus the bytes that were pushed back.  Processing of the
+format stops after a @code{%n} directive: directives that follow it are not
+processed, and the call returns the number of assignments made before it
+(@file{libc/src/scanf/scanf.c}).  The tests @file{tests/c/libc/scanf/sscan_n.c}
+and @file{tests/c/libc/w5_scanf/t15_n_conv.c} document the exact counts.
+@end table
+
+@node Scanf Field Width and Suppression
+@subsection Scanf Field Width and Suppression
+
+@cindex field width, @code{scanf}
+@cindex assignment suppression
+An optional decimal field width between @code{%} and the length modifier
+limits the number of characters the conversion consumes from the input.
+White space skipped before a conversion does not count toward the width;
+characters consumed by the conversion itself --- including a sign and a
+@code{0x} or @code{0b} prefix --- do.  A width of zero is treated as if no
+width were given.
+
+The flag @code{*} between @code{%} and the width suppresses the assignment:
+the field is converted and consumed as usual, but no argument is taken from
+the argument list and the conversion is not counted in the return value.
+Suppressed conversions still fail the scan on a matching failure, and they
+still stop the scan on an input failure (@file{libc/src/scanf/scanf.c}).
+
+@node Scanf Whitespace Handling
+@subsection Scanf Whitespace Handling
+
+@cindex white space, @code{scanf}
+@cindex whitespace directive
+White space in the format --- the characters space, tab, newline, vertical
+tab, form feed and carriage return --- matches any amount of white space in
+the input, including none, and never fails.  A trailing white-space directive
+therefore does not wait for a character that proves the input ended.
+
+Apart from the directive itself, the conversions @code{%d}, @code{%i},
+@code{%u}, @code{%o}, @code{%x}, @code{%X}, @code{%b}, the floating
+conversions and the hexadecimal form of @code{%p} skip leading white space;
+the field width does not count skipped white space
+(@pxref{Scanf Field Width and Suppression}).  The conversions @code{%c},
+@code{%[} and the @code{(nil)} form of @code{%p} do @emph{not} skip white
+space, and @code{%n} consumes nothing at all.
+
+@node Scanf Return Values
+@subsection Scanf Return Values
+
+@cindex return value, @code{scanf}
+@cindex matching failure
+@cindex input failure
+The functions return:
+
+@itemize @bullet
+@item
+the number of assignments made --- suppressed conversions and @code{%n} are
+not counted --- when the format is processed to its end or stopped by an
+unknown conversion or by @code{%n};
+
+@item
+@code{EOF} when an input failure occurs before the first assignment: end of
+file (or a read error) where input was required, including input that
+consists only of white space ahead of a conversion that skips it;
+
+@item
+a matching failure stops the scan and returns the number of assignments made
+so far, which is @code{0} if the very first conversion failed.  The first
+offending input character is left unread, so a later call can continue after
+it (@file{tests/fscanf_failures.c}).
+@end itemize
+
+One deviation is visible in the middle of a format: when end of file is
+reached while a literal character or @code{%%} is being matched, the call
+returns @code{EOF} even though assignments have already been made; the
+assignments are not reflected in the return value in that case
+(@file{libc/src/scanf/scanf.c}).
+
+@node Scanf Input Pushback
+@subsection Scanf Input Pushback
+
+@cindex pushback, @code{scanf}
+@cindex unread input
+The scanner never consumes a character it cannot use: the byte that
+terminates a conversion, a literal mismatch, and --- on a matching failure ---
+the whole abandoned field are pushed back and remain in the input.  The
+internal hold stack holds up to 32 bytes (@code{MAXBACK},
+@file{libc/src/scanf/scanf.c}); when the call ends, everything still held is
+returned to the input.  For @code{sscanf} and @code{vsscanf} this is a
+pointer move and is unlimited; for the stream functions it goes through
+@code{ungetc}, whose pushback buffer holds 8 bytes
+(@file{libc/src/internal/stdio_impl.h}), so a matching failure that abandons
+a field longer than that loses the characters beyond the last eight.
+
+@node Scanf Wide Forms
+@subsection Scanf Wide Forms
+
+@cindex @code{swscanf}
+@cindex @code{vswscanf}
+@cindex wide scanf
+@cindex UTF-8 decoding, @code{scanf}
+The wide string functions @code{swscanf} and @code{vswscanf} scan a
+@code{wchar_t *} string.  They are defined in @file{libc/src/scanf/scanf.c}
+itself; the remaining wide entry points @code{fwscanf}, @code{vfwscanf},
+@code{wscanf} and @code{vwscanf} are defined in
+@file{libc/src/wchar/wscanf.c}, which translates the wide format to a narrow
+one and feeds the same core (@file{libc/src/wchar/wfmt.h}).  All of them
+share the scanning core of this chapter and differ only in the input source
+and the encoding of the input:
+
+@itemize @bullet
+@item
+The input is decoded from UTF-8 one character at a time; an invalid UTF-8
+sequence decodes to the value of its first byte, taken as a wide character,
+and scanning continues after it.  White space and set membership are
+determined on wide characters.
+
+@item
+@code{%ls}, @code{%lc} and @code{%l[} in the narrow functions read wide
+characters from the byte input the same way and take @code{wchar_t *}
+arguments.  @code{%ls} and @code{%l[} store at most 511 wide characters plus
+a terminating null; @code{%lc} reads exactly @var{width} wide characters
+(one by default) without appending a null.
+
+@item
+The wide functions store through the same length modifiers as the narrow
+ones; @code{l} in @code{%ls}/@code{%lc}/@code{%l[} selects the wide argument
+type instead of a wider integer.
+@end itemize

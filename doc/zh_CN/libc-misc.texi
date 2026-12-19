@@ -1,0 +1,267 @@
+@c doc/libc-misc.texi -- DOC-LIBC-MISC
+@node Type-Generic Bit and Checked Arithmetic Headers
+@section 泛型位运算与检查算术头文件
+@cindex 泛型数学
+@cindex 位与字节实用工具
+@cindex 检查整数算术
+@cindex 可选特性头文件
+
+C 库还通过 @code{<tgmath.h>} 的泛型数学宏、@code{<stdbit.h>} 的位与字节
+实用工具以及 @code{<stdckdint.h>} 的检查算术宏补全了它的 C23 算术覆盖。复数
+算术头文件 @code{<complex.h>} 也一并提供（@pxref{Complex Arithmetic Header}）。
+另外两个可选特性头文件 @code{<threads.h>} 和 @code{<stdatomic.h>} 也已作为
+真实实现提供（@pxref{Optional Feature Headers}）。
+
+@menu
+* The Type-Generic Math Header::
+* The Bit and Byte Utilities Header::
+* Checked Integer Arithmetic Header::
+* Complex Arithmetic Header::
+* Optional Feature Headers::
+@end menu
+
+@node The Type-Generic Math Header
+@subsection 泛型数学头文件
+@cindex 泛型数学
+
+头文件 @code{<tgmath.h>} 为 @code{<math.h>} 的实浮点函数声明泛型宏；包含它
+也会包含 @code{<math.h>}（@file{include/tgmath.h}）。每个宏都具有某个
+@code{<math.h>} 函数的名字，并展开为对类型与实参相匹配的变体的调用，因此
+@code{sqrt} 展开为对 @code{sqrtf}、@code{sqrt} 或 @code{sqrtl} 的调用。该
+选择用 @code{_Generic} 基于实参的公共类型实现。@code{_Generic} 选择的控制
+表达式不求值，因此每个实参都恰好在调用本身处求值一次。
+
+由于宏与同名的 @code{<math.h>} 函数共存，宏展开内部的函数指名符受到通常的
+``蓝漆''（blue paint）规则保护：宏名字不会在它自己的展开内再次被替换，因此
+内部的 @code{sin} 指名 @code{<math.h>} 函数。
+
+具有实浮点类型的实参选择其自身类型的变体；整数实参算作 @code{double}
+（C23 7.27p3，如头文件的实现说明所引用）。对于两个或更多实参数，宏先把每个
+实参映射到它的代表类型 --- @code{float}、@code{long double}，其余情况为
+@code{double} --- 然后取各代表类型的公共类型。在合并之前先映射到代表类型，
+避免了对原始实参执行常用算术转换，那会让 @code{float} 实参吞掉 @code{double}
+实参：@code{hypot(1, 2.0f)} 选择 @code{hypot}，而不是 @code{hypotf}。
+
+@smallexample
+sin(1)              /* double sin: an integer argument counts as double */
+sqrt(2u)            /* double sqrt */
+hypot(1.0f, 2.0f)   /* float hypotf */
+hypot(1.0f, 2.0)    /* double hypot */
+hypot(1, 2.0f)      /* double hypot */
+ldexp(1.5f, 4)      /* float ldexpf: the int exponent does not participate */
+@end smallexample
+
+这些宏覆盖以下 @code{<math.h>} 函数：
+
+@itemize @bullet
+@item
+三角函数：@code{acos}、@code{asin}、@code{atan}、@code{atan2}、
+@code{cos}、@code{sin}、@code{tan}。
+@item
+双曲函数：@code{acosh}、@code{asinh}、@code{atanh}、@code{cosh}、
+@code{sinh}、@code{tanh}。
+@item
+指数与对数：@code{exp}、@code{exp2}、@code{expm1}、
+@code{log}、@code{log10}、@code{log1p}、@code{log2}。
+@item
+幂与绝对值：@code{pow}、@code{sqrt}、@code{cbrt}、
+@code{fabs}、@code{hypot}。
+@item
+最近整数：@code{ceil}、@code{floor}、@code{round}、
+@code{roundeven}、@code{nearbyint}、@code{rint}、@code{trunc}。
+@item
+余数、数值操作与最大/最小：@code{fmod}、
+@code{remainder}、@code{fdim}、@code{fmax}、@code{fmin}、
+@code{fmaximum}、@code{fminimum}、@code{copysign}、@code{nextafter}。
+@item
+融合乘加：@code{fma}，它接受三个实参数。
+@item
+混合实数/整数签名的：@code{ldexp} 和 @code{frexp}，其泛型类型是浮点
+实参的类型。
+@end itemize
+
+返回整数结果的函数，如 @code{lrint}、
+@code{lround} 或 @code{ilogb}，不是泛型的，仍是普通的 @code{<math.h>} 函数。
+为 @code{<complex.h>} 的复数函数提供了复数映射：当实参是复数类型时，宏分派
+到带匹配后缀的相应 @code{c} 函数（@file{include/tgmath.h}）。底层的实函数
+记录在 @ref{Mathematics Exponential and Power Functions} 和
+@ref{Mathematics Trigonometric Hyperbolic and Special Functions} 中，复数
+函数记录在 @ref{Complex Arithmetic Header} 中。
+
+@node The Bit and Byte Utilities Header
+@subsection 位与字节实用工具头文件
+@cindex 位实用工具
+@cindex 字节序
+
+@code{<stdbit.h>} 将 @code{__STDC_VERSION_STDBIT_H__} 定义为
+@code{202311L} 并提供 C23 位与字节实用工具（@file{include/stdbit.h}）。
+
+三个宏报告执行环境的字节序：
+@code{__STDC_ENDIAN_LITTLE__}、@code{__STDC_ENDIAN_BIG__} 和
+@code{__STDC_ENDIAN_NATIVE__}。它们展开为互不相等的整数常量表达式；其值由
+实现定义。@code{__STDC_ENDIAN_NATIVE__} 依据执行环境的字节序等于
+@code{__STDC_ENDIAN_LITTLE__} 或 @code{__STDC_ENDIAN_BIG__}；在唯一受支持的
+目标平台 x86_64 Linux 上，它等于 @code{__STDC_ENDIAN_LITTLE__}。
+
+@smallexample
+#if __STDC_ENDIAN_NATIVE__ == __STDC_ENDIAN_LITTLE__
+    /* little-endian fast path */
+#endif
+@end smallexample
+
+所有位工具函数都遵循同一个模式：对于下文中的每个家族，头文件声明五个
+函数，每个无符号宽度一个 --- 后缀 @code{_uc} 对应 @code{unsigned char}、
+@code{_us} 对应 @code{unsigned short}、@code{_ui} 对应 @code{unsigned int}、
+@code{_ul} 对应 @code{unsigned long}、@code{_ull} 对应
+@code{unsigned long long} --- 以及一个不带后缀的同名泛型宏。该宏按实参的
+@code{sizeof} 分派，这对给定宽度的每个无符号整型都有效；@code{sizeof} 不会
+求值其操作数，且被选中的分支只调用一次函数，因此实参恰好求值一次。
+
+@table @code
+@item stdc_leading_zeros (@var{value})
+最高有效 1 位之上的 0 位的数目；当最高有效位被置位时为 0。
+@item stdc_leading_ones (@var{value})
+@var{value} 顶部的 1 位的数目。
+@item stdc_trailing_zeros (@var{value})
+最低有效 1 位之下的 0 位的数目；当 @var{value} 为 0 时为该类型的宽度。
+@item stdc_trailing_ones (@var{value})
+@var{value} 底部的 1 位的数目。
+@item stdc_first_leading_zero (@var{value})
+最高有效 0 位的位置，从最高有效位起以 1 计数；没有时为 0。
+@item stdc_first_leading_one (@var{value})
+最高有效 1 位的位置，以 1 计数；@var{value} 为 0 时为 0。
+@item stdc_first_trailing_zero (@var{value})
+最低有效 0 位的位置，从最低有效位起以 1 计数；没有时为 0。
+@item stdc_first_trailing_one (@var{value})
+最低有效 1 位的位置，以 1 计数；@var{value} 为 0 时为 0。
+@item stdc_count_ones (@var{value})
+1 位的数目。
+@item stdc_count_zeros (@var{value})
+0 位的数目。
+@item stdc_has_single_bit (@var{value})
+为真（以 @code{bool} 表示），当且仅当 @var{value} 是 2 的幂。
+@item stdc_bit_width (@var{value})
+表示 @var{value} 所需的位数：最高置位位的位置加一；@var{value} 为 0 时为 0。
+@item stdc_bit_floor (@var{value})
+不大于 @var{value} 的最大的 2 的幂；@var{value} 为 0 时为 0。结果的类型与
+@var{value} 相同。
+@item stdc_bit_ceil (@var{value})
+不小于 @var{value} 的最小的 2 的幂；@var{value} 为 0 或 1 时为 1。结果的类型
+与 @var{value} 相同；当下一个 2 的幂在该类型中不可表示时，结果为 0。
+@end table
+
+除 @code{stdc_has_single_bit}、@code{stdc_bit_floor}
+和 @code{stdc_bit_ceil} 之外，所有函数都返回 @code{unsigned int}。
+
+@smallexample
+stdc_leading_zeros((unsigned char)0xf0)   /* 0 */
+stdc_leading_ones((unsigned char)0xf0)    /* 4 */
+stdc_trailing_zeros(0xf000u)              /* 12 */
+stdc_count_ones(0xf0u)                    /* 4 */
+stdc_bit_width(255u)                      /* 8 */
+stdc_bit_floor(0x1234u)                   /* 4096 */
+stdc_bit_ceil(0x7fu)                      /* 128 */
+stdc_bit_ceil(0x80000001u)                /* 0: 2^32 does not fit in unsigned int */
+@end smallexample
+
+这些函数实现为编译进库的外部函数
+（@file{libc/src/stdbit/stdbit.c}）。它们是朴素的按位循环，之所以选择它们
+而不是编译器的 @code{__builtin_clz} 家族，是因为这些内建函数对 0 有未定义
+行为（例如 @code{__builtin_clz(0)}）。每个辅助函数接收零扩展到
+@code{unsigned long long} 的值以及声明的宽度，因此宽度之上的位位置始终
+为 0。
+
+@node Checked Integer Arithmetic Header
+@subsection 检查整数算术头文件
+@cindex 检查整数算术
+@cindex 整数上溢
+
+@code{<stdckdint.h>} 将 @code{__STDC_VERSION_STDCKDINT_H__} 定义为
+@code{202311L}，并声明 C23 第 7.20 条的三个检查算术宏
+（@file{include/stdckdint.h}）。按照 C23 第 7.20p1 条，该头文件还包含
+@code{<stdint.h>}；该包含用 @code{__has_include} 保护，使得在
+@code{<stdint.h>} 不可用之处该头文件仍能编译，因为宏本身不需要任何类型。
+
+@table @code
+@item ckd_add (@var{result}, @var{a}, @var{b})
+计算 @var{a} 与 @var{b} 的数学和。
+@item ckd_sub (@var{result}, @var{a}, @var{b})
+计算 @var{a} 与 @var{b} 的数学差。
+@item ckd_mul (@var{result}, @var{a}, @var{b})
+计算 @var{a} 与 @var{b} 的数学积。
+@end table
+
+每个宏把运算的数学结果转换到
+@code{*@var{result}} 的类型后存入 @code{*@var{result}}，当存入的值恰好表示
+数学结果时返回 @code{false}。否则返回 @code{true}，此时 @code{*@var{result}}
+保存的是数学结果回绕到其类型宽度后的值。@var{a}、@var{b} 和
+@code{*@var{result}} 的类型应为除普通 @code{char}、@code{bool}、位精确整型
+或枚举类型之外的整型。
+
+每个宏对每个实参恰好求值一次，并一一映射到
+@code{__builtin_add_overflow}、@code{__builtin_sub_overflow} 或
+@code{__builtin_mul_overflow}，后者对任何整型都具有恰好这些语义
+（@file{docs/builtins.md}）。
+
+@smallexample
+#include <stdint.h>
+#include <stdckdint.h>
+
+ckd_add(&r, 2, 3)            /* r = 5, returns 0 */
+ckd_add(&r, INT32_MAX, 1)    /* r = -2147483648, returns 1 */
+ckd_add(&rl, INT32_MAX, 1)   /* rl = 2147483648, returns 0 */
+ckd_add(&u, UINT32_MAX, 1u)  /* u = 0, returns 1 */
+ckd_add(&r8, 100, 100)       /* r8 = -56, returns 1 */
+ckd_add(&ru8, 250, 10)       /* ru8 = 4, returns 1 */
+ckd_mul(&r64, -3, 5u)        /* r64 = -15, returns 0 */
+@end smallexample
+
+@node Complex Arithmetic Header
+@subsection 复数算术头文件
+@cindex 复数算术
+@cindex complex.h
+
+头文件 @code{<complex.h>} 将 @code{__STDC_VERSION_COMPLEX_H__}
+定义为 @code{202311L} 并提供 C23 复数算术设施
+（@file{include/complex.h}、@file{libc/src/complex/}）。它定义宏
+@code{_Complex_I}（一个类型为 @code{float _Complex}、值为虚数单位的表达式，
+由 @code{__builtin_complex} 构造）和 @code{I}，后者展开为
+@code{_Complex_I}。构造宏 @code{CMPLX}、
+@code{CMPLXF} 和 @code{CMPLXL} 展开为 @code{__builtin_complex}，使得复数值
+恰好由其实部和虚部构造，即使在常量折叠之下也是如此。
+
+这些函数实现在 @file{libc/src/complex/} 中，并在编译器自身上自用
+（dogfood）。对于家族 @code{cabs}、@code{cacos}、
+@code{cacosh}、@code{carg}、@code{casin}、@code{casinh}、@code{catan}、
+@code{catanh}、@code{ccos}、@code{ccosh}、@code{cexp}、@code{cimag}、
+@code{clog}、@code{conj}、@code{cpow}、@code{cproj}、@code{creal}、
+@code{csin}、@code{csinh}、@code{csqrt}、@code{ctan} 和 @code{ctanh}
+中的每一个，头文件声明三个函数 --- @code{double} 用基本名字，@code{float}
+用带后缀 @code{f}、@code{long double} 用带后缀 @code{l} 的同一名字 --- 且
+全部定义在 @file{libc.a} 中。@code{creal}、@code{cimag}、@code{conj} 和
+@code{cproj} 在求值为纯的情况下也可作为编译器内建函数使用。
+
+复数函数遵循 C23 附录 G 的特殊值规则：在实轴和虚轴上（包括带符号的零、
+无穷大和 NaN），它们返回附录 G.6 要求的结果，零结果的符号按那里的规定保留，
+反函数的分支切割与 glibc 一致。该头文件不定义
+@code{__STDC_IEC_559_COMPLEX__}（或 C23 拼写
+@code{__STDC_IEC_60559_COMPLEX__}）：提供了复数算术，但实现不声称符合
+IEC 60559 复数浮点。
+
+@node Optional Feature Headers
+@subsection 可选特性头文件
+@cindex 可选特性头文件
+
+C23 的两个可选特性头文件在本工具链中是真实的实现，而不是拒绝桩。
+@code{<threads.h>} 提供 C11/C23 线程接口 --- 线程、互斥锁、条件变量、
+一次性初始化和线程局部存储 --- 实现在本 libc 的 POSIX 线程之上
+（@pxref{Threads}）；@code{<stdatomic.h>} 提供 7.17 节的原子类型、
+内存顺序与泛型原子操作（@pxref{Atomic Operations}）。
+
+这两个特性实现之后，编译器不再预定义 @code{__STDC_NO_THREADS__} 或
+@code{__STDC_NO_ATOMICS__}，两个头文件也不会拒绝包含：需要这些特性之一的
+程序可以正常编译运行，而不是被诊断拒绝（@file{include/threads.h}、
+@file{include/stdatomic.h}）。曾经检查拒绝诊断的编译失败测试
+（@file{tests/c/libc/c23/op02_stdatomic_refused.c} 与
+@file{tests/c/libc/c23/op03_threads_refused.c}）已随特性的实现删除；
+这些头文件现在由原子与线程测试套件覆盖。

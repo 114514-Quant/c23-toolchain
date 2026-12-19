@@ -1,0 +1,791 @@
+@c doc/libc-math-explog.texi -- DOC-LIBC-MATH2
+@node Mathematics Exponential and Power Functions
+@section Mathematics Exponential and Power Functions
+
+@cindex exponential functions
+@cindex logarithmic functions
+@cindex power functions
+@cindex math.h header
+
+This section documents the exponential, logarithmic and power functions of
+@code{<math.h>} (C23 sections 7.12.6 and 7.12.7) that are implemented by the
+C library.  All of them are declared in @file{include/math.h} and defined in
+the @file{libc/src/math/trans} directory; each base name is available in
+three floating types, as @code{exp}, @code{expf} and @code{expl}:
+
+@multitable @columnfractions 0.32 0.34 0.34
+@headitem Double @tab Float @tab Long double
+@item @code{exp} @tab @code{expf} @tab @code{expl}
+@item @code{expm1} @tab @code{expm1f} @tab @code{expm1l}
+@item @code{exp2} @tab @code{exp2f} @tab @code{exp2l}
+@item @code{exp10} @tab @code{exp10f} @tab @code{exp10l}
+@item @code{exp2m1} @tab @code{exp2m1f} @tab @code{exp2m1l}
+@item @code{exp10m1} @tab @code{exp10m1f} @tab @code{exp10m1l}
+@item @code{log} @tab @code{logf} @tab @code{logl}
+@item @code{log1p} / @code{logp1} @tab @code{log1pf} / @code{logp1f} @tab @code{log1pl} / @code{logp1l}
+@item @code{log2} @tab @code{log2f} @tab @code{log2l}
+@item @code{log10} @tab @code{log10f} @tab @code{log10l}
+@item @code{log2p1} @tab @code{log2p1f} @tab @code{log2p1l}
+@item @code{log10p1} @tab @code{log10p1f} @tab @code{log10p1l}
+@item @code{pow} @tab @code{powf} @tab @code{powl}
+@item @code{powr} @tab @code{powrf} @tab @code{powrl}
+@item @code{pown} @tab @code{pownf} @tab @code{pownl}
+@item @code{rootn} @tab @code{rootnf} @tab @code{rootnl}
+@item @code{compoundn} @tab @code{compoundnf} @tab @code{compoundnl}
+@item @code{hypot} @tab @code{hypotf} @tab @code{hypotl}
+@item @code{cbrt} @tab @code{cbrtf} @tab @code{cbrtl}
+@item @code{rsqrt} @tab @code{rsqrtf} @tab @code{rsqrtl}
+@end multitable
+
+The C23 additions in this group are @code{exp10}, @code{exp2m1},
+@code{exp10m1}, @code{logp1}, @code{log2p1}, @code{log10p1}, @code{powr},
+@code{pown}, @code{rootn}, @code{compoundn} and @code{rsqrt}; the remaining
+names come from C99.  Error handling follows the model described in
+@ref{Error Handling for Exponential and Logarithmic Functions}; the
+implementation of the @code{float} and @code{long double} variants is
+described in @ref{Float and Long Double Variants of Exponential Functions}.
+
+@menu
+* Error Handling for Exponential and Logarithmic Functions::
+* Float and Long Double Variants of Exponential Functions::
+* Exponential Function exp::
+* expm1::
+* exp2::
+* exp10::
+* log::
+* log1p::
+* log2p1 log10p1::
+* exp2m1 exp10m1::
+* log2::
+* log10::
+* pow::
+* powr::
+* powi::
+* rootn::
+* rsqrt::
+* cbrt::
+* hypot::
+* compoundn::
+@end menu
+
+@node Error Handling for Exponential and Logarithmic Functions
+@subsection Error Handling for Exponential and Logarithmic Functions
+
+@cindex errno, mathematical functions
+@cindex domain error
+@cindex range error
+
+Every function in this section reports errors through both mechanisms
+promised by @code{math_errhandling} in @file{include/math.h}, which is
+defined as @code{(MATH_ERRNO | MATH_ERREXCEPT)}: the floating-point
+exception flags are raised on the x87/SSE hardware, and @code{errno} is
+set.  The shared error helpers are defined in
+@file{libc/src/math/trans/matherr.c}:
+
+@table @code
+@item domain error (@code{__math_invalid})
+The result is a quiet NaN, @code{errno} is set to @code{EDOM} and
+@code{FE_INVALID} is raised.  This is used for @code{log} of a negative
+number, @code{pow} with a negative base and non-integer exponent, and
+similar cases.
+
+@item overflow (@code{__math_oflow})
+The result is @code{HUGE_VAL} (positive or negative infinity, depending on
+the sign argument), @code{errno} is set to @code{ERANGE} and
+@code{FE_OVERFLOW} is raised.
+
+@item underflow (@code{__math_uflow})
+The result is zero, @code{errno} is set to @code{ERANGE} and
+@code{FE_UNDERFLOW} is raised.
+
+@item pole error (@code{__math_divzero})
+The result is a signed infinity, @code{errno} is set to @code{ERANGE} and
+@code{FE_DIVBYZERO} is raised.  This is used for @code{log(0)} and for
+@code{pow(0, negative)}.
+@end table
+
+The helpers raise the hardware exception by evaluating a volatile
+expression (@code{fp_barrier} in @file{libc/src/math/trans/mconf.h}), so the
+flags are correct even when the compiler constant-folds the surrounding
+expression.  Individual functions deviate from this scheme in a few places
+that are visible in the source and are called out in the corresponding
+subsection: @code{expm1} overflow and the @code{log10} pole do not set
+@code{errno}, and results in the subnormal range of the table-based
+functions are produced by a special path that raises @code{FE_UNDERFLOW}
+without setting @code{errno}.
+
+@c Resolved against N3220 7.12.1p6: on underflow, whether errno acquires
+@c ERANGE and whether the "underflow" exception is raised are both
+@c implementation-defined, so the specialcase() path in exp.c/exp2.c/pow.c
+@c (which raises FE_UNDERFLOW via fp_force_eval but never sets errno) is a
+@c permitted implementation choice, not an oversight.  The argument windows
+@c of the specialcase() helpers differ between exp, exp2 and pow, which is
+@c allowed for the same reason.
+
+@node Float and Long Double Variants of Exponential Functions
+@subsection Float and Long Double Variants of Exponential Functions
+
+@cindex float variants of mathematical functions
+@cindex long double variants of mathematical functions
+@cindex precision of the mathematical functions
+
+The @code{double} kernels described in the following subsections are the
+only implementations: every @code{float} variant is defined in
+@file{libc/src/math/trans/float_variants.c} as the @code{double} kernel
+applied to the argument widened to @code{double} and rounded once to
+@code{float}, and every @code{long double} variant is defined in
+@file{libc/src/math/trans/longdouble_variants.c} as the @code{double}
+kernel applied to the argument narrowed to @code{double}, with the result
+widened back to @code{long double}.
+
+This has a direct consequence for accuracy.  The @code{float} variants are
+accurate to about 1 ulp of @code{float}, because the @code{double} kernels
+are accurate to about 1 ulp of @code{double}, which is far below float
+resolution; they return exact values wherever the double result is exactly
+representable in float (for example @code{exp2f(10)} returns exactly
+@code{1024}).  The @code{long double} variants, on the other hand, provide
+@emph{no} accuracy beyond @code{double}: the argument is first narrowed to
+@code{double}, so an @code{expl} argument with more than 53 significant
+mantissa bits loses its low bits before any computation starts, and the
+result is the widened @code{double} result.  Code that needs the extra
+precision of the x87 80-bit @code{long double} format cannot obtain it from
+these functions.
+
+@node Exponential Function exp
+@subsection Exponential Function exp
+
+@cindex exp function
+@cindex natural exponential
+
+@code{exp(@var{x})} returns e raised to the power @var{x}.  It is declared
+in @file{include/math.h} as @code{double exp(double)}, @code{float
+expf(float)} and @code{long double expl(long double)}.
+
+The double kernel is defined in @file{libc/src/math/trans/exp.c} and is the
+table-driven algorithm of the Arm optimized-routines library, taken through
+musl libc (@file{libc/src/math/trans/mconf.h}).  The argument is reduced as
+@code{x = k*ln2/N + r} with @code{N = 128} (@code{EXP_TABLE_BITS} in
+@file{libc/src/math/trans/exp_data.h}); @code{2^(k/N)} is reconstructed
+from a table of 128 scale/tail pairs and @code{exp(r)} is evaluated as a
+degree-5 polynomial.  The comment in @file{libc/src/math/trans/exp.c}
+bounds the worst-case error at less than @code{0.5 + 1.11/N} ulp, about
+0.51 ulp, for the non-FMA path that this toolchain compiles (the compiler
+does not predefine @code{__FP_FAST_FMA}).
+
+Special values:
+
+@table @code
+@item exp(+0) and exp(-0)
+Return @code{+1}.
+@item exp(+inf)
+Returns @code{+inf}.
+@item exp(-inf)
+Returns @code{+0}.
+@item exp(x) for large positive x
+Overflows to @code{+inf} for @var{x} above about 709.78 (the logarithm of
+@code{DBL_MAX}); the overflow helper sets @code{errno} to @code{ERANGE}.
+@item exp(x) for large negative x
+Underflows: results in the subnormal range are produced by a special path
+that raises @code{FE_UNDERFLOW}; results that round to zero set
+@code{errno} to @code{ERANGE} through the underflow helper.  For example
+@code{exp(-746)} returns @code{+0}.
+@end table
+
+@code{exp(NaN)} returns a quiet NaN.  The tests in
+@file{tests/c/libc/math2/exp.c} and @file{tests/c/libc/w5_math2/exp.c}
+check basic values with a tolerance of 1 to 2 ulp and the special values
+bit-exactly.
+
+@node expm1
+@subsection Exponential Minus One Function expm1
+
+@cindex expm1 function
+
+@code{expm1(@var{x})} returns @code{exp(@var{x}) - 1}, computed so that the
+result is accurate even when @code{exp(@var{x})} is close to 1.  It is
+declared in @file{include/math.h} for all three floating types.
+
+The double kernel is defined in @file{libc/src/math/trans/expm1.c} and is
+the FDLIBM algorithm (Sun Microsystems, via FreeBSD and musl): the argument
+is reduced as @code{x = k*ln2 + r} with @code{|r| <= 0.5*ln2}, and
+@code{expm1(r)} is evaluated with a degree-5 rational approximation; the
+scaling back uses separate strategies for small @code{|k|} to avoid
+cancellation.  The source comment bounds the error at less than 1 ulp.
+
+Special values:
+
+@table @code
+@item expm1(+0)
+Returns @code{+0}; @code{expm1(-0)} returns @code{-0}.
+@item expm1(x) with |x| < 2^-54
+Returns @var{x} itself (the exponential is 1 to within the result's
+resolution).
+@item expm1(x) with x < -56*ln2 (about -38.8)
+Returns @code{-1} (the exponential underflows completely).
+@item expm1(x) with x > 709.78 (the overflow threshold)
+Returns @code{+inf}.  Note that this path in
+@file{libc/src/math/trans/expm1.c} multiplies the argument by @code{0x1p1023}
+instead of calling the overflow helper, so the overflow flag is raised but
+@code{errno} is @emph{not} set to @code{ERANGE}, unlike for @code{exp}.
+@item expm1(+inf)
+Returns @code{+inf}.  @code{expm1(-inf)} returns @code{-1}.
+@end table
+
+@code{expm1(NaN)} returns a quiet NaN.  The tests in
+@file{tests/c/libc/math2/expm1.c} use a tolerance of 2 ulp.
+
+@node exp2
+@subsection Base-Two Exponential Function exp2
+
+@cindex exp2 function
+@cindex power of two
+
+@code{exp2(@var{x})} returns 2 raised to the power @var{x}.  It is declared
+in @file{include/math.h} for all three floating types.
+
+The double kernel is defined in @file{libc/src/math/trans/exp2.c} and uses
+the same table method as @code{exp} (@code{EXP_TABLE_BITS} is 7, so the
+table has 128 entries, in @file{libc/src/math/trans/exp_data.h}; degree-5
+polynomial for @code{2^r}).  The comment in @file{libc/src/math/trans/exp2.c} bounds the
+worst-case error at less than @code{0.5 + 0.86/N} ulp, about 0.51 ulp
+without FMA.  Because the reduction is exact for integer arguments,
+@code{exp2} returns exact powers of two for every integer @var{x} whose
+result is representable; the tests in @file{tests/c/libc/math2/exp2.c}
+check integer arguments exactly (for example @code{exp2(63)}) and
+non-integer arguments with a tolerance of 2 ulp.
+
+Special values:
+
+@table @code
+@item exp2(+0) and exp2(-0)
+Return @code{+1}.
+@item exp2(+inf)
+Returns @code{+inf}.
+@item exp2(-inf)
+Returns @code{+0}.
+@item exp2(x) for x >= 1024
+Overflows to @code{+inf} with @code{errno} set to @code{ERANGE}.
+@item exp2(x) for x <= -1075
+Underflows to @code{+0}; the underflow helper sets @code{errno} to
+@code{ERANGE} in the range where it is used.
+@end table
+
+@node exp10
+@subsection Base-Ten Exponential Function exp10
+
+@cindex exp10 function
+@cindex power of ten
+
+@code{exp10(@var{x})} returns 10 raised to the power @var{x}.  It is a C23
+addition, declared in @file{include/math.h} for all three floating types.
+
+The double kernel is defined in @file{libc/src/math/trans/exp10.c}.  For
+integer arguments with @code{|x| <= 22} it returns the exact value from a
+table of powers of ten (so @code{exp10(1)} is exactly @code{10} and
+@code{exp10(2)} exactly @code{100}); for negative integers the reciprocal
+is correctly rounded.  All other arguments are computed as
+@code{pow(10.0, x)}, which carries the logarithm in double-double
+precision through the @code{pow} kernel of
+@file{libc/src/math/trans/pow.c} and is therefore accurate to about
+0.54 ulp.
+
+Special values:
+
+@table @code
+@item exp10(+0) and exp10(-0)
+Return @code{+1}.
+@item exp10(+inf)
+Returns @code{+inf}.
+@item exp10(-inf)
+Returns @code{+0}.
+@item exp10(x) for x >= 309
+Overflows to @code{+inf} with @code{errno} set to @code{ERANGE} (through
+the @code{pow} overflow path).
+@item exp10(x) for very negative x
+Underflows to @code{+0} for @var{x} below about -324.
+@end table
+
+@node log
+@subsection Natural Logarithm Function log
+
+@cindex log function
+@cindex natural logarithm
+
+@code{log(@var{x})} returns the natural logarithm of @var{x}.  It is
+declared in @file{include/math.h} for all three floating types.
+
+The double kernel is defined in @file{libc/src/math/trans/log.c} and is the
+musl (Arm optimized-routines) table method: arguments near 1 (within about
+@code{0x1.09p-4}) are handled by a dedicated degree-12 polynomial with
+worst-case error around 0.507 ulp; other arguments are reduced as
+@code{x = 2^k * z} with @code{z} in a table of 128 intervals
+(@code{LOG_TABLE_BITS = 7} in @file{libc/src/math/trans/log_data.h}) and
+the logarithm is reconstructed with a degree-6 polynomial.  The tests in
+@file{tests/c/libc/math2/log.c} and @file{tests/c/libc/w5_math2/w5m05_log.c}
+check basic values with a tolerance of 1 to 2 ulp.
+
+Special values:
+
+@table @code
+@item log(+1)
+Returns @code{+0}.
+@item log(+0) and log(-0)
+Return @code{-inf}; the pole helper sets @code{errno} to @code{ERANGE} and
+raises @code{FE_DIVBYZERO}.
+@item log(x) for x < 0
+Returns a quiet NaN; the invalid helper sets @code{errno} to @code{EDOM}
+and raises @code{FE_INVALID}.
+@item log(+inf)
+Returns @code{+inf}.
+@end table
+
+@code{log(NaN)} returns a quiet NaN.  Subnormal arguments are normalized
+internally, so @code{log} is accurate over the whole positive range
+including @code{DBL_MIN} and @code{DBL_MAX}.
+
+@node log1p
+@subsection Logarithm of One Plus the Argument
+
+@cindex log1p function
+@cindex logp1 function
+
+@code{log1p(@var{x})} returns @code{log(1 + @var{x})}, computed accurately
+even for @var{x} close to zero.  The C23 name @code{logp1} is an alias:
+@file{libc/src/math/trans/c23_log.c} defines @code{logp1} simply as a call
+to @code{log1p}.  Both names, and their @code{f} and @code{l} variants, are
+declared in @file{include/math.h}.
+
+The double kernel is defined in @file{libc/src/math/trans/log1p.c} and is
+the FDLIBM algorithm: for @code{|x| < 2^-53} it returns @var{x} itself;
+otherwise @code{1 + x} is rounded, the correction term
+@code{c = (1 + x) - u} is tracked, and @code{log(u)} is evaluated with the
+same polynomial family as @code{log}.  The source comment bounds the error
+at less than 1 ulp.
+
+Special values:
+
+@table @code
+@item log1p(+0)
+Returns @code{+0}; @code{log1p(-0)} returns @code{-0}.
+@item log1p(-1)
+Returns @code{-inf}; the pole helper sets @code{errno} to @code{ERANGE} and
+raises @code{FE_DIVBYZERO}.
+@item log1p(x) for x < -1
+Returns a quiet NaN; the invalid helper sets @code{errno} to @code{EDOM}
+and raises @code{FE_INVALID}.
+@item log1p(+inf)
+Returns @code{+inf}.  @code{log1p(-inf)} returns a NaN (domain error).
+@end table
+
+The tests in @file{tests/c/libc/w5_math2/w5m08_log1p.c} check accuracy near
+zero (for example @code{log1p(1e-17)} must not round to zero) with
+tolerances of 4 to 8 ulp.
+
+@node log2p1 log10p1
+@subsection Base-Two and Base-Ten Logarithm of One Plus the Argument
+
+@cindex log2p1 function
+@cindex log10p1 function
+
+@code{log2p1(@var{x})} returns @code{log2(1 + @var{x})} and
+@code{log10p1(@var{x})} returns @code{log10(1 + @var{x})}.  They are C23
+additions, declared in @file{include/math.h} for all three floating types
+and defined in @file{libc/src/math/trans/c23_log.c}.
+
+Both are computed as @code{log1p(x) / ln(base)}: one extra rounding on
+top of @code{log1p}'s error of at most 1 ulp keeps the result within
+about 1.5 ulp.  @code{log2p1} has one exact fast path: when @code{1 + x}
+is an exact power of two (possible only for @code{x >= 1}, where the
+addition is exact) the function returns the integer exponent directly,
+so @code{log2p1(1)}, @code{log2p1(3)} and @code{log2p1(7)} return
+@code{1}, @code{2} and @code{3} bit-exactly.
+
+Special values: @code{log2p1(+-0)} and @code{log10p1(+-0)} return the
+argument; @code{log2p1(-1)} is a pole that returns @code{-inf} with
+@code{errno} set to @code{ERANGE} and @code{FE_DIVBYZERO} raised
+(@code{log10p1(-1)} reaches the same pole through @code{log1p});
+arguments below @code{-1} return a NaN with @code{errno} set to
+@code{EDOM}; @code{+inf} propagates and @code{-inf} is a domain error.
+
+@node exp2m1 exp10m1
+
+@subsection Base-Two and Base-Ten Exponential Minus One Functions
+
+@cindex exp2m1 function
+@cindex exp10m1 function
+
+@code{exp2m1(@var{x})} returns @code{2^@var{x} - 1} and
+@code{exp10m1(@var{x})} returns @code{10^@var{x} - 1}.  Both are C23
+additions, declared in @file{include/math.h} for all three floating types.
+
+Both are defined in @file{libc/src/math/trans/c23_exp.c} (the same file also
+holds @code{exp10m1}) with two regimes chosen so that the total error stays
+within about 1 ulp: for @code{|x| < 1} (respectively @code{|x| < 0.5} for
+base 10) the result is @code{expm1(x * ln(base))}, which preserves the
+absolute accuracy of @code{expm1} near zero (for @code{|x| < 2^-53} the
+result is exactly the rounded product); for larger @code{|x|} the result is
+@code{exp2(x) - 1} (respectively @code{exp10(x) - 1}), where the
+subtraction is exact because the exponential is at least 2 away from 1.
+
+Special values:
+
+@table @code
+@item exp2m1(+0) and exp2m1(-0)
+Return @code{+0} and @code{-0} respectively (the sign of zero is
+preserved); the same holds for @code{exp10m1}.
+@item exp2m1(x) for x >= 1024
+Overflows to @code{+inf} with @code{errno} set to @code{ERANGE};
+@code{exp10m1} overflows for @var{x} @code{>= 309}.
+@item exp2m1(x) for x <= -1075
+Returns @code{-1} with @code{errno} set to @code{ERANGE} (the exponential
+underflows completely); @code{exp10m1} uses the threshold @code{-324}.
+@item exp2m1(-inf)
+Returns @code{-1}; @code{exp2m1(+inf)} returns @code{+inf}.
+@end table
+
+@code{exp2m1(NaN)} and @code{exp10m1(NaN)} return a quiet NaN.  The tests
+in @file{tests/c/libc/math2/c23_expvar.c} check exact values and 2-ulp
+tolerances for moderate arguments.
+
+@node log2
+@subsection Base-Two Logarithm Function log2
+
+@cindex log2 function
+
+@code{log2(@var{x})} returns the base-2 logarithm of @var{x}.  It is
+declared in @file{include/math.h} for all three floating types.
+
+The double kernel is defined in @file{libc/src/math/trans/log2.c} and is
+the musl table method with the same structure as @code{log}
+(@code{LOG2_TABLE_BITS = 6} in @file{libc/src/math/trans/log2_data.h},
+dedicated near-1 path, degree-7 polynomial).  The comment in
+@file{libc/src/math/trans/log2.c} bounds the worst-case error at 0.547 ulp
+(0.550 ulp without FMA).  Because the integer part of the logarithm is
+computed exactly, @code{log2} returns exact integers for exact powers of
+two; the tests in @file{tests/c/libc/w5_math2/w5m06_log2.c} check
+@code{log2(4)}, @code{log2(0.25)} and @code{log2(1024)} bit-exactly.
+
+Special values:
+
+@table @code
+@item log2(+1)
+Returns @code{+0}.
+@item log2(+0) and log2(-0)
+Return @code{-inf} with @code{errno} set to @code{ERANGE} and
+@code{FE_DIVBYZERO} raised.
+@item log2(x) for x < 0
+Returns a quiet NaN with @code{errno} set to @code{EDOM} and
+@code{FE_INVALID} raised.
+@item log2(+inf)
+Returns @code{+inf}.
+@end table
+
+@code{log2(NaN)} returns a quiet NaN.
+
+@node log10
+@subsection Base-Ten Logarithm Function log10
+
+@cindex log10 function
+
+@code{log10(@var{x})} returns the base-10 logarithm of @var{x}.  It is
+declared in @file{include/math.h} for all three floating types.
+
+The double kernel is defined in @file{libc/src/math/trans/log10.c} and is
+the FDLIBM algorithm: the argument is reduced to @code{2^k * (1+f)} with
+@code{sqrt(2)/2 <= 1+f <= sqrt(2)}, @code{log(1+f)} is evaluated with a
+degree-7 polynomial, and the result is scaled in extra precision with
+split high/low parts of @code{1/ln(10)} and @code{log10(2)}.
+
+Special values:
+
+@table @asis
+@item log10(+1)
+Returns @code{+0}.
+@item log10(+0) and log10(-0)
+Return @code{-inf} and raise @code{FE_DIVBYZERO}.  Note that this path in
+@file{libc/src/math/trans/log10.c} computes @code{-1/(x*x)} directly
+instead of calling the pole helper, so @code{errno} is @emph{not} set to
+@code{ERANGE}, unlike for @code{log} and @code{log2}.
+@item log10(x) for x < 0
+Returns a quiet NaN; the invalid helper sets @code{errno} to @code{EDOM}
+and raises @code{FE_INVALID}.
+@item log10(+inf)
+Returns @code{+inf}.
+@end table
+
+@code{log10(NaN)} returns a quiet NaN.  Exact powers of ten return exact
+integers when the power is exactly representable (for example
+@code{log10(1e300)} returns exactly @code{300}); the tests in
+@file{tests/c/libc/w5_math2/w5m07_log10.c} check this and basic values
+with tolerances of 1 to 2 ulp.
+
+@node pow
+@subsection Real Power Function pow
+
+@cindex pow function
+@cindex exponentiation
+
+@code{pow(@var{x}, @var{y})} returns @var{x} raised to the power @var{y}.
+It is declared in @file{include/math.h} for all three floating types.
+
+The double kernel is defined in @file{libc/src/math/trans/pow.c} and is the
+musl (Arm optimized-routines) implementation: the logarithm
+@code{log(x)} is computed in extra precision (a rounded part and a tail of
+about 15 additional bits) with a 128-entry table
+(@code{POW_LOG_TABLE_BITS = 7} in @file{libc/src/math/trans/pow_data.h}),
+the product @code{y * log(x)} is formed in double-double arithmetic, and
+the exponential is evaluated by the same kernel as @code{exp}.  The source
+comment bounds the worst-case error at 0.54 ulp.  Integer exponents are
+computed through the same path but the extra precision of the logarithm
+keeps small integer results exact (for example @code{pow(2, 10)} returns
+exactly @code{1024}, and @code{pow(-2, 3)} exactly @code{-8}).
+
+Special values (C23 Annex F.9.4.4 semantics, as implemented in
+@file{libc/src/math/trans/pow.c}):
+
+@table @code
+@item pow(+0, y) with y < 0
+Pole: returns @code{+inf}, or @code{-inf} when @var{x} is @code{-0} and
+@var{y} is an odd integer; the pole helper sets @code{errno} to
+@code{ERANGE} and raises @code{FE_DIVBYZERO}.
+@item pow(-0, y) with y < 0 and y an odd integer
+Returns @code{-inf}.
+@item pow(x, +0) and pow(x, -0)
+Return @code{+1} for every @var{x}, including NaN.
+@item pow(+1, y)
+Returns @code{+1} for every @var{y}, even when @var{y} is NaN.
+@item pow(x, +inf)
+Returns @code{+inf} for @var{x} @code{> 1}, @code{+0} for @var{x}
+@code{< 1}.
+@item pow(x, -inf)
+Returns @code{+0} for @var{x} @code{> 1}, @code{+inf} for @var{x}
+@code{< 1}.
+@item pow(-1, +inf) and pow(-1, -inf)
+Return @code{+1}.
+@item pow(x, y) with x < 0 and y a non-integer
+Domain error: returns a quiet NaN with @code{errno} set to @code{EDOM} and
+@code{FE_INVALID} raised.
+@item pow(x, y) with x < 0 and y an odd/even integer
+Returns @code{-(|x|^y)} for odd integer @var{y} and @code{|x|^y} for even
+integer @var{y}.
+@item pow(NaN, y) with y != 0 and pow(x, NaN) with x != 1
+Return a quiet NaN.
+@end table
+
+Overflow returns @code{+inf} (or @code{-inf} for a negative odd-integer
+exponent) and underflow returns @code{+0}; both set @code{errno} to
+@code{ERANGE} through the overflow and underflow helpers.  The tests in
+@file{tests/c/libc/math2/pow.c} and @file{tests/c/libc/w5_math2/w5m09_pow.c}
+check the special values with @code{errno} and flag checks and basic values
+with tolerances of 1 to 2 ulp.
+
+@node powr
+@subsection Positive Base Power Function powr
+
+@cindex powr function
+
+@code{powr(@var{x}, @var{y})} returns @var{x} raised to the power
+@var{y} for a positive base.  It is a C23 addition, declared in
+@file{include/math.h} for all three floating types and defined in
+@file{libc/src/math/trans/c23_pow.c}.
+
+For @code{x > 0} it is computed as @code{pow(x, y)}, so it shares the
+accuracy and the overflow/underflow behaviour of @code{pow}.  The
+remaining cases follow C23 7.12.10.9:
+
+@table @code
+@item powr(+0, y) with y > 0
+Returns @code{+0}.
+@item powr(+0, y) with y < 0
+Pole: returns @code{+inf} with @code{errno} set to @code{ERANGE} and
+@code{FE_OVERFLOW} raised through the overflow helper.
+@item other cases with x <= 0 or y NaN
+Domain error: returns a quiet NaN with @code{errno} set to @code{EDOM}
+and @code{FE_INVALID} raised.  This covers a negative base, @code{0}
+with a zero or NaN exponent, and a NaN exponent with a zero base.
+@end table
+
+For @code{x > 0} a NaN @var{y} propagates quietly, as in @code{pow}.
+
+@node powi
+@subsection Integer Power Function pown
+
+@cindex pown function
+
+@code{pown(@var{x}, @var{n})} returns @var{x} raised to the integer power
+@var{n}, where @var{n} has type @code{long long}.  It is a C23 addition,
+declared in @file{include/math.h} for all three floating types.
+
+It is defined in @file{libc/src/math/trans/c23_pow.c} as a direct delegation
+to @code{pow(@var{x}, (double)@var{n})}.  Every @var{n} with
+@code{|n| <= 2^53} is exactly representable as a double, so the conversion
+is exact and the accuracy is that of @code{pow} (0.54 ulp, with exact
+results for exactly representable integer results); for larger @var{n} the
+conversion of @var{n} to @code{double} rounds first.  Negative,
+zero and positive exponents all follow the @code{pow} rules, including
+@code{pown(@var{x}, 0) = 1} even for NaN @var{x} and the pole behaviour
+@code{pown(0, negative)} = @code{+inf} (respectively @code{-inf} for
+@code{-0} and odd @var{n}) with @code{errno} set to @code{ERANGE}.
+
+The tests in @file{tests/c/libc/math2/c23_powvar.c} and
+@file{tests/c/libc/w5_math2/w5m13_pown.c} check exact integer results,
+sign handling for negative bases, NaN and infinity propagation and the
+overflow/underflow @code{errno} behaviour.
+
+@node rootn
+@subsection Integer Root Function rootn
+
+@cindex rootn function
+
+@code{rootn(@var{x}, @var{q})} returns the @var{q}-th root of @var{x},
+where @var{q} has type @code{long long}.  It is a C23 addition, declared in
+@file{include/math.h} for all three floating types.
+
+It is defined in @file{libc/src/math/trans/c23_pow.c} as follows:
+
+@table @code
+@item q = 0
+Domain error: returns a quiet NaN with @code{errno} set to @code{EDOM}
+(C23 7.12.7.8 makes @code{rootn(x, 0)} invalid).
+@item q odd
+Negative @var{x} is valid and the result keeps the sign of @var{x}.
+@item q even and x < 0
+Domain error: returns a quiet NaN with @code{errno} set to @code{EDOM}.
+@item q = 2 and q = 4
+Computed with the internal correctly rounded square root
+(@code{i_sqrt} in @file{libc/src/math/trans/isqrt.h}), nested in the
+latter case.
+@item q = 3
+Computed with @code{cbrt} of the absolute value, with the sign of @var{x}.
+@item other q
+Computed as @code{pow(|x|, 1/q)} with the sign rule above.
+@item q negative
+Returns the reciprocal root @code{1/pow(|x|, 1/-q)} with the sign rule
+above.  For @code{q = -2^63} (the even @code{LLONG_MIN}) negative
+@var{x} returns a quiet NaN with @code{FE_INVALID} raised but, unlike
+the general even-@var{q} rule, @code{errno} is not set.
+@item x = 0
+Returns a zero of the sign of @var{x} for odd @var{q} and @code{+0}
+otherwise; for negative @var{q} it is a pole that returns a signed
+infinity with @code{errno} set to @code{ERANGE}.
+@end table
+
+The tests in @file{tests/c/libc/math2/c23_powvar.c} and
+@file{tests/c/libc/w5_math2/w5m15_rootn.c} cover exact roots, sign rules,
+the @code{q = 0} domain error, zeros and poles with @code{errno} checks.
+
+@node rsqrt
+@subsection Reciprocal Square Root Function rsqrt
+
+@cindex rsqrt function
+
+@code{rsqrt(@var{x})} returns @code{1/sqrt(@var{x})}.  It is a C23
+addition, declared in @file{include/math.h} for all three floating types.
+
+It is defined in @file{libc/src/math/trans/c23_pow.c} as the reciprocal of
+the internal correctly rounded square root @code{i_sqrt}
+(@file{libc/src/math/trans/isqrt.h}, an integer Goldschmidt algorithm
+derived from musl's @code{sqrt} with error below 0.55 ulp), so the
+accuracy is about 1 ulp.  Special values:
+
+@table @code
+@item rsqrt(+0)
+Pole: returns @code{+inf} with @code{errno} set to @code{ERANGE} and
+@code{FE_DIVBYZERO} raised.
+@item rsqrt(-0)
+Pole: returns @code{-inf} with the same error reporting.
+@item rsqrt of a negative number
+Domain error: returns a quiet NaN with @code{errno} set to @code{EDOM}.
+@item rsqrt(+inf)
+Returns @code{+0}.
+@end table
+
+@code{rsqrt(NaN)} returns a quiet NaN.
+
+@node cbrt
+@subsection Cube Root Function cbrt
+
+@cindex cbrt function
+@cindex cube root
+
+@code{cbrt(@var{x})} returns the real cube root of @var{x}.  It is
+declared in @file{include/math.h} for all three floating types.
+
+The double kernel is defined in @file{libc/src/math/trans/cbrt.c} and is
+the FDLIBM algorithm: a rough 5-bit estimate is derived from the bit
+pattern of the argument, refined by a degree-4 polynomial approximation of
+@code{1/cbrt(r)} and finished with one Newton iteration; the comment in
+@file{libc/src/math/trans/cbrt.c} bounds the final error below 0.667 ulp,
+so @code{cbrt} is not correctly rounded but stays within about 1 ulp (the
+tests in @file{tests/c/libc/w5_math2/w5m27_cbrt_sqrt.c} allow 1 to 4 ulp and
+note that @code{cbrt} need not be correctly rounded).
+
+Unlike @code{pow(@var{x}, 1/3)}, @code{cbrt} accepts negative arguments
+and returns the negative root: @code{cbrt(-8)} is exactly @code{-2}.
+Special values:
+
+@table @code
+@item cbrt(+0) and cbrt(-0)
+Return @code{+0} and @code{-0}.
+@item cbrt(+inf) and cbrt(-inf)
+Return @code{+inf} and @code{-inf}.
+@item cbrt(NaN)
+Returns a quiet NaN.
+@end table
+
+@node hypot
+@subsection Hypotenuse Function hypot
+
+@cindex hypot function
+@cindex Euclidean distance
+
+@code{hypot(@var{x}, @var{y})} returns @code{sqrt(@var{x}*@var{x} +
+@var{y}*@var{y})} without undue overflow or underflow.  It is declared in
+@file{include/math.h} for all three floating types.
+
+The double kernel is defined in @file{libc/src/math/trans/hypot.c} and is
+the musl implementation: the arguments are ordered by magnitude, scaled by
+@code{2^700} or @code{2^-700} when they are very large or very small so
+that the squares cannot overflow or underflow, the squares are computed in
+double-double arithmetic (@code{hi}/@code{lo} split), and the square root
+is taken with the internal correctly rounded @code{i_sqrt}
+(@file{libc/src/math/trans/isqrt.h}).  The tests in
+@file{tests/c/libc/math2/hypot.c} and @file{tests/c/libc/w5_math2/w5m26_hypot.c}
+check exact Pythagorean triples, symmetry, the absence of spurious overflow
+for arguments near @code{1e153} (tolerance 8 ulp there, 1 to 2 ulp
+otherwise) and the special values.
+
+Special values:
+
+@table @code
+@item hypot(+inf, y)
+Returns @code{+inf} for any @var{y}, including NaN.
+@item hypot(x, +inf)
+Returns @code{+inf} for any @var{x}, including NaN.
+@item hypot(NaN, finite)
+Returns a quiet NaN.
+@item hypot(+0, +0)
+Returns @code{+0}.
+@end table
+
+@node compoundn
+@subsection Compound Growth Function compoundn
+
+@cindex compoundn function
+@cindex compound interest
+
+@code{compoundn(@var{p}, @var{r})} returns @code{(1 + @var{p})^@var{r}},
+where @var{r} has type @code{long long}.  It is a C23 addition, declared in
+@file{include/math.h} for all three floating types.
+
+It is defined in @file{libc/src/math/trans/c23_pow.c}: for @code{r = 0}
+it returns @code{1} immediately (so @code{compoundn(NaN, 0)} is @code{1},
+matching the @code{pown} convention of C23 Annex F.9.4.4), for NaN
+@var{p} with @var{r} nonzero it returns a quiet NaN, and otherwise it
+computes @code{pown(1 + p, r)} with all the @code{pown} special-value
+rules, including overflow to @code{+inf} with @code{errno} set to
+@code{ERANGE} and underflow to @code{0}.
+
+The tests in @file{tests/c/libc/w5_math2/w5m16_compoundn.c} cover exact small cases, negative
+rates, NaN and infinity handling and the overflow/underflow @code{errno}
+behaviour.

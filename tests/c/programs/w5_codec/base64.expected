@@ -1,0 +1,19 @@
+rfc4648 vectors
+  (empty)   -> (empty)    enc ok  rt ok
+  f         -> Zg==       enc ok  rt ok
+  fo        -> Zm8=       enc ok  rt ok
+  foo       -> Zm9v       enc ok  rt ok
+  foob      -> Zm9vYg==   enc ok  rt ok
+  fooba     -> Zm9vYmE=   enc ok  rt ok
+  foobar    -> Zm9vYmFy   enc ok  rt ok
+vectors: 7/7 correct
+text: 44 bytes -> 60 chars -> 44 bytes, roundtrip ok
+prefix round trips: 41/41 ok
+malformed inputs
+  A         rejected yes
+  AB        rejected yes
+  A===      rejected yes
+  AB=C      rejected yes
+  Zg==Zm8=  rejected yes
+  Zg9vZg=Z  rejected yes
+base64: all checks passed

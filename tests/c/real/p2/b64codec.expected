@@ -1,0 +1,28 @@
+ok    = 
+ok   f = Zg==
+ok   fo = Zm8=
+ok   foo = Zm9v
+ok   foob = Zm9vYg==
+ok   fooba = Zm9vYmE=
+ok   foobar = Zm9vYmFy
+ok   empty (0 bytes)
+ok   1ch (1 bytes)
+ok   2ch (2 bytes)
+ok   3ch (3 bytes)
+ok   4ch (4 bytes)
+ok   5ch (5 bytes)
+ok   6ch (6 bytes)
+ok   prose (34 bytes)
+ok   binary (5 bytes)
+ok   hex = 0ea1ff0042
+ok   hex round trip (5 bytes)
+rle: rc=0 encoded=6 pairs=3
+ok   rle round trip (300 bytes)
+b64 bad char: rc=-3 pos=3
+b64 bad len: rc=-2 pos=2
+b64 bad pad: rc=-3 pos=4
+b64 truncated: rc=-2 pos=2
+hex bad char: rc=-1 pos=1
+hex bad len: rc=-2 pos=1
+rle zero run: rc=-2 pos=0
+failures=0

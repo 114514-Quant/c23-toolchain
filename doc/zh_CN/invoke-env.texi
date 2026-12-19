@@ -1,0 +1,36 @@
+@c doc/zh_CN/invoke-env.texi —— 中文版，译自 doc/invoke-env.texi
+@node Environment Variables
+@section 环境变量
+@cindex 环境变量
+@cindex sysroot 环境变量
+
+@command{c23cc} 只读取一个环境变量：@env{C23_SYSROOT}（@file{C23/Driver/Main.lean} 是编译器查询环境的唯一位置）。其他所有环境变量都被忽略：设置或不设置它们，对编译器、汇编器或链接器都没有任何影响。
+
+@table @env
+@item C23_SYSROOT
+如果设置，其值用作默认 sysroot，效果与 @option{--sysroot=@var{dir}} 相同：在 @file{include} 子目录中搜索系统头文件，@file{lib} 子目录提供启动代码 @file{crt1.o} 和默认库 @file{libc.a}。该值按原样使用，不检查其是否存在（空值用作空前缀）。显式的 @option{--sysroot=@var{dir}} 选项优先于 @env{C23_SYSROOT}；两者都未给出时，sysroot 从 @command{c23cc} 可执行文件的位置推导。完整的判定顺序和 sysroot 布局见 @xref{Sysroot Selection and Layout}。
+@end table
+
+以下环境变量会被其他编译器查询，但对 @command{c23cc} 没有影响：
+
+@table @env
+@item CPATH
+@itemx C_INCLUDE_PATH
+@itemx CPLUS_INCLUDE_PATH
+@itemx LIBRARY_PATH
+额外的头文件或库搜索路径；不读取。请改用 @option{-I}、@option{-isystem} 和 @option{-L} 选项（@pxref{Directory Options}）。
+
+@item TMPDIR
+临时目录设置；不读取。
+
+@item GCC_EXEC_PREFIX
+不读取。
+
+@item LANG
+@itemx LC_ALL
+@itemx LC_*
+区域设置；不读取。诊断信息总是以英文书写。
+
+@item SOURCE_DATE_EPOCH
+不读取。而且，@code{__DATE__} 和 @code{__TIME__} 不依赖环境或当前时间：它们总是展开为 @samp{"Jan  1 2025"} 和 @samp{"00:00:00"}（@file{C23/PP/Types.lean}；驱动从不覆盖这些默认值），因此编译结果天然可重现。@xref{Predefined Macros}。
+@end table

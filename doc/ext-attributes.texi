@@ -1,0 +1,219 @@
+@c doc/ext-attributes.texi -- DOC-EXT-ATTR
+@node Ext Attributes
+@chapter Ext Attributes
+@cindex attributes
+@cindex GNU attributes
+@cindex @code{__attribute__}
+@cindex attributes, C23
+
+The @command{c23cc} compiler accepts attribute specifiers in both the GNU and
+the ISO C23 spelling and gives a growing subset of them their real meaning.
+Attributes are parsed by @file{C23/Parse/Decl.lean} into @code{AST.Attr} nodes
+and interpreted by the semantic post-pass @code{Sema.Attr.applyAttrs}
+(@file{C23/Sema/Attr.lean}), which runs after type checking and writes the
+effects onto the typed AST (@code{TFunction}, @code{TGlobal}, @code{LocalVar})
+and the translation-unit lists @code{weakRefs}, @code{formats} and
+@code{aliases}.  Code generation copies them to the assembly output
+(@file{C23/CG/Main.lean}).
+
+@menu
+* Attribute Syntax::            Where attribute specifiers may appear.
+* Attribute Meanings::          The attributes that have an effect.
+* Attribute Diagnostics::       Warnings for unknown and unsupported attributes.
+@end menu
+
+@node Attribute Syntax
+@section Attribute Syntax
+@cindex attribute syntax
+
+The GNU attribute specifier is
+
+@example
+__attribute__ (( @var{attribute-list} ))
+@end example
+
+@noindent
+with the alternative spellings @code{__attribute} (one trailing underscore
+pair) and the single-parenthesis form @code{__attribute (@var{attribute-list})}.
+Each attribute is a name, optionally followed by a parenthesized argument
+clause; the name may carry the GNU @code{__} decoration, which is stripped
+(@code{__unused__} and @code{unused} are the same attribute).  The clause is
+kept as a raw, balanced token sequence; the semantic pass extracts from it the
+string, integer or comma-separated arguments it needs.
+
+The ISO C23 spelling is the standard attribute specifier sequence
+
+@example
+[[ @var{attribute-list} ]]
+@end example
+
+@noindent
+where each attribute is either a plain name (@code{[[noreturn]]}) or a
+namespaced name (@code{[[gnu::unused]]}).  A GNU attribute written with the
+@code{gnu} namespace (@code{[[gnu::unused]]}) is interpreted exactly like the
+same name written with @code{__attribute__}.
+
+An attribute specifier list may appear wherever C23 allows one, in particular:
+
+@itemize @bullet
+
+@item
+among the declaration specifiers, after type keywords
+(@code{int __attribute__((unused)) x;});
+
+@item
+after the @code{struct}, @code{union} or @code{enum} keyword, and on
+individual structure members and enumerators;
+
+@item
+after a declarator, before the initializer or the next declarator
+(@code{int x, y __attribute__((unused));});
+
+@item
+on a parameter declaration, and on a @code{typedef} name.
+@end itemize
+
+@noindent
+Attributes that appertain to a declaration (leading, declaration-specifier and
+declarator-trailing positions) are collected per declared entity, so in
+@code{__attribute__((used)) int a, b;} both @code{a} and @code{b} are
+@code{used}.
+
+@node Attribute Meanings
+@section Attribute Meanings
+@cindex attribute meanings
+
+The attributes below are interpreted by @code{Sema.Attr.applyAttrs}.  An
+attribute may be given more than once; the effects are merged (for
+@code{aligned} the maximum of the alignments wins).
+
+@table @code
+@item noreturn
+The function does not return.  Accepted on functions in the GNU spelling
+(@code{__attribute__((noreturn))}, @code{__attribute__((__noreturn__))}) and in
+the C23 spellings @code{[[noreturn]]} and @code{_Noreturn}.  Recorded in
+@code{TFunction.noreturn} and carried into the IR.
+
+@item weak
+The entity has weak binding: the assembler emits @code{.weak} instead of
+@code{.globl} (@code{TFunction.isWeak} / @code{TGlobal.isWeak}).  A @code{weak}
+declaration without a definition in the program is recorded as a weak reference
+(@code{TUnit.weakRefs}); the program still links if no definition exists, and
+the address of such an object is @code{0} when it is absent.
+
+@item alias("@var{target}")
+The declared symbol is an alias of @var{target}: the assembly output defines it
+with @code{.set} (@code{TUnit.aliases}).  Works for functions and for objects.
+
+@item section("@var{name}")
+The function or object is placed in the named section instead of the default
+one (@code{.section @var{name}} in the assembly output).
+
+@item format(@var{archetype}, @var{fmt-index}, @var{first-arg})
+The function takes printf-style variadic arguments.  @var{archetype} is one of
+@code{printf}, @code{scanf}, @code{strftime} or @code{strfmon}; the two indices
+are 1-based, GCC convention.  The declaration is registered in
+@code{TUnit.formats} and the format string of every call is checked against the
+arguments when @option{-Wformat} (included in @option{-Wall}) is in effect, the
+same way the standard library functions are checked
+(@file{C23/Sema/LintFormat.lean}).
+
+@item format(@var{archetype}, @var{fmt-index})
+@itemx format(@var{archetype})
+Accepted spellings with fewer arguments; a missing @var{first-arg} means the
+function takes no variadic arguments, a missing @var{fmt-index} disables the
+checking for that function.
+
+@item constructor
+@itemx destructor
+The function runs before @code{main} (constructor) or after it returns
+(destructor).  Its address is emitted into the @code{.init_array} /
+@code{.fini_array} section, which the C runtime startup code walks in
+order (forward for constructors, reverse for destructors); the linker
+collects the arrays across all input objects and defines the boundary
+symbols the startup code iterates (@pxref{Linker Constructor Arrays}).
+The optional priority argument of the GNU spelling
+(@code{constructor(@var{n})}) is accepted but ignored: the compiler
+always emits a plain @code{.init_array}/@code{.fini_array} entry.
+Hand-written assembly can place an entry in a priority section such as
+@code{.init_array.00101}, which the linker sorts before the plain
+entries.
+
+@item used
+The entity is kept even if unreferenced (@code{TFunction.isUsed} /
+@code{TGlobal.isUsed}); in particular a @code{static} function marked
+@code{used} is not removed by the inliner's dead-code step.
+
+@item unused
+The entity may be unused without a warning (@code{maybeUnused}); accepted on
+functions, objects, parameters and enumerators.  The C23 spelling is
+@code{[[maybe_unused]]}.
+
+@item always_inline
+@itemx noinline
+Inline hints recorded in @code{TFunction.alwaysInline} / @code{TFunction.noinline}.
+
+@item aligned(@var{n})
+Minimum alignment of @var{n} bytes for the function, object or local variable
+(@code{alignment} / @code{align}; the assembly output gets an appropriate
+@code{.align}).  A bare @code{aligned} without an argument is accepted and has
+no effect in this implementation.
+
+@item packed
+@itemx aligned(@var{n}) (on struct/union types)
+Type attributes on a @code{struct} or @code{union} specifier (in any position:
+after the @code{struct} keyword, after the closing brace, or among the
+declaration specifiers) and on individual members.  @code{packed} gives every
+member an alignment of 1, the record itself an alignment of 1 and removes tail
+padding; @code{aligned(@var{n})} raises the record's alignment to @var{n} (a
+bare @code{aligned} means 16, GCC's @code{BIGGEST_ALIGNMENT} on x86-64) and
+rounds @code{sizeof} up to a multiple of it.  The two combine:
+@code{__attribute__((packed, aligned(8)))} packs the members but keeps the
+record 8-byte aligned.  @code{_Alignof} / @code{alignof} / @code{__alignof__}
+report the alignment of the record as laid out.  On an @code{enum} type both
+attributes are still reported as not supported.
+@end table
+
+A further set of GNU attributes is recognized and accepted with no effect in
+this implementation, so that headers and code that carry them compile silently:
+@code{const}, @code{pure}, @code{malloc}, @code{nonnull},
+@code{returns_nonnull}, @code{warn_unused_result}, @code{cold}, @code{hot},
+@code{leaf}, @code{nothrow}, @code{deprecated}, @code{fallthrough},
+@code{visibility}, @code{may_alias}, @code{transparent_union},
+@code{sentinel}, the calling-convention attributes (@code{cdecl},
+@code{stdcall}, @code{fastcall}, @code{thiscall}, @code{ms_abi},
+@code{sysv_abi}), and many more (the full list is the @code{gnuKind} table in
+@file{C23/Sema/Attr.lean}).  The C23 standard attributes @code{deprecated},
+@code{nodiscard}, @code{fallthrough}, @code{unsequenced} and
+@code{reproducible} are likewise recognized without effect.
+
+@node Attribute Diagnostics
+@section Attribute Diagnostics
+@cindex attribute warnings
+
+@itemize @bullet
+@item
+An unknown GNU attribute (or an unknown name without a namespace) is reported
+as a warning under @option{-Wattributes}, which is enabled by default:
+
+@example
+warning: 'frobnicate' attribute directive ignored
+@end example
+
+@item
+An attribute in an unknown namespace (@code{[[foo::bar]]}) is ignored
+silently, as C23 section 6.7.13.4 requires.
+
+@item
+Attributes on @code{struct} and @code{union} types are accepted;
+@code{packed} and @code{aligned} change the record layout (see
+@ref{Attribute Meanings}).  On an @code{enum} type they have no layout to
+change and are reported as @emph{not supported yet}:
+
+@example
+warning: 'packed' attribute on enum types is not supported yet
+@end example
+
+@noindent
+Attributes on individual structure members and enumerators work normally.
+@end itemize

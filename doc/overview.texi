@@ -1,0 +1,314 @@
+@c doc/overview.texi -- DOC-OVERVIEW
+@node Overview
+@chapter Overview
+
+@cindex lean-c23
+@cindex C23 toolchain
+@cindex self-contained toolchain
+@cindex toolchain, overview
+
+lean-c23 is a self-contained toolchain for the C23 language (ISO/IEC
+9899:2024) targeting x86_64 Linux.  It is written in Lean 4.15 and
+consists of the compiler driver @command{c23cc}, the archiver
+@command{c23ar}, a C library, and the standard headers
+(@file{README.md}, @file{docs/DESIGN.md}).  Programs produced by the
+toolchain depend only on the Linux kernel system-call interface; no
+other runtime component is needed.
+
+@menu
+* What Is lean-c23::
+* Toolchain Components::
+* Compilation Pipeline Stages::
+* Self-Contained Executables::
+* Building the Toolchain and the C Library::
+* A Minimal Quick Start Example::
+@end menu
+
+@node What Is lean-c23
+@section What Is lean-c23
+
+@cindex design goals
+@cindex Lean 4
+@cindex pure functions, pipeline stages as
+
+lean-c23 compiles, assembles and links C23 programs entirely on its
+own: the compiler driver @command{c23cc} performs preprocessing,
+compilation, assembly and linking inside a single process and never
+starts another program (@file{C23/Driver/Main.lean}).  This is a
+deliberate design decision, enforced by the source audit in
+@file{scripts/audit_lean.py}, which rejects any use of process
+spawning in the compiler sources.  (The Lean toolchain itself compiles
+the @command{c23cc} executable with the C compiler bundled in Lean;
+that is part of Lean, not a system dependency.)
+
+@cindex pipeline stages
+Every stage of the compilation pipeline is a pure Lean function with a
+fixed signature, and the data types passed between stages live in the
+locked modules under @file{C23/Core/} (@file{docs/DESIGN.md}).
+Mutually recursive stages that are split over several files (the
+parser, semantic analysis, lowering) communicate through hook records
+(@code{Parse.Hooks}, @code{Sema.SemaHooks}, @code{IR.LowerHooks})
+tied together in the corresponding @file{Main.lean} files.
+
+@cindex verification
+@cindex proofs
+Correctness is treated as a first-class goal (@file{docs/DESIGN.md}):
+proof obligations for core algorithms are stated in
+@file{C23/Spec/Obligations.lean} and proved in @file{C23/Proofs/},
+and the intermediate-representation checker @code{IR.verifyModule}
+runs on every compilation as translation validation
+(@file{C23/IR/Verify.lean}).  The supported dialect of C23 and its
+relation to ISO/IEC 9899:2024 are described in @ref{Standards};
+features that are known to be missing are collected in
+@ref{Known Limitations}.
+
+@node Toolchain Components
+@section Toolchain Components
+
+@cindex components of the toolchain
+@cindex executables built by lake build
+
+The build produces four executables, declared as targets in
+@file{lakefile.lean} and placed under @file{.lake/build/bin/}:
+
+@table @command
+@item c23cc
+The compiler driver.  It runs the whole pipeline (@pxref{Compilation
+Pipeline Stages}) on each input file and links the results.
+Preprocessing, compilation, assembly and linking all happen in the
+same process.  It accepts @file{.c}, @file{.s}, @file{.o} and
+@file{.a} inputs, reports diagnostics in the form
+@samp{@var{file}:@var{line}:@var{column}: error: @var{message}}, and
+exits with status 1 on error (@file{C23/Driver/Main.lean}).  Its
+command-line options are a GCC-compatible subset; @xref{Invoking c23cc}.
+
+@item c23ar
+The archiver.  It creates, lists and extracts static archives in the
+GNU/System V @file{ar} format, including the symbol index and the
+long-name table (@file{C23/Link/Ar.lean}, @file{ArMain.lean}).
+@xref{Invoking c23ar}.
+
+@item c23-objdump
+The disassembler.  It reads an ELF64 object or executable, finds its
+executable sections and disassembles them with the decoder of
+@file{C23/Asm/Decode.lean} (@file{ObjdumpMain.lean}).  @xref{The Assembler}.
+
+@item c23-unit
+The unit-test runner.  It runs the project's unit-test groups during
+development (@file{UnitMain.lean}); it is not part of normal
+compilation.
+@end table
+
+@cindex C library
+Besides the executables, the build also produces a C library: the
+library sources under @file{libc/src/} are compiled to
+@file{libc.a}, the startup code in @file{libc/arch/x86_64/crt1.s} to
+@file{crt1.o}, and the standard headers under @file{include/} are
+installed alongside them (@file{scripts/build_libc.py}).
+@xref{C Library}.
+
+@node Compilation Pipeline Stages
+@section Compilation Pipeline Stages
+
+@cindex pipeline, compilation
+@cindex compilation, stages of
+
+For each @file{.c} input, the driver @command{c23cc} runs the stages
+below in order (@file{docs/DESIGN.md}); each stage is a pure function
+that consumes the previous stage's output:
+
+@enumerate
+@item
+Lexing into preprocessing tokens: @code{Lex.ppTokenize}
+(@file{C23/Lex/PPTok.lean}) performs line splicing, comment removal
+and decomposition into preprocessing tokens.
+
+@item
+Preprocessing: @code{PP.preprocess} (@file{C23/PP/Directive.lean})
+executes the directives, expands macros and evaluates conditional
+inclusion.
+
+@item
+Token conversion: @code{Lex.convertTokens} turns the preprocessed
+pp-tokens into implementation tokens.
+
+@item
+Parsing: @code{Parse.parseTranslationUnit} (@file{C23/Parse/Main.lean})
+builds the abstract syntax tree (AST).
+
+@item
+Semantic analysis: @code{Sema.analyze} (@file{C23/Sema/Main.lean})
+checks and annotates the AST, producing a typed translation unit
+(TAST), including object layout.
+
+@item
+Lowering: @code{IR.lowerTU} (@file{C23/IR/Main.lean}) lowers the typed
+translation unit to the intermediate representation (@code{IR.Module}).
+
+@item
+IR verification: @code{IR.verifyModule} (@file{C23/IR/Verify.lean})
+checks the well-formedness of the module.  This translation validation
+step runs on every compilation.
+
+@item
+Optimization: @code{Opt.optimize} (@file{C23/Opt/Main.lean}) applies
+constant folding and control-flow-graph cleanup, controlled by the
+optimization level (@pxref{Optimize Options}).
+
+@item
+Code generation: @code{CG.codegen} (@file{C23/CG/Main.lean}) performs
+instruction selection, register allocation and frame layout, producing
+an x86-64 assembly program (@code{X86.AsmProgram}).
+
+@item
+Assembly: @code{Asm.assemble} (@file{C23/Asm/Assemble.lean}) turns the
+assembly program into a relocatable object file (@code{Obj.ObjFile}),
+which @code{Elf.writeRel} (@file{C23/Elf/Rel.lean}) serializes as an
+ELF64 relocatable object.
+@end enumerate
+
+@cindex linking
+@cindex assembly input
+An @file{.s} input enters the pipeline at assembly: it is parsed by
+@code{Asm.parseAsm} and then assembled like compiler output.  The
+driver (@file{C23/Driver/Main.lean}) sequences the stages; when
+linking, it collects the object files, adds the startup code and the
+C library archives, and writes the final executable with
+@code{Elf.writeExec} (@file{C23/Elf/Exec.lean}) after
+@code{Link.linkAll} (@file{C23/Link/Main.lean}) has produced the
+executable image.  @xref{The Linker}.
+
+@cindex stopping points of the pipeline
+The @option{-E}, @option{-S}, @option{-c} and @option{-fsyntax-only}
+options stop the pipeline after preprocessing, code generation,
+assembly and semantic analysis, respectively (@pxref{Overall
+Options}).  The @option{--emit-ir} option does not stop the pipeline:
+it prints the optimized intermediate representation to standard error
+and then continues with code generation (@file{C23/Driver/Main.lean}).
+
+@node Self-Contained Executables
+@section Self-Contained Executables
+
+@cindex self-containment
+@cindex static linking
+@cindex system calls, as only runtime dependency
+
+Executables produced by @command{c23cc} are statically linked ELF64
+@code{ET_EXEC} images for x86-64: the first segment is loaded at
+@code{0x401000} and execution starts at the symbol @code{_start}
+(@file{docs/DESIGN.md}).  They contain no interpreter or dynamic
+loader: the only runtime dependency is the Linux kernel system-call
+interface, which the C library reaches through the small assembly
+stubs in @file{libc/arch/x86_64/syscall.s} (@code{__syscall0} through
+@code{__syscall6}).
+
+@cindex self-containment check
+The self-containment guarantee is checked by
+@file{scripts/check_selfcontained.py}, which verifies four things:
+
+@enumerate
+@item
+the source audit of @file{scripts/audit_lean.py} finds no process
+spawning in the compiler sources;
+
+@item
+every test in @file{tests/c/smoke/} compiles and links with an empty
+@code{PATH}, so no external compiler, assembler or linker is reachable;
+
+@item
+each produced executable is a static ELF64 @code{ET_EXEC} image for
+x86-64 with no dynamic interpreter (@code{PT_INTERP}) and no dynamic
+segment (@code{PT_DYNAMIC});
+
+@item
+each executable runs and produces its expected output.
+@end enumerate
+
+@node Building the Toolchain and the C Library
+@section Building the Toolchain and the C Library
+
+@cindex building the toolchain
+@cindex lake build
+@cindex sysroot
+
+The toolchain is built from the repository root with:
+
+@smallexample
+lake build
+@end smallexample
+
+This produces the four executables under @file{.lake/build/bin/}
+(@file{lakefile.lean}).  The C library is built separately into a
+@dfn{sysroot} by @file{scripts/build_libc.py}:
+
+@smallexample
+python3 scripts/build_libc.py --cc c23cc
+@end smallexample
+
+@noindent
+This compiles the library sources under @file{libc/src/} with
+@command{c23cc} itself and installs the result as
+@file{build/sysroot}, with the layout @file{include/} (the standard
+headers, copied from @file{include/}), @file{lib/crt1.o} and
+@file{lib/libc.a}.  The variant @option{--cc host} builds the same
+sources with the clang bundled in the Lean toolchain into
+@file{build/hostroot}; that reference build exists for developing the
+library while the compiler is incomplete and is not needed for normal
+use (@file{docs/DESIGN.md}).
+
+@cindex sysroot search order
+When @command{c23cc} needs the sysroot --- for the system headers and
+for @file{crt1.o} and @file{libc.a} --- it determines it as follows
+(@file{C23/Driver/Main.lean}):
+
+@enumerate
+@item
+the directory given by @option{--sysroot=@var{dir}}, if present;
+
+@item
+the directory named by the environment variable @env{C23_SYSROOT}, if
+set;
+
+@item
+otherwise the directory @file{build/sysroot} three directory levels
+above the @command{c23cc} executable, if it exists.
+@end enumerate
+
+The full set of options that control header and library search paths
+is described in @ref{Directory Options}.
+
+@node A Minimal Quick Start Example
+@section A Minimal Quick Start Example
+
+@cindex quick start
+@cindex hello world
+
+The following session compiles, links and runs a minimal program.
+It assumes the toolchain has been built and the sysroot is present
+(@pxref{Building the Toolchain and the C Library}):
+
+@smallexample
+$ cat hello.c
+#include <stdio.h>
+int main(void) @{
+  printf("hello, world\n");
+  return 0;
+@}
+$ .lake/build/bin/c23cc hello.c -o hello
+$ ./hello
+hello, world
+@end smallexample
+
+@noindent
+Because the sysroot is found automatically relative to the
+@command{c23cc} executable (@pxref{Building the Toolchain and the C
+Library}), no include or library flags are needed.  The @option{-v}
+option makes the driver report the sysroot it uses, and
+@option{--version} prints the version string
+(@file{C23/Driver/Main.lean}):
+
+@smallexample
+$ .lake/build/bin/c23cc --version
+c23cc (lean-c23) 0.1
+There is NO WARRANTY, to the extent permitted by law.
+@end smallexample

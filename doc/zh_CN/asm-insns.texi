@@ -1,0 +1,567 @@
+@c doc/asm-insns.texi -- DOC-ASM-INSN
+@node Assembler Instruction Set
+@section 汇编器指令集
+
+本章逐条记录 c23cc 汇编器接受的每一条指令助记符，以及每条助记符允许的
+操作数形式与大小后缀。指令集刻意保持精简：它恰好覆盖编译器自身代码
+生成器发出的指令（@pxref{The Assembler}），外加一点手工汇编的便利，
+仅此而已。受接受的助记符集合由 @file{C23/Asm/Parse.lean} 中的解析器
+定义；它构造的指令数据类型声明在 @file{C23/Core/X86.lean} 中；字节
+编码则由 @file{C23/Asm/EncodeInt.lean} 中的整数编码器与
+@file{C23/Asm/EncodeSSE.lean} 中的 SSE 与 x87 编码器产生。
+
+汇编器使用 AT&T 语法：源操作数写在前面，目的操作数写在后面，内存
+操作数写作 @code{displacement(base, index, scale)}，寄存器名带前导
+@code{%}。大多数整数助记符接受大小后缀 @code{b}（8 位）、@code{w}
+（16 位）、@code{l}（32 位）或 @code{q}（64 位）；不带后缀的裸助记符
+默认按 64 位操作。解析器无法映射为指令的行会以诊断
+@code{error: invalid assembly} 被拒绝（@pxref{Assembler Input Syntax}）。
+
+@menu
+* Instruction Operand Syntax::
+* Integer Data Movement Instructions::
+* Integer Arithmetic Instructions::
+* Shift and Rotate Instructions::
+* Multiply and Divide Instructions::
+* Control Transfer Instructions::
+* Conditional Set and Move Instructions::
+* Exchange and Bit Instructions::
+* Integer Floating-Point Conversion Instructions::
+* Scalar SSE Instructions::
+* x87 Floating-Point Instructions::
+* Assembler Encoding Verification Against GNU as::
+* Unsupported Assembler Instructions::
+@end menu
+
+@node Instruction Operand Syntax
+@subsection 指令操作数语法
+
+@cindex 汇编操作数
+@cindex 寄存器名
+@cindex 内存操作数
+@cindex 立即数
+
+指令操作数是以下几种之一。
+
+@table @asis
+@item 寄存器
+解析器的寄存器表（@file{C23/Asm/Parse.lean} 中的 @code{regByName}）
+接受 64 位寄存器 @code{%rax}@dots{}@code{%r15}、32 位寄存器
+@code{%eax}@dots{}@code{%r15d}、16 位寄存器 @code{%ax}@dots{}@code{%r15w}，
+以及 8 位寄存器 @code{%al}、@code{%bl}、@code{%cl}、@code{%dl}、
+@code{%sil}、@code{%dil}、@code{%bpl}、@code{%spl} 与
+@code{%r8b}@dots{}@code{%r15b}。高字节寄存器 @code{%ah}、@code{%ch}、
+@code{%dh} 与 @code{%bh} @emph{不}被接受；请改用 @code{%dil}、
+@code{%sil}、@code{%bpl} 或 @code{%spl}，编码器会把它们置于 REX 前缀
+之后（@file{C23/Asm/EncodeInt.lean}）。XMM 寄存器
+@code{%xmm0}@dots{}@code{%xmm15} 被接受；不接受 YMM 或 ZMM，编号大于
+15 的 XMM 会被拒绝。栈指针寄存器 @code{%rsp} 可以作为基址寄存器，
+但绝不能作为变址寄存器。
+
+@item 内存操作数
+@code{displacement(base, index, scale)}，比例为 1、2、4 或 8，其中
+任意成分都可以省略；此外还有绝对形式 @code{symbol}、
+@code{symbol+displacement} 与 @code{symbol-displacement}。基址为
+@code{%rip} 时选择 RIP 相对寻址，并要求一个符号位移，如
+@code{sym(%rip)}。位移是十进制整数，可带符号。
+
+@item 立即数
+立即数是整数常量，可带符号，以前导 @code{$} 书写：十进制
+（@code{$10}）或带 @code{0x} 前缀的十六进制（@code{$0x10}、
+@code{$-0x10}）。前导零数字不会选择八进制，因此 @code{$010} 是
+十进制值 10。不接受字符立即数与符号立即数。
+
+@end table
+
+@node Integer Data Movement Instructions
+@subsection 整数数据传送指令
+
+@cindex @code{mov}
+@cindex @code{movabs}
+@cindex @code{movzx}
+@cindex @code{movsx}
+@cindex @code{lea}
+@cindex @code{push}
+@cindex @code{pop}
+
+@table @code
+@item mov
+@itemx movb
+@itemx movw
+@itemx movl
+@itemx movq
+把源操作数复制到目的操作数。接受的形式：寄存器到寄存器、内存到
+寄存器、寄存器到内存、立即数到寄存器、立即数到内存。向 64 位寄存器
+传送立即数时，若常量能放进 32 位，则用符号扩展立即数形式（操作码
+C7）编码，否则用 @code{movabs} 形式（操作码 B8 + 寄存器）
+（@file{C23/Asm/EncodeInt.lean}）。
+
+@item movabs
+@itemx movabsq
+把完整的 64 位立即数装入 64 位寄存器。唯一接受的形式是
+@code{movabsq $imm64, %reg64}。
+
+@item movzbw
+@itemx movzbl
+@itemx movzbq
+@itemx movzwb
+@itemx movzwl
+@itemx movzwq
+@itemx movzlb
+@itemx movzlw
+@itemx movzlq
+把字节或字源操作数（寄存器或内存）零扩展到目的寄存器。@code{movz}
+之后的两个字母给出源与目的的宽度。目的必须是寄存器。注意，把 32 位
+值零扩展到 64 位的规范做法是普通的 32 位 @code{movl}，它会把高 32 位
+清零；接受 @code{movzlq} 只是为了与 @code{movslq} 对称。
+
+@item movsbw
+@itemx movsbl
+@itemx movsbq
+@itemx movswb
+@itemx movswl
+@itemx movswq
+@itemx movslb
+@itemx movslw
+@itemx movslq
+把字节或字源操作数（寄存器或内存）符号扩展到目的寄存器，源/目的
+宽度的拼写方式与 @code{movz} 相同。
+
+@item lea
+@itemx leab
+@itemx leaw
+@itemx leal
+@itemx leaq
+计算内存操作数的有效地址并装入目的寄存器。源必须是内存操作数，
+目的必须是寄存器。
+
+@item push
+@itemx pop
+把源操作数压入栈，或把栈顶弹出到目的操作数。操作数可以是寄存器或
+内存操作数；@code{push} 还接受立即数。大小后缀被接受但不改变编码：
+在 64 位模式下，@code{push}/@code{pop} 的每一种形式都作用于整个栈
+宽度。
+@end table
+
+@cindex @code{rep movsb}
+@cindex @code{rep stosb}
+两条串操作 @code{rep movsb} 与 @code{rep stosb} 不接受操作数：
+@code{rep movsb} 把 @code{%rcx} 个字节从 @code{(%rsi)} 复制到
+@code{(%rdi)}，@code{rep stosb} 把 @code{%al} 填充到 @code{(%rdi)} 处
+的 @code{%rcx} 个字节，并照常更新 @code{%rsi}、@code{%rdi} 与
+@code{%rcx}。两者都用 @code{F3} 前缀编码。
+
+@node Integer Arithmetic Instructions
+@subsection 整数算术指令
+
+@cindex @code{add}
+@cindex @code{sub}
+@cindex @code{and}
+@cindex @code{or}
+@cindex @code{xor}
+@cindex @code{cmp}
+@cindex @code{test}
+@cindex @code{inc}
+@cindex @code{dec}
+@cindex @code{neg}
+@cindex @code{not}
+
+八条双操作数算术与逻辑指令 @code{add}、@code{or}、@code{adc}、
+@code{sbb}、@code{and}、@code{sub}、@code{xor} 与 @code{cmp} 接受
+完全相同的操作数形式，各自带后缀 @code{b}、@code{w}、@code{l}、
+@code{q} 或无后缀（64 位）：寄存器到寄存器、内存到寄存器、寄存器到
+内存、立即数到寄存器、立即数到内存。只要常量能放进 8 位，编码器就
+选择紧凑立即数形式（操作码 83，符号扩展的 8 位立即数）；当目的为
+@code{%al}/@code{%ax}/@code{%eax}/@code{%rax} 时选择累加器短形式
+（操作码 04/05 族）；否则选择一般立即数形式（操作码 80/81）。
+
+@code{test} 接受寄存器到寄存器、寄存器到内存、立即数到寄存器、
+立即数到内存的形式，后缀相同。不接受内存操作数在前的反序形式
+（@code{testq (%rsp), %rax}）；寄存器必须在前
+（@code{testq %rax, (%rsp)}）。
+
+@code{inc}、@code{dec}、@code{not} 与 @code{neg} 等一元指令接受单个
+寄存器或内存操作数，后缀为 @code{b}、@code{w}、@code{l}、
+@code{q} 或无后缀（64 位）。
+
+@node Shift and Rotate Instructions
+@subsection 移位与循环移位指令
+
+@cindex @code{shl}
+@cindex @code{shr}
+@cindex @code{sal}
+@cindex @code{sar}
+@cindex @code{rol}
+@cindex @code{ror}
+
+移位与循环移位一组 @code{rol}、@code{ror}、@code{shl}、@code{shr}、
+@code{sal} 与 @code{sar} 按 AT&T 双操作数形式书写，计数在前，
+目的在后：
+
+@smallexample
+shlq $3, %rax          @r{立即数计数}
+shrq %cl, %rax         @r{计数在 @code{%cl}}
+sarb $1, (%rdi)        @r{内存目的操作数}
+@end smallexample
+
+目的可以是寄存器或内存操作数，计数必须是立即数或 @code{%cl}，后缀
+@code{b}、@code{w}、@code{l}、@code{q} 或无后缀（64 位）均可。
+@code{sal} 被接受为 @code{shl} 的另一种拼写。不接受单操作数形式
+（@code{shlq %rax}）。立即数计数为 1 时使用短操作码形式（D0/D1），
+而不是带立即数字节的 C0/C1 形式。
+
+@node Multiply and Divide Instructions
+@subsection 乘法与除法指令
+
+@cindex @code{mul}
+@cindex @code{imul}
+@cindex @code{div}
+@cindex @code{idiv}
+@cindex @code{cqo}
+@cindex @code{cdq}
+
+单操作数形式的 @code{mul}、@code{imul}、@code{div} 与 @code{idiv}
+接受单个寄存器或内存操作数，后缀为 @code{b}、@code{w}、@code{l}、
+@code{q} 或无后缀（64 位）；另一个操作数是隐含的
+（@code{%al}/@code{%rax} 与 @code{%rdx:%rax}）。
+
+@code{imul} 还接受双操作数形式 @code{imul src, dst}（目的为寄存器，
+源为寄存器或内存）和三操作数形式 @code{imul imm, src, dst}（立即数
+源、寄存器或内存源、寄存器目的）。立即数源的双操作数形式
+@code{imul $imm, %reg} 被接受，作为 @code{imul $imm, %reg, %reg} 的
+简写。三操作数的立即数在能放进有符号字节时用 8 位形式（操作码 6B）
+编码，否则用 32 位形式（操作码 69）。
+
+符号扩展辅助指令 @code{cqo}（也拼作 @code{cqto}）、@code{cdq}
+（也拼作 @code{cltd}）与 @code{cwtd} 不带操作数，为紧随其后的除法
+准备好 @code{%rdx:%rax}。@code{cdqe}（也拼作 @code{cltq}）同样不带
+操作数，把 @code{%eax} 符号扩展到 @code{%rax}。
+
+@node Control Transfer Instructions
+@subsection 控制转移指令
+
+@cindex @code{jmp}
+@cindex @code{call}
+@cindex @code{ret}
+@cindex @code{leave}
+@cindex @code{syscall}
+@cindex 分支松弛
+
+@table @code
+@item jmp
+无条件跳转。操作数是一个标号，或是以 @code{*} 开头书写的间接目标：
+@code{*%reg} 或内存操作数，如 @code{*table(,%rax,8)}。
+
+@item j@var{cc}
+按十六个 x86 条件及其标准别名条件跳转：@code{e}/@code{z}、
+@code{ne}/@code{nz}、@code{b}/@code{c}/@code{nae}、
+@code{ae}/@code{nb}/@code{nc}、@code{be}/@code{na}、
+@code{a}/@code{nbe}、@code{s}、@code{ns}、@code{p}/@code{pe}、
+@code{np}/@code{po}、@code{o}、@code{no}、@code{l}/@code{nge}、
+@code{ge}/@code{nl}、@code{le}/@code{ng} 与 @code{g}/@code{nle}。
+操作数必须是标号；不支持间接条件跳转。
+
+@item call
+调用一个标号或以 @code{*} 书写的间接目标，与 @code{jmp} 相同。
+
+@item ret
+从当前函数返回。不接受任何操作数形式。
+
+@item leave
+释放当前栈帧。不接受任何操作数形式。
+
+@item syscall
+发起一次 Linux 系统调用。不接受任何操作数形式。
+
+@item nop
+@itemx ud2
+@itemx hlt
+@itemx int3
+@itemx mfence
+@itemx lfence
+@itemx sfence
+@itemx pause
+@itemx cpuid
+@itemx rdtsc
+无操作数指令。编码：@code{nop} 为 @code{90}，@code{ud2} 为
+@code{0F 0B}，@code{hlt} 为 @code{F4}，@code{int3} 为 @code{CC}，
+三条栅栏为 @code{0F AE} 加 @code{F8}/@code{E8}/@code{F0}（分别对应
+@code{sfence}/@code{lfence}/@code{mfence}），@code{pause} 为
+@code{F3 90}，@code{cpuid} 为 @code{0F A2}，@code{rdtsc} 为
+@code{0F 31}。
+@end table
+
+分支目标支持 GNU as 风格的数字局部标号：像 @code{1:} 这样的定义可以
+以 @code{1f}（向前）或 @code{1b}（向后）引用。
+
+@code{j@var{cc}} 或 @code{jmp} 的目标可以带 @code{@@PLT} 后缀；它会
+从符号名中剥去，并为 @code{jmp} 也选择 PLT32 重定位（@code{call}
+总是带一个）。
+
+分支最初用长 rel32 形式编码。当所有片段的大小都已知之后，汇编器把
+目标为同一节中局部标号且在 rel8 范围内的跳转与条件跳转改写为短形式
+（操作码 EB，或 70 + 条件码），迭代到不动点
+（@file{C23/Asm/Assemble.lean}）。指向未定义或外部符号的分支保持
+rel32 形式并带 PC32 重定位；@code{call} 带 PLT32 重定位，以便链接器
+能把它经由 PLT 路由（@pxref{Assembler Output Format}）。
+
+@node Conditional Set and Move Instructions
+@subsection 条件置位与条件传送指令
+
+@cindex @code{setcc}
+@cindex @code{cmovcc}
+
+@code{set}@var{cc} 把条件（与 @code{j}@var{cc} 相同的十六个条件及
+别名）以 0 或 1 存入其操作数，操作数应是字节寄存器或字节内存操作数；
+更宽的寄存器名（如 @code{%eax}）也可接受，并按其低字节等价形式编码。
+该助记符不带大小后缀。当操作数是 @code{%spl}、@code{%bpl}、
+@code{%sil} 或 @code{%dil} 之一时，编码器强制加 REX 前缀。
+
+@code{cmov}@var{cc} 有条件地把源（寄存器或内存）传送到目的寄存器。
+它不带大小后缀：操作宽度取自目的寄存器名，默认为 64 位。目的必须是
+寄存器。
+
+@node Exchange and Bit Instructions
+@subsection 交换、比较交换与位指令
+
+@code{bsf} 与 @code{bsr} 找出源（寄存器或内存）中最低（bsf）或最高
+（bsr）的置位位，并把其索引存入目的寄存器。@code{popcnt} 统计源中
+置位的数目。三者都接受寄存器目的与寄存器或内存源。@code{bswap}
+反转其 16、32 或 64 位寄存器操作数的字节序；没有 8 位形式。
+
+@code{xadd}、@code{cmpxchg} 与读-改-写算术指令中的任何一条都可以加
+@code{lock} 前缀，前缀写作一个独立的助记符
+（@code{lock addq $1, (%rsp)}），它会在编码中加入 @code{F0} 前缀。
+@cindex @code{xchg}
+@cindex @code{xadd}
+@cindex @code{cmpxchg}
+@cindex @code{bsf}
+@cindex @code{bsr}
+@cindex @code{popcnt}
+@cindex @code{bswap}
+@cindex @code{lock}
+
+
+@node Integer Floating-Point Conversion Instructions
+@subsection 整数与浮点转换指令
+
+@cindex @code{cvtsi2ss}
+@cindex @code{cvtsi2sd}
+@cindex @code{cvttss2si}
+@cindex @code{cvttsd2si}
+
+转换指令在整数寄存器与 XMM 标量单精度和双精度寄存器之间传送值。
+四条助记符是 @code{cvtsi2ss}、@code{cvtsi2sd}、@code{cvttss2si} 与
+@code{cvttsd2si}；它们都可以附加可选的大小后缀（32 位用 @code{l}，
+64 位用 @code{q}）（@code{cvtsi2ssl}、@code{cvtsi2sdq}、@dots{}）。
+
+@code{cvtsi2ss} 与 @code{cvtsi2sd} 把有符号整数（寄存器或内存）转换
+为 XMM 寄存器中的标量 float 或 double。整数操作数的宽度取自大小
+后缀（若带后缀），否则取自整数操作数的寄存器名（64 位寄存器名选择
+64 位形式）。
+
+@code{cvttss2si} 与 @code{cvttsd2si} 把 XMM 寄存器（或内存）中的
+标量 float 或 double 向零截断为寄存器中的有符号整数。整数目的的
+宽度同样取自大小后缀或目的寄存器名。
+
+@node Scalar SSE Instructions
+@subsection 标量 SSE 指令
+
+@cindex @code{movss}
+@cindex @code{movsd}
+@cindex @code{movaps}
+@cindex @code{movapd}
+@cindex @code{movd}
+@cindex @code{addss}
+@cindex @code{ucomisd}
+@cindex @code{pxor}
+
+受支持的 SSE 子集仅限标量。所有算术助记符都接受 XMM 目的和 XMM 或
+内存源。
+
+@table @code
+@item movss
+@itemx movsd
+把标量单精度（@code{movss}，F3 前缀）或双精度（@code{movsd}，F2 前缀）值从内存或 XMM 寄存器装入 XMM 寄存器，或把 XMM 寄存器存出到内存。
+
+@item movaps
+@itemx movapd
+装入或存出整个对齐的 XMM 寄存器（单精度或双精度形式）。
+
+@item movd
+@itemx movq
+在 XMM 寄存器与通用寄存器或内存之间传送 32 位（@code{movd}）或
+64 位（@code{movq}）值。编码取决于方向：通用寄存器或内存到 XMM 用
+操作码 6E（@code{movq} 到 64 位寄存器时带 REX.W），XMM 到通用寄存器
+用操作码 7E，XMM 到内存对 @code{movq} 用操作码 D6，XMM 到 XMM 或
+64 位内存装入用带 F3 前缀的操作码 7E 形式。
+
+@item addss
+@itemx addsd
+@itemx subss
+@itemx subsd
+@itemx mulss
+@itemx mulsd
+@itemx divss
+@itemx divsd
+标量加、减、乘、除，分单精度（@code{ss}）与双精度（@code{sd}）。
+
+@item sqrtss
+@itemx sqrtsd
+@itemx minss
+@itemx minsd
+@itemx maxss
+@itemx maxsd
+标量平方根、最小值与最大值。
+
+@item andps
+@itemx andpd
+@itemx andnps
+@itemx andnpd
+@itemx orps
+@itemx orpd
+@itemx xorps
+@itemx xorpd
+@itemx pxor
+对 XMM 寄存器做按位与、与非、或与异或，分单精度（@code{ps}）、
+双精度（@code{pd}）与整数（@code{pxor}）形式。
+
+@item ucomiss
+@itemx ucomisd
+@itemx comiss
+@itemx comisd
+比较 XMM 标量并设置整数标志；无序（@code{ucomis}）形式是可用于
+所有比较的形式。
+
+@item cvtss2sd
+@itemx cvtsd2ss
+把标量单精度转换为双精度，或把标量双精度转换为单精度。
+@end table
+
+不支持诸如 @code{movups} 与 @code{movupd} 之类的打包传送；请使用
+@code{movaps}/@code{movapd}。
+
+@node x87 Floating-Point Instructions
+@subsection x87 浮点指令
+
+@cindex @code{fld}
+@cindex @code{fstp}
+@cindex @code{fild}
+@cindex @code{fistp}
+@cindex @code{fxch}
+
+x87 子集的存在是为了让编译器能实现 long double（在本目标上
+@code{long double} 是 80 位扩展格式）以及 SSE 集合未覆盖的其余
+浮点操作。与其他所有内存操作数指令一样，x87 内存形式接受
+@code{%r8}@dots{}@code{%r15} 作为基址或变址寄存器；需要时编码器会
+发出带相应 @code{REX.X}/@code{REX.B} 位的 REX 前缀。
+
+@table @code
+@item flds
+@itemx fldl
+@itemx fldt
+把 32 位、64 位或 80 位浮点值从内存装入寄存器栈。
+
+@item fstps
+@itemx fstpl
+@itemx fstpt
+把栈顶存入内存并出栈。
+
+@item filds
+@itemx fildl
+@itemx fildll
+把有符号整数（16 位、32 位或 64 位）从内存装入栈。
+
+@item fistps
+@itemx fistpl
+@itemx fistpq
+@itemx fistpll
+把栈顶作为有符号整数存入内存并出栈。
+
+@item fisttps
+@itemx fisttpl
+@itemx fisttpq
+@itemx fisttpll
+把栈顶以向零截断的方式作为有符号整数存入内存并出栈。
+
+@item fldcw
+从内存装入 16 位控制字。
+
+@item fnstcw
+把 16 位控制字存入内存。
+
+@item fld
+@itemx fstp
+@itemx fxch
+@itemx fucomip
+栈寄存器形式：@code{fld %st(@var{i})} 压入 @code{%st(@var{i})} 的
+副本，@code{fstp %st(@var{i})} 存储并出栈，@code{fxch %st(@var{i})}
+交换，@code{fucomip %st(@var{i})} 把栈顶与 @code{%st(@var{i})} 比较
+并出栈，然后设置整数标志。
+
+@item fchs
+@itemx fabs
+@itemx fldz
+@itemx fld1
+变号、取绝对值、装入零与装入一；无操作数。
+
+@item faddp
+@itemx fsubp
+@itemx fsubrp
+@itemx fmulp
+@itemx fdivp
+@itemx fdivrp
+带出栈的算术；无操作数（隐含的操作数是栈顶两个寄存器）。
+@end table
+
+不支持：@code{fnstsw}、@code{fcomip}、算术指令的双操作数 @code{%st}
+形式、带操作数的 @code{faddp}，以及不带操作数的 @code{fxch}。
+
+@node Assembler Encoding Verification Against GNU as
+@subsection 与 GNU as 对照的编码验证
+
+@cindex GNU as，编码参照
+@cindex 编码验证
+
+本章中的每一条编码都逐字节对照 GNU as 验证过。@file{tests/asm_cov} 下的覆盖套件用 GNU as（版本 2.41）与 @code{c23cc -c} 各自汇编每条指令，转储两个目标文件的 @code{.text} 字节并进行比较；每个套件目录中的 @file{REPORT.md} 记录了所试每条指令的结果，包括被汇编器拒绝的那些。@file{Tests/Unit/X86.lean} 中的锁定编码向量由 @file{scripts/validate_x86_vectors.py} 对照 GNU as 验证。
+
+凡汇编器接受的指令，其编码都与 GNU as 逐字节一致。带 32 位地址寄存器的内存操作数被直接拒绝（见下文），因此永远不需要发出 0x67 地址大小前缀。
+
+@node Unsupported Assembler Instructions
+@subsection 未受支持的汇编器指令
+
+@cindex 不受支持的指令
+
+以下指令与形式@emph{不}属于汇编器的指令集，会被解析器拒绝：
+
+@itemize @bullet
+@item
+@code{bt}/@code{bts}/@code{btr}/@code{btc}、@code{lzcnt}/@code{tzcnt}、@code{shld}/@code{shrd}。
+@item
+@code{cbtw}/@code{cwtl} 及字节/字转换组的其他 AT&T 符号扩展拼写。
+@item
+移位与循环移位指令的单操作数形式。
+@item
+@code{int} @var{n}（@var{n} 不为 3），以及多字节 NOP（@code{nopw}、@code{nopl}）。
+@item
+@code{rep} 与 @code{movsb}、@code{stosb} 之外的任何串指令连用（@code{rep movsq} 及其同类）。
+@item
+打包 SSE 传送（@code{movups}、@code{movupd}）以及所有其他非标量 SSE 指令。
+@item
+x87 @code{fnstsw}、@code{fcomip}、双操作数 @code{%st} 算术形式、带操作数的 @code{faddp}，以及不带操作数的 @code{fxch}。
+@item
+@code{%fs:} 与 @code{%gs:} 之外的段覆盖前缀（@code{%cs:}、@code{%ds:}、@dots{}）、高字节寄存器 @code{%ah}/@code{%ch}/@code{%dh}/@code{%bh}、编号大于 15 的 XMM，以及所有 YMM/ZMM 寄存器。
+@item
+字符立即数与符号立即数（@code{$sym}）。
+@item
+带 32 位地址寄存器的内存操作数（@code{movl (%eax), %ecx}、@code{movl (%esp,%esi,4), %edx}、@dots{}）：必须使用 64 位寄存器，且诊断信息会给出 64 位拼写。
+@end itemize
+
+含有未知助记符或解析器不认识的操作数形式的行会被拒绝，输出为：
+
+@smallexample
+@var{file}:@var{line}:0: error: invalid assembly
+@end smallexample
+
+@noindent
+且汇编器以状态 1 退出。解析器接受但编码器无法表示的操作数组合则改为产生编码器诊断之一，例如 @code{error: encoder: unsupported instruction form}、@code{error: encoder: expected register or memory operand}、@code{error: encoder: %rsp cannot be an index} 或 @code{error: encoder: displacement out of range}。

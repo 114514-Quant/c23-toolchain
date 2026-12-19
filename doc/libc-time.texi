@@ -1,0 +1,366 @@
+@c doc/libc-time.texi -- DOC-LIBC-TIME
+@node Date and Time
+@section Date and Time
+
+@cindex date and time
+@cindex time zone, single UTC scale
+@cindex calendar time
+
+The header @code{<time.h>} (@file{include/time.h}) declares the time
+keeping facilities of the C library: the calendar time type @code{time_t},
+the processor time type @code{clock_t}, the broken-down time structure
+@code{struct tm}, the nanosecond-resolution structure @code{struct
+timespec}, and the functions that convert between them.  The facilities
+correspond to C23 subclause 7.29.
+
+The library has a @emph{single time scale}: UTC (@file{docs/DESIGN.md},
+@file{libc/src/time/tm.c}).  There is no timezone database, no daylight
+saving time and no locale-dependent time formatting, so @code{localtime}
+behaves exactly like @code{gmtime}, @code{mktime} behaves exactly like
+@code{timegm}, and @code{struct tm}'s @code{tm_isdst} member is always 0.
+Time zone conversions that other implementations perform with the local
+timezone therefore do not apply here; see @ref{Broken-Down Time
+Conversions}.
+
+@menu
+* Time Base Constants::         Macros of @code{<time.h>}
+* Time Types and Structures::    @code{clock_t}, @code{time_t}, @code{struct tm}, @code{struct timespec}
+* Obtaining the Current Time::  @code{time}, @code{clock}, @code{timespec_get}, @code{timespec_getres}
+* Broken-Down Time Conversions::  @code{gmtime}, @code{localtime}, @code{mktime}, @code{timegm}, @code{difftime}
+* Formatting Calendar Time::    @code{asctime}, @code{ctime} and @code{strftime}
+* strftime Conversion Specifiers::  The conversions accepted by @code{strftime}
+@end menu
+
+@node Time Base Constants
+@subsection Time Base Constants
+
+@cindex clock resolution constant
+@cindex clock bases for @code{timespec_get}
+
+@file{include/time.h} defines the following macros.
+
+@table @code
+@item CLOCKS_PER_SEC
+@opindex CLOCKS_PER_SEC
+The number of units of a @code{clock_t} value per second; it expands to
+@code{1000000L} (@file{include/time.h}).  Divide a @code{clock()} result
+by @code{CLOCKS_PER_SEC} to obtain seconds of processor time.
+
+@item TIME_UTC
+@opindex TIME_UTC
+Expands to @code{1}.  Selects the system-wide real-time (wall clock) time
+base for @code{timespec_get} and @code{timespec_getres} (C23 7.29.1).
+
+@item TIME_MONOTONIC
+@opindex TIME_MONOTONIC
+Expands to @code{2}.  Selects a clock that cannot go backwards and is
+not affected by adjustments of the wall clock.  Like @code{TIME_UTC},
+@code{TIME_MONOTONIC} is a standard C23 macro (C23 7.29.1).
+
+@item TIME_ACTIVE
+@opindex TIME_ACTIVE
+Expands to @code{3}.  Selects the CPU time consumed by the process.
+This macro is optional in C23 (C23 7.29.1: time bases other than
+@code{TIME_UTC} are optional); this implementation defines it.
+
+@item TIME_THREAD_ACTIVE
+@opindex TIME_THREAD_ACTIVE
+Expands to @code{4}.  Selects the CPU time consumed by the calling
+thread.  This macro is optional in C23 (C23 7.29.1); this
+implementation defines it.
+@end table
+
+The four @code{TIME_*} bases map one to one onto the Linux kernel clock
+ids @code{CLOCK_REALTIME} (0), @code{CLOCK_MONOTONIC} (1),
+@code{CLOCK_PROCESS_CPUTIME_ID} (2) and @code{CLOCK_THREAD_CPUTIME_ID}
+(3); the mapping is in @code{clock_id} in @file{libc/src/time/time.c},
+and the kernel ids are defined in the same file because they are part of
+the kernel ABI, not of any installed header.
+
+@node Time Types and Structures
+@subsection Time Types and Structures
+
+@cindex time_t type
+@cindex clock_t type
+@cindex struct tm
+@cindex struct timespec
+
+@file{include/time.h} defines the arithmetic types and structures used
+by the date and time functions.
+
+@table @code
+@item clock_t
+An arithmetic type capable of representing processor time; on the
+x86-64 target it is @code{long}, a signed 64-bit integer
+(@file{include/time.h}).  Units are @code{CLOCKS_PER_SEC}.
+
+@item time_t
+An arithmetic type capable of representing calendar time; on the
+x86-64 target it is @code{long}, counting seconds since the epoch
+1970-01-01 00:00:00 UTC (@file{include/time.h}).  The full signed
+64-bit range is usable, which covers instants from about 292 million
+years before to about 292 million years after the epoch; see
+@ref{Broken-Down Time Conversions} for the limits that survive the
+conversion to @code{struct tm}.
+
+@item struct tm
+Holds the calendar time broken down into nine members
+(@file{include/time.h}): @code{tm_sec} (seconds after the minute, in
+the range [0, 60]), @code{tm_min} (minutes after the hour, [0, 59]),
+@code{tm_hour} (hours since midnight, [0, 23]), @code{tm_mday} (day of
+the month, [1, 31]), @code{tm_mon} (months since January, [0, 11]),
+@code{tm_year} (years since 1900), @code{tm_wday} (days since Sunday,
+[0, 6]), @code{tm_yday} (days since January 1, [0, 365]) and
+@code{tm_isdst} (daylight saving flag).  Because the library has no
+daylight saving time, @code{tm_isdst} is always 0 and is ignored on
+input to @code{mktime} and @code{timegm}.
+
+@item struct timespec
+Holds a time in seconds and nanoseconds (@file{include/time.h}):
+@code{tv_sec} of type @code{time_t} and @code{tv_nsec} of type
+@code{long}, in the range [0, 999999999].
+@end table
+
+@node Obtaining the Current Time
+@subsection Obtaining the Current Time
+
+@cindex wall-clock time
+@cindex processor time
+@cindex monotonic time
+
+The functions in this section read the current time.  All of them are
+implemented on top of the @code{clock_gettime} and @code{clock_getres}
+system calls (@file{libc/src/time/time.c}); the raw syscall interface
+and the @code{__syscall_ret} helper, which turns a @code{-@var{errno}}
+kernel result into a @code{-1} return with @code{errno} set, live in
+@file{libc/src/internal/syscall.h}.
+
+@deftypefn {Library Function} time_t time (time_t *@var{timer})
+Returns the calendar time as seconds since the epoch, and, if
+@var{timer} is not a null pointer, also stores the same value in
+@code{*@var{timer}}.  It reads the @code{CLOCK_REALTIME} clock with the
+@code{clock_gettime} system call (@file{libc/src/time/time.c}).  On
+system call failure it returns @code{(time_t)-1} with @code{errno} set
+to the kernel error.  Successive calls never return a smaller value
+except across a wall-clock adjustment.
+@end deftypefn
+
+@deftypefn {Library Function} clock_t clock (void)
+Returns an approximation of the processor time used by the process,
+measured with the @code{CLOCK_PROCESS_CPUTIME_ID} kernel clock and
+scaled to @code{CLOCKS_PER_SEC} units (@file{libc/src/time/time.c}).
+The value is the CPU time consumed by the process since it started, and
+it never decreases within the lifetime of the process
+(@file{tests/c/libc/w5_time/t_clock_basic.c}).  Dividing by
+@code{CLOCKS_PER_SEC} yields seconds.  On system call failure it returns
+@code{(clock_t)-1} with @code{errno} set.  The scaling cannot overflow
+a 64-bit @code{clock_t} for roughly 292000 years of accumulated CPU
+time (@file{libc/src/time/time.c}).
+@end deftypefn
+
+@deftypefn {Library Function} double difftime (time_t @var{t1}, time_t @var{t0})
+Returns @code{@var{t1} - @var{t0}} as a @code{double}.  The difference
+is computed with wrapping unsigned arithmetic, so the result is exact
+whenever the mathematical difference is representable in @code{time_t}
+(@file{libc/src/time/time.c}).
+@end deftypefn
+
+@deftypefn {Library Function} int timespec_get (struct timespec *@var{ts}, int @var{base})
+Stores the current time of the clock selected by @var{base} in
+@code{*@var{ts}} and returns @var{base}.  Supported bases are
+@code{TIME_UTC}, @code{TIME_MONOTONIC}, @code{TIME_ACTIVE} and
+@code{TIME_THREAD_ACTIVE} (@file{libc/src/time/time.c}).  If @var{base}
+is not one of these, or the underlying system call fails, the function
+returns 0 and leaves @code{*@var{ts}} unchanged in the unsupported-base
+case.  @code{timespec_get(&@var{ts}, TIME_UTC)} agrees with
+@code{time} to within the call interval
+(@file{tests/c/libc/w5_time/t_ts_get_utc.c}).
+@end deftypefn
+
+@deftypefn {Library Function} int timespec_getres (struct timespec *@var{ts}, int @var{base})
+Stores the resolution of the clock selected by @var{base} in
+@code{*@var{ts}} and returns @var{base}; it uses the
+@code{clock_getres} system call (@file{libc/src/time/time.c}).  The
+same four bases are supported as for @code{timespec_get}; an
+unsupported base returns 0.  The resolution has @code{tv_sec} equal to
+0 and a positive @code{tv_nsec} on this target
+(@file{tests/c/libc/w5_time/t_ts_getres.c}).
+@end deftypefn
+
+@node Broken-Down Time Conversions
+@subsection Broken-Down Time Conversions
+
+@cindex broken-down time
+@cindex UTC, only time zone
+@cindex tm_isdst, always zero
+
+These functions convert between a @code{time_t} second count and a
+@code{struct tm} broken-down time.  All calendar arithmetic is the
+proleptic Gregorian calendar, implemented by the internal helpers
+@code{__c23_days_from_civil} and @code{__c23_civil_from_days} in
+@file{libc/src/time/tm.c} and declared in @file{libc/src/time/tm_impl.h};
+both directions go through the same helpers, so encoding and decoding
+are exact inverses over the whole representable range.
+
+@deftypefn {Library Function} {struct tm *} gmtime (const time_t *@var{timer})
+@deftypefnx {Library Function} {struct tm *} localtime (const time_t *@var{timer})
+Break @code{*@var{timer}} down into a @code{struct tm} expressed in UTC
+and return a pointer to it.  There is no local time zone, so
+@code{localtime} is exactly @code{gmtime} (@file{libc/src/time/tm.c});
+the two agree field for field
+(@file{tests/c/libc/w5_time/t_localtime_utc.c}).  The result is stored in
+a static buffer shared by all calls of both functions, so a later call
+overwrites it; use @code{gmtime_r} or @code{localtime_r} when the
+result must survive.  If the year of the broken-down time does not fit
+in @code{int} (that is, @code{tm_year} would overflow), the functions
+return a null pointer and the static buffer is untouched
+(@file{tests/c/libc/w5_time/t_gmtime_overflow.c}).
+@end deftypefn
+
+@deftypefn {Library Function} {struct tm *} gmtime_r (const time_t *@var{timer}, struct tm *@var{result})
+@deftypefnx {Library Function} {struct tm *} localtime_r (const time_t *@var{timer}, struct tm *@var{result})
+The reentrant counterparts of @code{gmtime} and @code{localtime}: the
+broken-down time is stored in @code{*@var{result}} and @var{result} is
+returned (@file{libc/src/time/tm.c}).  They return a null pointer when
+the year does not fit in @code{int}, in which case
+@code{*@var{result}} is untouched.
+@end deftypefn
+
+@deftypefn {Library Function} time_t mktime (struct tm *@var{tm})
+@deftypefnx {Library Function} time_t timegm (struct tm *@var{tm})
+Encode the broken-down time in @code{*@var{tm}} as a @code{time_t}
+second count and return it.  Because the only time scale is UTC,
+@code{mktime} and @code{timegm} are the same function
+(@file{libc/src/time/tm.c}).  Members of the structure may be out of
+range: the encoding normalizes them, carries overflow into the
+higher-ranked members, and writes the normalized values back through
+the internal decoder, so on return all nine members, including
+@code{tm_wday} and @code{tm_yday}, describe the encoded time
+(@file{tests/c/libc/w5_time/t_mktime_normalize.c}).  @code{tm_isdst}
+is ignored on input
+and set to 0 on output.  If the encoded time does not fit in
+@code{time_t}, the functions return @code{(time_t)-1}; note that this
+value is indistinguishable from the valid instant 1969-12-31
+23:59:59 UTC.
+@end deftypefn
+
+The conversion to @code{struct tm} fails when the year does not fit in
+@code{int}; the conversion from @code{struct tm} fails when the day
+count exceeds about @t{±106751991167300} days, beyond which
+@code{days * 86400} would not fit in @code{time_t}
+(@file{libc/src/time/tm.c}).
+
+@node Formatting Calendar Time
+@subsection Formatting Calendar Time
+
+@cindex asctime format
+@cindex date formatting
+
+@deftypefn {Library Function} {char *} asctime (const struct tm *@var{tm})
+@deftypefnx {Library Function} {char *} asctime_r (const struct tm *@var{tm}, char *@var{buf})
+Format the broken-down time as the fixed 25-character string
+
+@smallexample
+"Www Mmm dd hh:mm:ss yyyy\n"
+@end smallexample
+
+@noindent
+for example @t{"Thu Jan  1 00:00:00 1970"} (@file{libc/src/time/}).
+The day-of-month field is space-padded to width 3, the numeric fields
+are zero-padded to width 2, and the year is printed without padding,
+with a minus sign for negative years.  The string ends in a newline
+and a null character, so @var{buf} of @code{asctime_r} must hold at
+least 26 bytes (@file{libc/src/time/tm.c}).  @code{asctime} returns a
+pointer to a static buffer that later calls overwrite;
+@code{asctime_r} stores the result in the caller's array and returns
+@var{buf}.  The members @code{tm_wday} and @code{tm_mon} are used
+directly as indices into the day and month name tables, so they must
+be in their normal ranges.
+@end deftypefn
+
+@deftypefn {Library Function} {char *} ctime (const time_t *@var{timer})
+@deftypefnx {Library Function} {char *} ctime_r (const time_t *@var{timer}, char *@var{buf})
+Equivalent to @code{asctime(localtime(@var{timer}))} and
+@code{asctime_r(localtime_r(@var{timer}, &@var{tmp}), @var{buf})}
+respectively (@file{libc/src/time/tm.c}).  The same static-buffer and
+26-byte-buffer rules as for @code{asctime} apply.
+@end deftypefn
+
+@deftypefn {Library Function} size_t strftime (char *restrict @var{s}, size_t @var{max}, const char *restrict @var{format}, const struct tm *restrict @var{tm})
+Format the broken-down time @code{*@var{tm}} into the array
+@code{@var{s}} according to @var{format}, writing at most @var{max}
+bytes including the terminating null character.  Ordinary characters
+are copied unchanged; a conversion specifier starts with @code{%}.
+All conversions of C23 7.29.3.5 are supported; they are listed in
+@ref{strftime Conversion Specifiers}.  The function returns the number
+of characters placed in the array, not counting the terminating null.
+If the output including the null does not fit (or @var{max} is 0), it
+returns 0; in that case the characters written before the overflow
+remain in the array without a terminating null, which the standard
+leaves indeterminate (@file{libc/src/time/strftime.c}).  The @code{E}
+and @code{O} modifiers are accepted and select the same rendering as
+the plain conversion, because the alternative representations of the
+@code{"C"} locale are the plain ones.
+@end deftypefn
+
+@node strftime Conversion Specifiers
+@subsection strftime Conversion Specifiers
+
+@cindex strftime conversions
+@cindex conversion specifiers for dates
+
+The @code{"C"} locale replacements produced by @code{strftime}
+(@file{libc/src/time/strftime.c}) are the following.  Numeric
+conversions are zero-padded to the width shown, except @code{%e},
+which is space-padded, and @code{%Y} and @code{%G}, which use at least
+four digits.
+
+@multitable @columnfractions .12 .60 .28
+@headitem Specifier @tab Replacement @tab Example
+@item @code{%a} @tab Abbreviated weekday name @tab @t{Tue}
+@item @code{%A} @tab Full weekday name @tab @t{Tuesday}
+@item @code{%b}, @code{%h} @tab Abbreviated month name @tab @t{Dec}
+@item @code{%B} @tab Full month name @tab @t{December}
+@item @code{%c} @tab @code{"%a %b %e %H:%M:%S %Y"} @tab @t{Tue Dec 15 12:34:56 2026}
+@item @code{%C} @tab Century, @code{year / 100}, two digits @tab @t{20}
+@item @code{%d} @tab Day of the month, two digits @tab @t{15}
+@item @code{%D} @tab @code{"%m/%d/%y"} @tab @t{12/15/26}
+@item @code{%e} @tab Day of the month, space-padded @tab @t{" 15"}
+@item @code{%F} @tab @code{"%Y-%m-%d"} @tab @t{2026-12-15}
+@item @code{%g} @tab Two-digit ISO 8601 week-based year @tab @t{26}
+@item @code{%G} @tab ISO 8601 week-based year, at least four digits @tab @t{2026}
+@item @code{%H} @tab Hour (24-hour clock), two digits @tab @t{12}
+@item @code{%I} @tab Hour (12-hour clock), [01, 12] @tab @t{12}
+@item @code{%j} @tab Day of the year, [001, 366] @tab @t{349}
+@item @code{%m} @tab Month, [01, 12] @tab @t{12}
+@item @code{%M} @tab Minute @tab @t{34}
+@item @code{%n} @tab Newline character @tab
+@item @code{%p} @tab @t{"AM"} for hours below 12, otherwise @t{"PM"} @tab @t{PM}
+@item @code{%r} @tab @code{"%I:%M:%S %p"} @tab @t{12:34:56 PM}
+@item @code{%R} @tab @code{"%H:%M"} @tab @t{12:34}
+@item @code{%S} @tab Second, [00, 60] @tab @t{56}
+@item @code{%t} @tab Tab character @tab
+@item @code{%T} @tab @code{"%H:%M:%S"} @tab @t{12:34:56}
+@item @code{%u} @tab ISO weekday number, Monday = 1, Sunday = 7 @tab @t{2}
+@item @code{%U} @tab Week number, Sunday as first day, [00, 53] @tab @t{50}
+@item @code{%V} @tab ISO 8601 week number, [01, 53] @tab @t{50}
+@item @code{%w} @tab Weekday number, Sunday = 0 @tab @t{2}
+@item @code{%W} @tab Week number, Monday as first day, [00, 53] @tab @t{52}
+@item @code{%x} @tab @code{"%m/%d/%y"} (same as @code{%D}) @tab @t{12/15/26}
+@item @code{%X} @tab @code{"%H:%M:%S"} (same as @code{%T}) @tab @t{12:34:56}
+@item @code{%y} @tab Year within the century, two digits @tab @t{26}
+@item @code{%Y} @tab Year, at least four digits @tab @t{2026}
+@item @code{%z} @tab UTC offset; always @t{"+0000"} here @tab @t{+0000}
+@item @code{%Z} @tab Time zone name; always @t{"UTC"} here @tab @t{UTC}
+@item @code{%%} @tab A single @code{%} @tab @t{%}
+@end multitable
+
+The ISO 8601 week-based conversions (@code{%g}, @code{%G}, @code{%V})
+take the year and week of the Thursday of the same Monday-based week;
+week 1 is the week containing the first Thursday of its year
+(@file{libc/src/time/strftime.c}, function @code{iso_week}).
+
+A trailing @code{%} in the format, and a @code{%} followed by a
+character that is not a conversion specifier, are undefined behavior in
+C23; this implementation emits the @code{%} and the character
+literally (@file{libc/src/time/strftime.c}).

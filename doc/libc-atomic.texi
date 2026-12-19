@@ -1,0 +1,291 @@
+@c doc/libc-atomic.texi -- Atomic Operations.
+@node Atomic Operations
+@chapter Atomic Operations
+@cindex atomics
+@cindex @code{<stdatomic.h>}
+@cindex @code{_Atomic} type qualifier
+
+The @code{<stdatomic.h>} interface of C23 (section 7.17 of the C
+standard) exposes the atomic operations of the platform as ordinary C
+functions and types.  The implementation has two halves: the compiler
+recognizes the @code{_Atomic} type qualifier and the generic atomic
+functions, and the library provides the typedefs, the
+@code{atomic_flag} type and the fallback entry points.  The compiler
+side lives in @file{C23/Sema/Atomic.lean} (type checking of the
+@code{__atomic_*}, @code{__c11_atomic_*} and @code{__sync_*} builtins),
+@file{C23/IR/LowerAtomic.lean} (lowering of @code{_Atomic} lvalues and
+builtin calls to atomic IR) and @file{C23/CG/Atomic.lean} (code
+selection for the x86-64 instructions); the library side lives in
+@file{include/stdatomic.h}, @file{libc/src/internal/atomic.h} and
+@file{libc/arch/x86_64/atomic.s}.
+
+@menu
+* Atomic Types::
+* Memory Order::
+* Lock-Free Property::
+* Atomic Initialization::
+* Generic Atomic Operations::
+* Atomic Limitations::
+@end menu
+
+@node Atomic Types
+@section Atomic Types
+@cindex atomic types
+@cindex @code{atomic_int}
+
+An atomic object is declared with the @code{_Atomic} type qualifier,
+@code{_Atomic int}, or with one of the typedefs below, which are
+aliases for the corresponding @code{_Atomic}-qualified type.  In the
+following sections @code{A} denotes any atomic type suitable for the
+operation: an integer type of 1, 2, 4 or 8 bytes, a pointer type, or
+@code{atomic_bool}.  The floating types @code{atomic_float} and
+@code{atomic_double} exist as well, but only their load and store
+operations are supported; the exchange, compare-and-exchange and
+read-modify-write operations reject them with a diagnostic.
+
+@ftable @code
+@item atomic_flag
+The smallest flag type: a one-byte object that can be tested-and-set
+and cleared.  It is the only atomic type that is guaranteed to be
+usable without further initialization support.
+
+@item atomic_bool
+@itemx atomic_char
+@itemx atomic_schar
+@itemx atomic_uchar
+@itemx atomic_short
+@itemx atomic_ushort
+@itemx atomic_int
+@itemx atomic_uint
+@itemx atomic_long
+@itemx atomic_ulong
+@itemx atomic_llong
+@itemx atomic_ullong
+@itemx atomic_char8_t
+@itemx atomic_char16_t
+@itemx atomic_char32_t
+@itemx atomic_wchar_t
+The integer types of the basic character and integer widths.
+
+@item atomic_int_least8_t @r{to} atomic_int_fast64_t
+@itemx atomic_uint_least8_t @r{to} atomic_uint_fast64_t
+The @code{<stdint.h>} least and fast integer widths, signed and
+unsigned.
+
+@item atomic_size_t
+@itemx atomic_ptrdiff_t
+@itemx atomic_intptr_t
+@itemx atomic_uintptr_t
+@itemx atomic_intmax_t
+@itemx atomic_uintmax_t
+The pointer-adjacent and widest integer types.
+
+@item atomic_float
+@itemx atomic_double
+The floating types.  Only @code{atomic_load}, @code{atomic_store} and
+their @code{_explicit} forms are supported for them.
+@end ftable
+
+@node Memory Order
+@section Memory Order
+@cindex memory order
+@cindex @code{memory_order}
+@cindex sequential consistency
+
+@deftp {Data Type} memory_order
+The enumeration of the C memory orders: @code{memory_order_relaxed},
+@code{memory_order_consume}, @code{memory_order_acquire},
+@code{memory_order_release}, @code{memory_order_acq_rel} and
+@code{memory_order_seq_cst}.
+@end deftp
+
+The implementation executes every atomic operation sequentially
+consistent.  A weaker order argument is accepted --- it is evaluated
+like any function argument, so side effects and diagnostics are not
+lost --- and then ignored: the operation runs as if
+@code{memory_order_seq_cst} had been passed.  This holds for the
+@code{_explicit} forms, for the failure argument of the
+compare-and-exchange operations and for the fence operations.  A
+program that relies on the weaker ordering of, say,
+@code{memory_order_relaxed} for performance has no guarantee beyond
+sequential consistency; the argument exists so that
+standard-conforming source compiles unchanged.
+
+The reason is the single fixed lowering on x86-64: a relaxed load and
+a sequentially consistent load are the same @code{mov}, a store is
+always the implicitly locked @code{xchg}, and a fence is always
+@code{mfence}.  Distinguishing the orders would require a second
+lowering per operation for no benefit on this target, where the
+hardware memory model (TSO) already provides acquire semantics for
+loads and release semantics for stores.
+
+@node Lock-Free Property
+@section Lock-Free Property
+@cindex lock-free atomics
+
+Every atomic object of 1, 2, 4 or 8 bytes is always lock-free: the
+operations compile to single x86-64 instructions and no hidden lock is
+taken.  The feature macros all expand to the value 2 (always
+lock-free):
+
+@ftable @code
+@item ATOMIC_BOOL_LOCK_FREE
+@itemx ATOMIC_CHAR_LOCK_FREE
+@itemx ATOMIC_CHAR16_T_LOCK_FREE
+@itemx ATOMIC_CHAR32_T_LOCK_FREE
+@itemx ATOMIC_WCHAR_T_LOCK_FREE
+@itemx ATOMIC_SHORT_LOCK_FREE
+@itemx ATOMIC_INT_LOCK_FREE
+@itemx ATOMIC_LONG_LOCK_FREE
+@itemx ATOMIC_LLONG_LOCK_FREE
+@itemx ATOMIC_POINTER_LOCK_FREE
+2 for every width the implementation supports.
+@end ftable
+
+@code{atomic_is_lock_free} returns true for every object of a
+supported width, for all widths at once and for @code{atomic_flag}.
+
+@node Atomic Initialization
+@section Atomic Initialization
+@cindex atomic initialization
+@cindex @code{ATOMIC_VAR_INIT}
+
+An atomic object with static storage duration is valid when
+initialized to all-zero bytes, like every other static object in this
+implementation; @code{static atomic_int counter;} needs no explicit
+initializer.  An automatic atomic object is initialized with a plain
+initializer, @code{atomic_int x = 5;}.  The C11 spelling
+@code{ATOMIC_VAR_INIT(5)} also works: C23 removed the macro, but this
+header still defines it, in every language mode, as a compatible alias
+for the plain initializer.  Code that must compile against glibc as
+well should prefer the plain initializer, because glibc's
+@code{stdatomic.h} defines @code{ATOMIC_VAR_INIT} only in C17 and
+earlier modes, so in C23 mode the C11 spelling fails to link there.
+A dynamic initialization uses @code{atomic_init}.
+
+@deftypefun void atomic_init (volatile A *@var{object}, A @var{value})
+Initializes @var{object} with @var{value}.  This is not an atomic
+operation: the object must not be accessed by other threads until the
+call returns.
+@end deftypefun
+
+@code{atomic_flag} objects are initialized with
+@code{ATOMIC_FLAG_INIT}, which expands to @code{@{ 0 @}} so that a
+fresh flag is always in the clear state.
+
+@node Generic Atomic Operations
+@section Generic Atomic Operations
+@cindex atomic operations
+@cindex @code{atomic_load}
+@cindex @code{atomic_store}
+@cindex @code{atomic_exchange}
+@cindex @code{atomic_compare_exchange}
+@cindex @code{atomic_fetch_add}
+
+The generic functions below work on every atomic type @code{A}.  Each
+has an @code{_explicit} variant that takes the memory order as its
+last argument; the plain form uses @code{memory_order_seq_cst}.  All
+operations are sequentially consistent in this implementation, see
+@ref{Memory Order}.
+
+@deftypefn {Generic Function} A atomic_load (volatile A *@var{object})
+@deftypefnx {Generic Function} A atomic_load_explicit (volatile A *@var{object}, memory_order @var{order})
+Returns the value of *@var{object}.
+@end deftypefn
+
+@deftypefn {Generic Function} void atomic_store (volatile A *@var{object}, A @var{value})
+@deftypefnx {Generic Function} void atomic_store_explicit (volatile A *@var{object}, A @var{value}, memory_order @var{order})
+Stores @var{value} into *@var{object}.
+@end deftypefn
+
+@deftypefn {Generic Function} A atomic_exchange (volatile A *@var{object}, A @var{value})
+@deftypefnx {Generic Function} A atomic_exchange_explicit (volatile A *@var{object}, A @var{value}, memory_order @var{order})
+Stores @var{value} and returns the previous value of *@var{object}.
+@end deftypefn
+
+@deftypefn {Generic Function} _Bool atomic_compare_exchange_strong (volatile A *@var{object}, A *@var{expected}, A @var{desired})
+@deftypefnx {Generic Function} _Bool atomic_compare_exchange_strong_explicit (volatile A *@var{object}, A *@var{expected}, A @var{desired}, memory_order @var{success}, memory_order @var{failure})
+@deftypefnx {Generic Function} _Bool atomic_compare_exchange_weak (volatile A *@var{object}, A *@var{expected}, A @var{desired})
+@deftypefnx {Generic Function} _Bool atomic_compare_exchange_weak_explicit (volatile A *@var{object}, A *@var{expected}, A @var{desired}, memory_order @var{success}, memory_order @var{failure})
+Compares *@var{object} with *@var{expected}; if equal, stores
+@var{desired} and returns true, otherwise loads the observed value
+into *@var{expected} and returns false.  The @code{_weak} forms may
+fail spuriously and are meant for retry loops.
+@end deftypefn
+
+@deftypefn {Generic Function} A atomic_fetch_add (volatile A *@var{object}, A @var{value})
+@deftypefnx {Generic Function} A atomic_fetch_sub (volatile A *@var{object}, A @var{value})
+@deftypefnx {Generic Function} A atomic_fetch_and (volatile A *@var{object}, A @var{value})
+@deftypefnx {Generic Function} A atomic_fetch_or (volatile A *@var{object}, A @var{value})
+@deftypefnx {Generic Function} A atomic_fetch_xor (volatile A *@var{object}, A @var{value})
+@deftypefnx {Generic Function} A atomic_fetch_add_explicit (volatile A *@var{object}, A @var{value}, memory_order @var{order})
+@deftypefnx {Generic Function} A atomic_fetch_sub_explicit (volatile A *@var{object}, A @var{value}, memory_order @var{order})
+@deftypefnx {Generic Function} A atomic_fetch_and_explicit (volatile A *@var{object}, A @var{value}, memory_order @var{order})
+@deftypefnx {Generic Function} A atomic_fetch_or_explicit (volatile A *@var{object}, A @var{value}, memory_order @var{order})
+@deftypefnx {Generic Function} A atomic_fetch_xor_explicit (volatile A *@var{object}, A @var{value}, memory_order @var{order})
+Read-modify-write *@var{object} and return the previous value.  The
+arithmetic and bitwise operations work on integers and, for
+@code{fetch_add} and @code{fetch_sub}, on pointers.  For pointers the
+step is one element: @code{atomic_fetch_add(&p, 1)} on an
+@code{int *_Atomic} advances the pointer by @code{sizeof(int)} bytes,
+matching C++ @code{fetch_add} and clang.  GCC's @code{atomic_fetch_add}
+instead treats a pointer operand as @code{uintptr_t} and adds the raw
+value without scaling; tests that rely on the element-scaled semantics
+are validated against clang only (@code{// ORACLE: clang}).
+@end deftypefn
+
+@deftypefn {Generic Function} _Bool atomic_flag_test_and_set (volatile atomic_flag *@var{object})
+@deftypefnx {Generic Function} _Bool atomic_flag_test_and_set_explicit (volatile atomic_flag *@var{object}, memory_order @var{order})
+Sets the flag and returns the previous state.
+@end deftypefn
+
+@deftypefn {Generic Function} void atomic_flag_clear (volatile atomic_flag *@var{object})
+@deftypefnx {Generic Function} void atomic_flag_clear_explicit (volatile atomic_flag *@var{object}, memory_order @var{order})
+Clears the flag.
+@end deftypefn
+
+@deftypefn {Generic Function} void atomic_thread_fence (memory_order @var{order})
+@deftypefnx {Generic Function} void atomic_signal_fence (memory_order @var{order})
+Fences.  A thread fence compiles to @code{mfence}; a signal fence
+compiles to nothing, see @ref{Atomic Limitations}.
+@end deftypefn
+
+@deftypefn {Generic Function} T kill_dependency (T @var{expression})
+Returns @var{expression} and breaks a dependency chain begun by an
+@code{memory_order_consume} load, allowing the compiler to reorder
+subsequent dependent loads.
+@end deftypefn
+
+@node Atomic Limitations
+@section Atomic Limitations
+@cindex atomics, limitations
+
+@itemize @bullet
+@item
+Every operation is sequentially consistent regardless of the order
+argument, as described above; the weaker orders are accepted but not
+distinguished.
+
+@item
+Only objects of 1, 2, 4 or 8 bytes are supported.  The @code{_Atomic}
+qualifier is accepted on larger or aggregate types (so @code{sizeof}
+and plain accesses work), but the atomic operations on them are
+rejected with a diagnostic.
+
+@item
+For the floating types @code{atomic_float} and @code{atomic_double}
+only @code{atomic_load} and @code{atomic_store} are supported;
+@code{atomic_exchange}, the compare-and-exchange operations and the
+@code{atomic_fetch_*} operations reject a floating-point operand with
+a diagnostic.  No @code{atomic_long_double} typedef is provided.
+
+@item
+@code{atomic_signal_fence} compiles to nothing: the compiler treats it
+as a compiler barrier only, since a signal handler on this target runs
+on the same thread and the hardware orders the accesses.
+
+@item
+The @code{__sync_*} legacy builtins are accepted and are sequentially
+consistent, matching their specification; they map onto the same
+operations as the C11 forms.
+@end itemize

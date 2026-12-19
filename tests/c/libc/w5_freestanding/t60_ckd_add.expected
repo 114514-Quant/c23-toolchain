@@ -1,0 +1,5 @@
+ckd_add(2,3)=5 ovf=0
+ckd_add(-5,5)=0 ovf=0
+ckd_add(INT32_MAX,1)=-2147483648 ovf=1
+ckd_add_wide(INT32_MAX,1)=2147483648 ovf=0
+ckd_add(UINT32_MAX,1)=0 ovf=1

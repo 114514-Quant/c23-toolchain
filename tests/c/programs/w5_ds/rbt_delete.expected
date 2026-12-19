@@ -1,0 +1,6 @@
+count=10 blackheight=3 valid=1
+pre:20B 10R 5B 1R 15B 12R 30R 25B 40B 45R
+in: 1 5 10 12 15 20 25 30 40 45
+after count=5 blackheight=3 valid=1
+pre:20B 10B 12R 45B 25R
+in: 10 12 20 25 45

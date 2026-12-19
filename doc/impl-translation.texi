@@ -1,0 +1,69 @@
+@c doc/impl-translation.texi -- DOC-IMPL-CORE
+@node Translation implementation
+@section Translation implementation
+@cindex translation phases
+@cindex diagnostics, format of
+@cindex white space, in translation phase 3
+
+@itemize @bullet
+@item
+@cite{How a diagnostic is identified (3.13, 5.1.1.3).}
+
+Diagnostics are written to standard error, one per line, in the form
+
+@smallexample
+@var{file}:@var{line}:@var{column}: @var{severity}: @var{message}
+@end smallexample
+
+@noindent
+where @var{file} is the source file name as given on the command line,
+@var{line} and @var{column} are the 1-based line and column of the
+offending construct (a value of 0 means the location is unknown), and
+@var{severity} is one of @code{error}, @code{warning}, or @code{note}
+(@file{C23/Core/Basic.lean}).  A diagnostic is identified by its source
+location and message text; the implementation does not assign diagnostic
+identifiers or numeric codes.  Failures detected by the driver itself,
+before or after translation, are reported without a source location as
+@samp{c23cc: error: @var{message}} (@file{C23/Driver/Main.lean}).
+
+The compiler exits with status 1 if any diagnostic of severity
+@code{error} was produced, and with status 0 otherwise.
+
+Diagnostics of severity @code{warning} are controlled by @option{-W}
+options (@file{C23/Core/LangOpts.lean}).  Each warning names a flag
+(without the @option{-W}); a warning is on by default, enabled by
+@option{-Wall} or @option{-Wextra}, or only by an explicit
+@option{-W@var{flag}}, according to its group in the warning table; an unknown
+@option{-W@var{flag}} is itself reported as a warning.
+@option{-w} suppresses
+every warning, and @option{-Werror} (or @option{-Werror=@var{flag}})
+reports an enabled warning as an error, so that the compilation fails.
+The warnings the compiler produces come from the preprocessor (the
+@code{#warning} directive, under the @code{cpp} flag), from the semantic
+analyzer (for example @code{implicit-function-declaration} and unknown
+@code{__attribute__} names), and from the lint passes that run after a
+successful analysis (unused variables, parameters, functions and labels,
+@code{return-type}, @code{implicit-fallthrough}, format-string checks,
+and the @code{uninitialized} family).  ISO-conformance diagnostics use
+the @code{pedantic} flag: silent by default, warnings with
+@option{-pedantic}, errors with @option{-pedantic-errors}.
+@end itemize
+
+@itemize @bullet
+@item
+@cite{Whether each nonempty sequence of white-space characters other than new-line is retained or replaced by one space character in translation phase 3 (5.1.1.2).}
+
+Each nonempty sequence of white-space characters other than new-line
+(space, horizontal tab, carriage return, form feed, and vertical tab) is
+replaced by one space character in translation phase 3; it is not retained
+in its original form.  A comment is likewise replaced by one space
+character, as the standard requires.  New-line characters are retained:
+they terminate the logical line, which is the unit against which
+preprocessor directives are recognized (@file{C23/Lex/PPTok.lean}).
+
+In preprocessed output produced with @option{-E}, a single space is
+written wherever a white-space sequence or comment appeared, and an
+additional separating space is inserted between adjacent preprocessing
+tokens that would otherwise form a single token when read back
+(@file{C23/PP/Print.lean}).
+@end itemize

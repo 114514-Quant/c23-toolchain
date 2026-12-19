@@ -1,0 +1,20 @@
+lvl0=18
+lvl1=2
+lvl2=2
+lvl3=0
+lvl4=0
+lvl5=0
+level=3
+walk: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 17 19 20
+find(1)=1
+find(7)=1
+find(14)=1
+find(20)=1
+find(0)=0
+find(16)=0
+find(9)=1
+find(21)=0
+found=5 probes=38
+removed=5 level=3
+walk: 2 3 4 5 6 8 10 11 12 13 14 17 19
+sorted=1

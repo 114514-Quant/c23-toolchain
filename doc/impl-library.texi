@@ -1,0 +1,246 @@
+@c doc/impl-library.texi -- DOC-IMPL-LIB1
+@node Library functions implementation
+@section Library functions implementation
+
+@cindex library, implementation-defined behavior
+@cindex implementation-defined behavior, library functions
+@cindex freestanding programs, library facilities
+
+This section documents the implementation-defined behavior of the C
+library, as enumerated in Annex J.3.13 of ISO/IEC 9899:2024.  The
+library is self-contained: it is compiled from the sources under
+@file{libc/src} against the headers in @file{include}, and a program
+produced by @command{c23cc} depends on nothing but the Linux kernel
+system-call interface (@file{docs/DESIGN.md}).  The behavior described
+here therefore covers the whole library, from the diagnostic printed by
+@code{assert} to the floating-point environment maintained in the SSE
+control and status registers.
+
+@menu
+* Library functions general implementation::
+* Library functions stdio implementation::
+* Library functions utilities implementation::
+@end menu
+
+@node Library functions general implementation
+@subsection Library functions general implementation
+
+@cindex freestanding programs, library facilities
+@cindex assert macro, diagnostic format
+@cindex floating-point status flags, representation
+@cindex setlocale, supported locales
+@cindex float_t and double_t types
+@cindex decimal floating types, not supported
+@cindex math functions, error handling
+@cindex fmod, second argument of zero
+@cindex remainder, second argument of zero
+@cindex remquo, quotient modulus
+@cindex signal handlers, reinstallation
+@cindex NULL macro, expansion
+
+@itemize @bullet
+@item
+@cite{Any library facilities available to a freestanding program, other than the minimal set required by Clause 4 (5.1.2.2).}
+
+The implementation does not distinguish between hosted and freestanding
+programs: the entire library, including the headers and functions
+described in the C Library chapter, is available to every program.
+@file{scripts/build_libc.py} compiles the library with
+@option{-ffreestanding} and @option{-fno-builtin}, and the resulting
+@file{libc.a} and @file{crt1.o} are linked into every executable; their
+only runtime dependency is the Linux system-call interface.  A program
+compiled with @option{-ffreestanding} may therefore call, for example,
+@code{printf} or @code{malloc} just like a hosted one.  The optional
+parts of the library that are not provided at all are atomics and
+threads (@code{__STDC_NO_ATOMICS__} and @code{__STDC_NO_THREADS__} are
+defined; see @file{C23/PP/Types.lean}).  Complex arithmetic is
+provided (@pxref{Complex Arithmetic Header}).
+
+@item
+@cite{The format of the diagnostic printed by the assert macro (7.2.2.1).}
+
+When the controlling expression of @code{assert} compares equal to zero,
+the macro expands to a call to @code{__assert_fail}
+(@file{include/assert.h}), which writes the diagnostic to standard
+error in the form
+
+@smallexample
+@var{file}:@var{line}: @var{function}: assertion `@var{expression}' failed
+@end smallexample
+
+@noindent
+followed by a newline, and then calls @code{abort}
+(@file{libc/src/process/assert.c}).  @var{file} and @var{line} are the
+@code{__FILE__} and @code{__LINE__} of the failing @code{assert},
+@var{function} is the @code{__func__} of the enclosing function (or
+@code{?} if the pointer is null), and @var{expression} is the
+stringized controlling expression, written between a backquote and a
+single quote.  Because standard error is written with the
+@code{SYS_write} system call directly, the message is produced even
+when the @code{stdio} streams have not been initialized.
+
+@item
+@cite{The representation of the floating-point status flags stored by the fegetexceptflag function (7.6.4.2).}
+
+The type @code{fexcept_t} is a structure with three members,
+@code{__status} (an @code{unsigned short}), @code{__pad} (an
+@code{unsigned short}) and @code{__mxcsr} (an @code{unsigned int});
+both @code{__status} and @code{__mxcsr} are set to the same value
+(@file{include/fenv.h}, @file{libc/src/fenv/fenv.c}).  The value uses
+the x87/MXCSR exception-flag encoding, the same bit positions as the
+@code{FE_*} macros: bit 0 invalid, bit 2 divide-by-zero, bit 3
+overflow, bit 4 underflow, bit 5 inexact; bit 1 (denormal) exists in
+the hardware encoding but is not exposed as an @code{FE_*} macro
+(@code{FE_ALL_EXCEPT} is @code{0x3D}).
+@code{fegetexceptflag} stores the union of the hardware flags in the
+SSE control and status register (MXCSR) and the software overlay used
+by the exact math routines, masked to the selected exceptions.
+
+@item
+@cite{Whether the feraiseexcept function raises the "inexact" floating-point exception in addition to the "overflow" or "underflow" floating-point exception (7.6.4.3).}
+
+It does.  @code{feraiseexcept} raises @code{FE_INEXACT} whenever it is
+asked to raise @code{FE_OVERFLOW} or @code{FE_UNDERFLOW}, because an
+overflowed or underflowed result is necessarily inexact
+(@file{libc/src/fenv/fenv.c}).  Raising any other exception, or a
+combination that contains neither overflow nor underflow, raises only
+the selected flags.
+
+@item
+@cite{Strings other than "C" and "" that may be passed as the second argument to the setlocale function (7.11.1.1).}
+
+None.  The library supports exactly one
+locale, the @code{"C"} locale with UTF-8 as the multibyte encoding.
+@code{setlocale} accepts the strings @code{"C"} and @code{""} (both
+select the @code{"C"} locale for every category) and returns a pointer
+to the string @code{"C"}; any other string is rejected with a null
+return value, and the current locale for the category is left
+unchanged.  A null pointer for the second argument queries the current
+setting without changing it (@file{libc/src/locale/locale.c}).  A
+category argument outside the range of the six @code{LC_*} macros is
+also rejected with a null return value.
+
+@item
+@cite{The types defined for float_t and double_t when the value of the FLT_EVAL_METHOD macro is less than 0 (7.12).}
+
+The question does not arise on this implementation:
+@code{__FLT_EVAL_METHOD__} is 0 (operations on @code{float} and
+@code{double} are evaluated in their own width on SSE2), so
+@code{float_t} is @code{float} and @code{double_t} is @code{double}
+(@file{include/math.h}).  The header nevertheless provides the
+conventional definitions for the other values of the macro:
+@code{double} for both types when @code{__FLT_EVAL_METHOD__} is 1, and
+@code{long double} for both when it is 2.
+
+@item
+@cite{The types defined for _Decimal32_t and _Decimal64_t when the value of the DEC_EVAL_METHOD macro is less than 0 (7.12).}
+
+Decimal floating types are not supported by this implementation: the
+compiler accepts neither @code{_Decimal32} nor the interchange and
+eval macros of 7.12, no @code{DEC_EVAL_METHOD} macro is defined, and
+the types @code{_Decimal32_t} and @code{_Decimal64_t} are not defined
+by any header.  Programs that need decimal floating arithmetic must
+provide their own software implementation.
+
+@item
+@cite{Domain errors for the mathematics functions, other than those required by this document (7.12.1).}
+
+None.  The mathematics functions signal exactly the domain errors that
+the standard requires for the given function; no additional argument
+values are treated as domain errors.  The per-function behavior is
+determined by the implementations under @file{libc/src/math} and is
+described in the C Library chapter.
+
+@item
+@cite{The values returned by the mathematics functions on domain errors or pole errors (7.12.1).}
+
+On a domain error the function returns a quiet NaN, sets @code{errno}
+to @code{EDOM}, and raises the invalid floating-point exception; the
+NaN is produced by evaluating @code{(x - x) / (x - x)} at run time, so
+the hardware exception flag is set even when the argument is a
+compile-time constant (@file{libc/src/math/trans/matherr.c}).  On a
+pole error (a finite result that would be infinite) the function
+returns the appropriately signed infinity, sets @code{errno} to
+@code{ERANGE}, and raises the divide-by-zero exception.  Because
+@code{math_errhandling} is @code{MATH_ERRNO | MATH_ERREXCEPT}
+(@file{include/math.h}), both error-reporting mechanisms are always
+active.
+
+@item
+@cite{The values returned by the mathematics functions on underflow range errors, whether errno is set to the value of the macro ERANGE when the integer expression math_errhandling & MATH_ERRNO is nonzero, and whether the "underflow" floating-point exception is raised when the integer expression math_errhandling & MATH_ERREXCEPT is nonzero. (7.12.1).}
+
+On an underflow range error the function returns the correctly rounded
+result, which may be zero or a subnormal value of the appropriate
+sign.  @code{errno} is set to @code{ERANGE}, and the underflow
+exception is raised together with the inexact exception
+(@file{libc/src/math/trans/matherr.c}).  The exact-integer routines
+under @file{libc/src/math/exact}, such as @code{scalbn}, raise
+@code{FE_UNDERFLOW | FE_INEXACT} through the software overlay in
+@file{libc/src/fenv/fenv.c} when the exponent is out of range.
+
+@item
+@cite{Whether a domain error occurs or zero is returned when an fmod function has a second argument of zero (7.12.10.1).}
+
+Neither: @code{fmod} returns a quiet NaN and does not signal a domain
+error --- @code{errno} is left unchanged and no floating-point
+exception is raised (@file{libc/src/math/exact/fmod.c}).  The same
+applies to @code{fmodf} and @code{fmodl}.
+
+@item
+@cite{Whether a domain error occurs or zero is returned when a remainder function has a second argument of zero (7.12.10.2).}
+
+Neither: @code{remainder} returns a quiet NaN and does not signal a
+domain error, like @code{fmod} (@file{libc/src/math/exact/fmod.c}).
+
+@item
+@cite{The base-2 logarithm of the modulus used by the remquo functions in reducing the quotient (7.12.10.3).}
+
+The modulus is 128, so the base-2 logarithm is 7: the object pointed
+to by the @code{quo} argument receives the low seven bits of the
+integer quotient @code{x/y}, with the sign of the mathematical
+quotient, computed by the exact mantissa reduction in
+@file{libc/src/math/exact/fmod.c}.
+
+@item
+@cite{Whether a domain error occurs or zero is returned when a remquo function has a second argument of zero (7.12.10.3).}
+
+Neither: @code{remquo} returns a quiet NaN and does not signal a
+domain error.  The float and long double functions store zero in the
+object pointed to by @code{quo}; the double function leaves that
+object unchanged in this case.
+
+@item
+@cite{Whether the equivalent of signal(sig, SIG_DFL); is executed prior to the call of a signal handler, and, if not, the blocking of signals that is performed (7.14.1.1).}
+
+It is not.  @code{signal} installs the handler with the Linux
+@code{rt_sigaction} system call without the reset-to-default flag, so
+the handler remains installed after it runs and is called again for
+the next occurrence of the signal (@file{libc/src/signal/signal.c}).
+The signal mask installed with the handler is empty, so no signal is
+blocked beyond what the kernel does by itself: during the execution of
+the handler, the signal that triggered it is blocked, and all other
+signals are unblocked.
+
+@item
+@cite{The value of __STDC_ENDIAN_NATIVE__ if the execution environment is neither big-endian nor little-endian (7.18.2).}
+
+The execution environment is little-endian, so the question does not
+arise: @code{__STDC_ENDIAN_NATIVE__} expands to 1, the value of
+@code{__STDC_ENDIAN_LITTLE__} (@file{include/stdbit.h}).
+
+@item
+@cite{The null pointer constant to which the macro NULL expands (7.21).}
+
+@code{NULL} expands to @code{((void *)0)} (@file{include/stddef.h}).
+
+@item
+@cite{Whether the functions in <math.h> honor the rounding direction mode in an ISO/IEC 60559 conformant implementation, unless explicitly specified otherwise (F.10).}
+
+They do not, with one exception.  The nearest-integer functions
+@code{rint}, @code{nearbyint}, @code{lrint} and @code{llrint}, and
+their float and long double variants, consult the current rounding
+direction through the MXCSR rounding bits and round accordingly
+(@file{libc/src/math/exact/rounding.c} and its variants).  All other
+functions in @code{<math.h>} compute as if in the round-to-nearest
+direction and are unaffected by @code{fesetround}.
+@end itemize

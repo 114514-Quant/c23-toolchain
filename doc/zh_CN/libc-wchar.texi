@@ -1,0 +1,497 @@
+@c doc/libc-wchar.texi 中文版 -- DOC-LIBC-WCHAR（译自 doc/libc-wchar.texi）
+@node Wide Character and Unicode Utilities
+@section 宽字符与 Unicode 工具
+@cindex wide characters
+@cindex Unicode utilities
+@cindex multibyte characters
+
+头文件 @code{<wchar.h>}（@file{include/wchar.h}）声明了 C23 第 7.31 条
+的宽字符串、内存、数值转换、可重启多字节、格式化输入/输出以及时间格式
+化函数。头文件 @code{<uchar.h>} 声明了 C23 第 7.30 条的 Unicode 转换，
+在窄（UTF-8）多字节编码与定宽字符类型 @code{char8_t}、@code{char16_t}
+和 @code{char32_t} 之间进行。
+
+两个头文件声明的每个函数都有实现。实现的组织如下：宽字符串与内存
+函数以及 @code{wcsftime} 位于 @file{libc/src/wchar/wstr.c}；单字节/宽
+字符转换与可重启多字节函数位于 @file{libc/src/wchar/wchar.c}；数值
+转换位于 @file{libc/src/wchar/wconv.c}；宽字符输入/输出位于
+@file{libc/src/wchar/wio.c}；宽字符格式化输出与输入位于
+@file{libc/src/wchar/wprintf.c} 和 @file{libc/src/wchar/wscanf.c}；
+Unicode 转换位于 @file{libc/src/uchar/uchar.c}。它们全部共享
+@file{libc/src/wchar/utf8.h} 中的严格 UTF-8 编解码器。
+
+@menu
+* Wide Character Types and Constants:: 宽字符类型与常量
+* Strict UTF-8 Validation:: 严格 UTF-8 校验
+* Restartable Multibyte Conversion:: 可重启的多字节转换
+* Wide String and Memory Functions:: 宽字符串与内存函数
+* Wide Numeric Conversion Functions:: 宽数值转换函数
+* Wide Character File Input and Output:: 宽字符文件输入与输出
+* Wide Formatted Output:: 宽字符格式化输出
+* Wide Formatted Input:: 宽字符格式化输入
+* Unicode Conversion Functions:: Unicode 转换函数
+* Wide Character Time Formatting:: 宽字符时间格式化
+@end menu
+
+@node Wide Character Types and Constants
+@subsection 宽字符类型与常量
+@cindex wchar_t
+@cindex wint_t
+@cindex mbstate_t
+@cindex WEOF
+
+宽字符模型由目标平台固定（@file{docs/DESIGN.md}，第 2 节）：
+
+@table @code
+@item wchar_t
+@code{int} 的 typedef。一个 @code{wchar_t} 作为一个 UTF-32 码元容纳
+一个宽字符，因此合法的宽字符是 @code{0x0000}..@code{0x10FFFF} 范围内
+的码点。@code{WCHAR_MIN} 为 @code{(-2147483647 - 1)}，@code{WCHAR_MAX}
+为 @code{2147483647}；两者也由 @code{<stdint.h>}
+（@file{include/stdint.h}）以完全相同的方式定义。
+
+@item wint_t
+@code{unsigned int} 的 typedef。@code{WEOF} 定义为
+@code{((wint_t)0xffffffffu)}：一个无法命名任何合法宽字符的
+@code{wint_t} 值。@code{<wctype.h>} 以完全相同的方式拼写该类型和该宏
+（@file{include/wctype.h}），因此各头文件可以按任意顺序一起包含。
+
+@item mbstate_t
+一个含有两个 @code{unsigned int} 成员（@code{__c23_count} 和
+@code{__c23_value}）的结构体。  其布局是实现私有的；全零对象（或零初始化的对象）就是初始转换状态，
+@code{mbsinit} 报告的正是这一点。状态保存不完整 UTF-8 序列的待处理
+字节（至多三个），因此任何转换都不需要超过该结构体的 8 字节。
+@end table
+
+@code{<uchar.h>} 另外将 @code{char8_t} 定义为 @code{unsigned char} 的
+typedef，@code{char16_t} 为 @code{unsigned short}，@code{char32_t} 为
+@code{unsigned int}（C23 第 7.30p3 条在 C 中将三者声明为 typedef 而非
+关键字——在那里 @code{char16_t} 是 @code{uint_least16_t}，
+@code{char32_t} 是 @code{uint_least32_t}，而本目标平台将其拼写为
+@code{unsigned short} 和 @code{unsigned int}；这些定义带有条件保护，
+因此在它们是关键字的 C++ 编译器中不受影响）。
+它还将 @code{__STDC_UTF_8__} 和 @code{__STDC_UTF_16__} 定义为
+@code{1}：库把 @code{char8_t} 字符串当作 UTF-8，把 @code{char16_t}
+字符串当作 UTF-16。
+
+两个头文件都定义 @code{NULL}（若尚未定义），并以与 @code{<stddef.h>}
+完全相同的方式定义各自的 @code{size_t} 和 @code{mbstate_t}；
+@code{<wchar.h>} 另外定义了与 @code{<stdio.h>} 和 @code{<stdarg.h>}
+相同的 @code{FILE} 和 @code{va_list}（@file{include/wchar.h}、
+@file{include/uchar.h}）。
+
+@node Strict UTF-8 Validation
+@subsection 严格 UTF-8 校验
+@cindex UTF-8, strict validation
+@cindex overlong encodings
+@cindex surrogate code points
+
+所有多字节转换共享同一个严格编解码器 @file{libc/src/wchar/utf8.h}。
+解码拒绝以下情况：
+
+@itemize @bullet
+@item
+超长编码（例如用 @code{0xC0 0xAF} 表示 U+002F）；
+@item
+UTF-16 代理码点 U+D800..U+DFFF；
+@item
+高于 U+10FFFF 的码点；
+@item
+五个或更多字节的序列，以及任何不能开始合法序列的字节（作为首字节的
+续字节 @code{0x80}..@code{0xBF}、@code{0xC0}/@code{0xC1} 和
+@code{0xF5}..@code{0xFF}）；
+@item
+续字节超出其首字节允许的范围（@code{0xE0} 要求
+@code{0xA0}..@code{0xBF}，@code{0xED} 要求 @code{0x80}..@code{0x9F}，
+@code{0xF0} 要求 @code{0x90}..@code{0xBF}，@code{0xF4} 要求
+@code{0x80}..@code{0x8F}）。
+@end itemize
+
+编码产生规范的 1..4 字节形式，并拒绝代理码点和高于 U+10FFFF 的值
+（编码器将其报告为非法）。被拒绝的序列会使下述函数把 @code{errno} 置为
+@code{EILSEQ}，并将转换状态重置为初始状态。
+
+@node Restartable Multibyte Conversion
+@subsection 可重启的多字节转换
+@cindex restartable multibyte conversion
+@cindex mbrtowc
+@cindex mbsinit
+
+这些函数在 UTF-8 多字节编码与 @code{wchar_t}（UTF-32）之间转换。它们
+是@dfn{可重启的}：不完整的序列会记在调用者的 @code{mbstate_t} 中，下一
+次调用从上一次停止的地方继续。
+
+@ftable @code
+@item wint_t btowc(int c)
+把单字节字符 @code{c} 转换为对应的宽字符。由于单字节 UTF-8 字符恰好是 U+0000..U+007F，当 @code{c} 为 @code{EOF} 或 @code{(unsigned)c >= 0x80} 时 @code{btowc} 返回 @code{WEOF}，否则返回 @code{(wint_t)(unsigned char)c}。
+
+@item wint_t wctob(wint_t c)
+@code{btowc} 的逆函数：当 @code{c} 为 @code{WEOF} 或
+@code{c >= 0x80} 时返回 @code{EOF}，否则返回字节值 @code{(int)c}。
+
+@item int mbsinit(const mbstate_t *ps)
+当 @code{ps} 为空指针或描述初始转换状态（@code{__c23_count == 0}）时
+返回非零值；否则返回零。
+
+@item size_t mbrlen(const char *restrict s, size_t n, mbstate_t *restrict ps)
+检查 @code{n} 个字节而不产生宽字符；等价于目标为空的 @code{mbrtowc}。
+@code{ps} 为空时选用一个内部静态状态对象，它在多次调用之间@emph{不会}
+被重置。@code{s} 为空时重置状态并返回 0。否则，返回值：空字符为 0；
+完整字符为其字节数；接下来的 @code{n} 个字节构成不完整序列时为
+@code{(size_t)-2}（状态已保存）；序列非法时为 @code{(size_t)-1}
+（@code{errno} 被置为 @code{EILSEQ}）。
+
+@item size_t mbrtowc(wchar_t *restrict pwc, const char *restrict s, size_t n, mbstate_t *restrict ps)
+转换一个多字节字符。@code{pwc} 可为空指针，表示仅推进状态。@code{s}
+为空时把 @code{*ps}（当 @code{ps} 非空时）重置为初始状态并返回 0。
+@code{ps} 为空时选用一个内部状态对象。返回值与 @code{mbrlen} 相同：空
+宽字符为 0；完整字符为消耗的字节数；不完整序列为 @code{(size_t)-2}；
+非法序列为 @code{(size_t)-1}，且 @code{errno} 被置为 @code{EILSEQ}。
+
+@item size_t mbsrtowcs(wchar_t *restrict dst, const char **restrict src, size_t len, mbstate_t *restrict ps)
+转换从 @code{**src} 开始的以空字符结尾的多字节字符串。当 @code{dst}
+为空指针时，函数返回该字符串将占用的宽字符数（不含结尾符），且不修改
+@code{*src}。当 @code{dst} 非空时，至多存储 @code{len} 个宽字符；如果
+结尾空宽字符会超出 @code{len}，函数存储前 @code{len} 个字符，把
+@code{*src} 指向第一个未转换的字节，并返回已存储的数目而不给
+@code{dst} 加结尾符；否则存储结尾符，把 @code{*src} 置为空指针，并返回
+已存储的宽字符数。@code{src} 为空或 @code{**src} 为空时函数返回
+@code{(size_t)-1}。被截断的字符串（输入在结尾符之前、字符中间结束）被
+视为编码错误：@code{errno} 被置为 @code{EILSEQ}。
+
+@item size_t wcrtomb(char *restrict s, wchar_t wc, mbstate_t *restrict ps)
+把一个宽字符转换为 UTF-8。@code{s} 为空时重置状态并返回 1。空宽字符
+存储一个零字节并重置状态。不是标量值的值（代理码点或高于 U+10FFFF 的
+值）会把 @code{errno} 置为 @code{EILSEQ} 并返回 @code{(size_t)-1}。
+否则写入 1 到 4 个字节。由于该编码无状态，其余情况下 @code{ps} 不被
+使用。
+
+@item size_t wcsrtombs(char *restrict dst, const wchar_t **restrict src, size_t len, mbstate_t *restrict ps)
+@code{mbsrtowcs} 的逆函数。当 @code{dst} 为空指针时，函数返回该字符
+串将占用的字节数（不含结尾符），且不修改 @code{*src}。当 @code{dst}
+非空时，一直写入字节直到结尾符；如果下一个字符在 @code{len} 字节内放
+不下，函数在它之前停止，把 @code{*src} 指向第一个未转换的宽字符，并
+返回已写入的字节数；遇到结尾空宽字符时，若放得下则存储一个零字节（并
+把 @code{*src} 置为空指针），否则把 @code{*src} 指向该结尾宽字符。不是
+标量值的宽字符会把 @code{errno} 置为 @code{EILSEQ}。
+@end ftable
+
+@node Wide String and Memory Functions
+@subsection 宽字符串与内存函数
+@cindex wide string functions
+@cindex wide memory functions
+
+宽字符串函数与 @code{<string.h>} 的字节函数一一对应
+（@file{libc/src/wchar/wstr.c}）。@code{"C"} 区域设置的排序次序就是
+按码元比较，因此 @code{wcscoll} 的行为与 @code{wcscmp} 完全相同，
+@code{wcsxfrm} 原样复制字符串（返回其长度）。
+
+@ftable @code
+@item size_t wcslen(const wchar_t *s)
+宽字符串的长度。
+
+@item wchar_t *wcscpy(wchar_t *restrict s1, const wchar_t *restrict s2)
+@itemx wchar_t *wcsncpy(wchar_t *restrict s1, const wchar_t *restrict s2, size_t n)
+复制。@code{wcsncpy} 至多复制 @code{n} 个字符；当 @code{s2} 较短时，
+用空宽字符填充到 @code{n} 个。
+
+@item wchar_t *wcscat(wchar_t *restrict s1, const wchar_t *restrict s2)
+@itemx wchar_t *wcsncat(wchar_t *restrict s1, const wchar_t *restrict s2, size_t n)
+复制并追加。@code{wcsncat} 至多追加 @code{n} 个字符，并且总是加上结尾空字符。
+
+@item wchar_t *wmemcpy(wchar_t *restrict s1, const wchar_t *restrict s2, size_t n)
+@itemx wchar_t *wmemmove(wchar_t *s1, const wchar_t *s2, size_t n)
+@itemx wchar_t *wmemset(wchar_t *s, wchar_t c, size_t n)
+把 @code{n} 个宽字符从 @code{s2} 复制到 @code{s1}；即使源与目的地
+重叠也复制 @code{n} 个宽字符；用 @code{c} 填充 @code{n} 个宽字符。
+三者都返回目的地指针。
+
+@item int wcscmp(const wchar_t *s1, const wchar_t *s2)
+@itemx int wcsncmp(const wchar_t *s1, const wchar_t *s2, size_t n)
+@itemx int wmemcmp(const wchar_t *s1, const wchar_t *s2, size_t n)
+按码元值比较（符号约定为通常的负/零/正）。
+
+@item int wcscoll(const wchar_t *s1, const wchar_t *s2)
+区域设置排序；在 @code{"C"} 区域设置下与 @code{wcscmp} 相同。
+
+@item wchar_t *wcschr(const wchar_t *s, wchar_t c)
+@itemx wchar_t *wcsrchr(const wchar_t *s, wchar_t c)
+@itemx wchar_t *wmemchr(const wchar_t *s, wchar_t c, size_t n)
+分别查找第一次出现、最后一次出现，以及前 @code{n} 个元素中的第一次
+出现。@code{wcschr} 和 @code{wcsrchr} 在查找结尾空字符本身时也会把它
+考虑在内。
+
+@item wchar_t *wcspbrk(const wchar_t *s1, const wchar_t *s2)
+@code{s2} 中任一字符的第一次出现。
+
+@item size_t wcsspn(const wchar_t *s1, const wchar_t *s2)
+@itemx size_t wcscspn(const wchar_t *s1, const wchar_t *s2)
+由 @code{s2} 中字符组成（或不组成）的起始段的长度。
+
+@item wchar_t *wcsstr(const wchar_t *s1, const wchar_t *s2)
+子串搜索；空的 @code{s2} 返回 @code{(wchar_t *)s1}。
+
+@item wchar_t *wcstok(wchar_t *restrict s1, const wchar_t *restrict s2, wchar_t **restrict ptr)
+切分为记号；调用方的 @code{ptr} 在各次调用之间保存扫描位置。
+空的 @code{s1} 从 @code{**ptr} 继续。
+@end ftable
+
+@node Wide Numeric Conversion Functions
+@subsection 宽数值转换函数
+@cindex wide numeric conversion
+@cindex wcstol
+@cindex wcstod
+
+@code{<wchar.h>} 的数值转换（@file{libc/src/wchar/wconv.c}）把输入
+开头的 ASCII 宽字符段复制到窄缓冲区中，然后复用 @code{<stdlib.h>} 的窄
+实现（@file{libc/src/conv/strtol.c}、@file{libc/src/conv/strtod.c}）。
+数值文法只使用 ASCII，因此消耗的字节数等于消耗的宽字符数，
+@code{endptr} 语义是精确的。
+
+@ftable @code
+@item double wcstod(const wchar_t *restrict nptr, wchar_t **restrict endptr)
+@itemx float wcstof(const wchar_t *restrict nptr, wchar_t **restrict endptr)
+@itemx long double wcstold(const wchar_t *restrict nptr, wchar_t **restrict endptr)
+把字符串的起始部分转换为 @code{double}、@code{float} 和
+@code{long double}。转换规则、舍入以及 @code{errno} 行为（上溢和下溢时
+为 @code{ERANGE}）与窄字符 @code{strtod} 族相同。
+
+@item long wcstol(const wchar_t *restrict nptr, wchar_t **restrict endptr, int base)
+@itemx unsigned long wcstoul(const wchar_t *restrict nptr, wchar_t **restrict endptr, int base)
+@itemx long long wcstoll(const wchar_t *restrict nptr, wchar_t **restrict endptr, int base)
+@itemx unsigned long long wcstoull(const wchar_t *restrict nptr, wchar_t **restrict endptr, int base)
+按 @code{base} 2..36（或 0 表示由前缀检测基数）转换为各整数类型，其
+规则、@code{errno} 行为（上溢时为 @code{ERANGE}）以及向
+@code{LONG_MAX}/@code{LONG_MIN}（及对应无符号类型）的截断都与窄字符
+@code{strtol} 族相同。
+@end ftable
+
+如果无法为窄字符副本分配内存，函数返回 0，并把 @code{*endptr}（当
+@code{endptr} 非空时）置为 @code{nptr}，从而把输入报告为未转换。
+
+@node Wide Character File Input and Output
+@subsection 宽字符文件输入与输出
+@cindex wide character file input and output
+
+流是承载 UTF-8 的字节流（@file{libc/src/stdio/stdio.c} 提供字节层；
+宽字符层是 @file{libc/src/wchar/wio.c}）。不存在单独的宽字符缓冲：
+@code{fgetwc} 通过字节输入原语逐字节解码一个字符，把被中止序列的字节
+推回，而 @code{fputwc} 用共享编码器编码并写出字节。
+
+@ftable @code
+@item wint_t fgetwc(FILE *stream)
+读取并解码一个字符。当流在序列中间结束时，已读取的字节被推回，返回
+@code{WEOF}（文件结束）。当某个字节在其位置上非法时，消费该违规字节，
+把序列中较早的字节推回，把 @code{errno} 置为 @code{EILSEQ}，并返回
+@code{WEOF}。
+
+@item wchar_t *fgetws(wchar_t *restrict s, int n, FILE *restrict stream)
+读取至多 @code{n - 1} 个宽字符，遇到换行符即停止，并加上结尾空字符。
+返回 @code{s}；当 @code{n <= 0}，或在读到任何字符之前发生文件结束/错误
+时，返回空指针。
+
+@item wint_t fputwc(wchar_t c, FILE *stream)
+对 @code{c} 进行编码并写出。  不是标量值（scalar value）的值会把
+@code{errno} 置为 @code{EILSEQ}。  成功时返回写出的字符；出错时返回
+@code{WEOF}。
+
+@item int fputws(const wchar_t *restrict s, FILE *restrict stream)
+把宽字符串按 UTF-8 字节写出；出错时返回 @code{EOF}（-1），成功时返回
+0。
+
+@item wint_t getwc(FILE *stream)
+@itemx wint_t getwchar(void)
+@itemx wint_t putwc(wchar_t c, FILE *stream)
+@itemx wint_t putwchar(wchar_t c)
+分别等价于 @code{fgetwc}、@code{fgetwc(stdin)}、@code{fputwc} 和
+@code{fputwc(c, stdout)}。
+
+@item wint_t ungetwc(wint_t c, FILE *stream)
+把 @code{c} 编码后按逆序把它的 UTF-8 字节推回 @code{stream}，使得下一次 @code{fgetwc} 读到同一字符。返回 @code{c}；当 @code{c} 为 @code{WEOF} 或不是标量值时返回 @code{WEOF}。
+
+@item int fwide(FILE *stream, int mode)
+流的方向。本实现不跟踪方向：流是字节流，宽字符与窄字符操作可以随意
+混用。@code{fwide} 只报告请求：@code{mode > 0} 时返回正值，
+@code{mode < 0} 时返回负值，@code{mode == 0} 时返回 0。这与 C23 的签名
+一致，但与其语义不同——在 C23 中 @code{fwide} 为没有方向的流设置方向，
+混用访问是未定义行为。
+@end ftable
+
+@node Wide Formatted Output
+@subsection 宽字符格式化输出
+@cindex wide formatted output
+@cindex fwprintf
+
+六个宽字符输出函数把宽格式串翻译成窄格式串，然后运行共享的窄核心
+（@file{libc/src/wchar/wfmt.h}、@file{libc/src/wchar/wprintf.c}）：
+
+@ftable @code
+@item int fwprintf(FILE *restrict stream, const wchar_t *restrict format, ...)
+@itemx int vfwprintf(FILE *restrict stream, const wchar_t *restrict format, va_list arg)
+写入流；核心产生的 UTF-8 输出原样写入字节流，同时通过解码来统计产生
+的宽字符数。
+
+@item int swprintf(wchar_t *restrict ws, size_t n, const wchar_t *restrict format, ...)
+@itemx int vswprintf(wchar_t *restrict ws, size_t n, const wchar_t *restrict format, va_list arg)
+写入 @code{n} 个字符的宽缓冲区；核心输出被解码回宽字符。
+
+@item int wprintf(const wchar_t *restrict format, ...)
+@itemx int vwprintf(const wchar_t *restrict format, va_list arg)
+等价于对 @code{stdout} 的 @code{fwprintf}。
+@end ftable
+
+这一翻译带来以下结果：
+
+@itemize @bullet
+@item
+转换说明被原样复制到窄格式串，因此实参类型遵循窄字符约定：
+@code{%s} 接受 @code{char *}（窄字符串），@code{wchar_t *} 的
+@code{%ls} 接受宽字符串。这与 C23 一致：在宽函数中不带 @code{l}
+修饰符的 @code{%s} 同样接受指向窄多字节字符串的指针（按
+@code{mbrtowc} 的方式转换），而 @code{%ls} 接受指向 @code{wchar_t}
+存储的指针。
+@item
+裸 @code{%c}（不带 @code{l} 修饰符）被翻译为 @code{%lc}，因此其实参
+是一个容纳一个宽字符的 @code{wint_t}，核心把它转换为 UTF-8（与 C23
+不同，C23 中宽函数里的裸 @code{%c} 接受一个 @code{int}，按
+@code{btowc} 的方式转换）。
+@item
+@code{%lc} 和 @code{%ls} 原样通过，并接受宽实参。
+@end itemize
+
+返回值：@code{fwprintf} 和 @code{wprintf} 返回写入的宽字符数，出错时
+返回负值。@code{swprintf} 返回存储的宽字符数（不含结尾符）；当输出会
+达到 @code{n} 个或更多宽字符时，它存储 @code{n - 1} 个字符加结尾符
+（当 @code{n > 0}）并返回负值，这与 C23 中 @code{swprintf} 以负返回值
+报告截断的规则一致（不同于 @code{snprintf}，后者返回本应的长度）。空
+格式串产生 0。
+
+@node Wide Formatted Input
+@subsection 宽字符格式化输入
+@cindex wide formatted input
+@cindex fwscanf
+
+六个宽字符输入函数（@file{libc/src/wchar/wscanf.c}）把宽格式串翻译成
+窄格式串（@file{libc/src/wchar/wfmt.h}），然后运行窄扫描核心：
+
+@ftable @code
+@item int fwscanf(FILE *restrict stream, const wchar_t *restrict format, ...)
+@itemx int vfwscanf(FILE *restrict stream, const wchar_t *restrict format, va_list arg)
+通过字节输入原语从流中读取。
+
+@item int swscanf(const wchar_t *restrict ws, const wchar_t *restrict format, ...)
+@itemx int vswscanf(const wchar_t *restrict ws, const wchar_t *restrict format, va_list arg)
+整个宽字符串（含结尾符）先被编码为 UTF-8，核心通过 get/unget 回调
+消费它。不是标量值的值被宽松地按其原始字节值编码。
+
+@item int wscanf(const wchar_t *restrict format, ...)
+@itemx int vwscanf(const wchar_t *restrict format, va_list arg)
+等价于对 @code{stdin} 的 @code{fwscanf}。
+@end ftable
+
+与输出一样，转换说明遵循窄字符约定：不带 @code{l} 修饰符的
+@code{%s}、@code{%c} 和 @code{%[} 把窄字节存入 @code{char} 数组，而
+@code{%ls}、@code{%lc} 和 @code{%l[} 把宽字符（从 UTF-8 解码）存入
+@code{wchar_t} 数组。返回值为成功赋值的次数；第一次转换之前发生匹配
+失败时为 0；第一次转换之前发生输入失败时为 @code{EOF}。
+
+@node Unicode Conversion Functions
+@subsection Unicode 转换函数
+@cindex char16_t
+@cindex char32_t
+@cindex char8_t
+@cindex mbrtoc16
+@cindex mbrtoc32
+@cindex mbrtoc8
+
+@code{<uchar.h>} 声明了六个在 UTF-8 多字节编码与定宽类型之间进行转换
+的可重启函数（@file{libc/src/uchar/uchar.c}）。它们的返回值遵循 C23
+第 7.30.1 条：
+
+@table @code
+@item 0
+被转换的字符是空字符。
+@item n 在 [1, nmax] 中
+为完成该字符而从 @code{s} 消耗的字节数。
+@item (size_t)-2
+接下来的 @code{nmax} 个字节构成不完整字符；状态已保存。
+@item (size_t)-1
+编码错误；@code{errno} 被置为 @code{EILSEQ}，状态被重置。
+@item (size_t)-3
+（仅 @code{mbrtoc16} 和 @code{mbrtoc8}）下一个输出单元来自待处理的
+状态；不消耗任何输入字节。
+@end table
+
+@ftable @code
+@item size_t mbrtoc32(char32_t *restrict pc32, const char *restrict s, size_t n, mbstate_t *restrict ps)
+把一个 UTF-8 字符解码为 @code{char32_t}。@code{s} 为空时重置状态并
+返回 0。
+
+@item size_t c32rtomb(char *restrict s, char32_t c32, mbstate_t *restrict ps)
+把一个 @code{char32_t} 编码为 UTF-8。@code{s} 为空时重置状态并返回
+1。空字符存储一个零字节并重置状态。不是标量值的值会把 @code{errno}
+置为 @code{EILSEQ}。
+
+@item size_t mbrtoc16(char16_t *restrict pc16, const char *restrict s, size_t n, mbstate_t *restrict ps)
+把一个 UTF-8 字符解码为 UTF-16。BMP 之外的字符产生一个代理对：该
+调用存储高代理并返回消耗的输入字节数，下一次调用返回
+@code{(size_t)-3} 并存储低代理而不消耗输入。即使 @code{s} 为空，待
+处理的低代理也会被交付（重置请求只在待处理单元被输出之后才被遵从）。
+
+@item size_t mbrtoc8(char8_t *restrict pc8, const char *restrict s, size_t nmax, mbstate_t *ps)
+把一个 UTF-8 字符解码为 @code{char8_t} 单元序列。第一次调用存储第
+一个单元并返回消耗的输入字节数；其余单元（1 到 3 个）由后续调用返回
+@code{(size_t)-3} 来交付，每次调用一个单元。
+
+@item size_t c16rtomb(char *restrict s, char16_t c16, mbstate_t *restrict ps)
+把一个 UTF-16 码元编码为 UTF-8。高代理（@code{0xD800}..@code{0xDBFF}）
+被保存在状态中，该调用返回 0 且不写任何内容；下一次调用必须提供低代理
+（@code{0xDC00}..@code{0xDFFF}），它与待处理的高代理组合成 4 字节的
+UTF-8 序列。任何低代理都会被接受为配对伙伴，无论它是否是 Unicode 为
+该高代理配对的那一个。孤立的低代理会把 @code{errno} 置为
+@code{EILSEQ}。空字符存储一个零字节并重置状态；@code{s} 为空时重置
+状态并返回 1。
+
+@item size_t c8rtomb(char *restrict s, char8_t c8, mbstate_t *restrict ps)
+把一列 @code{char8_t} 单元编码。每个单元都送入 UTF-8 解码器：序列不完整时该调用返回 0 且不写任何
+内容；最后一个单元完成该字符时，写出整个字符的规范 UTF-8 编码并返回
+其长度（1 到 4）。不能出现在合法序列中的单元（孤立的续字节、非法的
+首字节，或超出其首字节所要求范围的续字节）会把 @code{errno} 置为
+@code{EILSEQ}。
+@end ftable
+
+当 @code{ps} 为空指针时，这六个函数都使用一个内部静态状态对象。
+
+@node Wide Character Time Formatting
+@subsection 宽字符时间格式化
+@cindex wcsftime
+
+@ftable @code
+@item size_t wcsftime(wchar_t *restrict s, size_t maxsize, const wchar_t *restrict format, const struct tm *restrict tm)
+把分解时间 @code{*tm} 格式化到宽缓冲区 @code{s} 中
+(@file{libc/src/wchar/wstr.c}).  使用 @code{"C"} 区域设置的名称：完整与缩写的星期名和月份名都是
+英文的，@code{%p} 产生 @code{AM} 或 @code{PM}。支持的转换说明如下：
+
+@multitable @columnfractions 0.12 0.85
+@item @code{%A} @tab 完整星期名
+@item @code{%a} @tab 缩写星期名（三个字母）
+@item @code{%B} @tab 完整月份名
+@item @code{%b} @tab 缩写月份名（三个字母）
+@item @code{%d} @tab 月内第几日，两位数字
+@item @code{%H} @tab 小时（00--23）
+@item @code{%I} @tab 小时（01--12）
+@item @code{%m} @tab 月份数（01--12）
+@item @code{%M} @tab 分钟
+@item @code{%p} @tab @code{AM} 或 @code{PM}
+@item @code{%S} @tab 秒
+@item @code{%w} @tab 星期编号（0 = 星期日）
+@item @code{%y} @tab 不带世纪的年份（@code{tm_year + 1900} 的
+最后两位数字）
+@item @code{%Y} @tab 年份
+@item @code{%x} @tab 日期，格式为 @code{%Y-%m-%d}
+@item @code{%X} @tab 时间，格式为 @code{%H:%M:%S}
+@item @code{%%} @tab 字面 @code{%}
+@end multitable
+
+无法识别的转换会把两个宽字符 @code{%} 和转换字符原样复制到输出中；格式串最末尾的 @code{%} 不产生任何输出。如果结果（含结尾符）在 @code{maxsize} 个宽字符内放不下，函数返回 0 且缓冲区内容未指定；否则返回存储的宽字符数（不含结尾符）。
+@end ftable

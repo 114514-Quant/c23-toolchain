@@ -1,0 +1,185 @@
+@c doc/bugs.texi -- DOC-LIMITS
+@node Reporting Bugs
+@chapter Reporting Bugs
+
+Before reporting a bug, please check @ref{Known Limitations}: many
+apparent bugs are documented limitations, and the failing test areas
+listed there are already known.  If the behavior you see is not covered
+there, this chapter explains what a useful bug report contains and how
+to prepare one.
+
+@menu
+* Checking Whether a Bug Is Known::
+* What to Put in a Bug Report::
+* Minimizing Test Cases::
+* Using an Oracle Compiler::
+* Writing a Repository Test Case::
+* Where to Send Bug Reports::
+@end menu
+
+@node Checking Whether a Bug Is Known
+@section Checking Whether a Bug Is Known
+
+@cindex known bugs
+@cindex bug reports
+
+Work through this checklist before writing a report:
+
+@enumerate
+@item
+Read @ref{Known Limitations}.  Unsupported features fail by design,
+not by accident; the limitations chapter lists them, so a failure in a
+listed area is expected behavior.
+@item
+Check the known failing test areas in @ref{Known Failing Test Areas}.
+If your program fails in one of those areas, the bug is already
+tracked; a report that only restates a known failure does not help.
+@item
+Reproduce with the simplest possible command line.  If adding or
+removing a silently ignored option (@pxref{Silently Ignored
+Command-Line Options}) changes nothing, the option is not the cause.
+@item
+Compare @option{-O0} and @option{-O1} output.  Remember that
+@option{-O2} and @option{-O3} enable further optimization on top of
+@option{-O1}, so a failure that appears only at @option{-O2} or
+@option{-O3} may be an optimizer bug rather than a front-end one
+(@pxref{Optimization Level Mapping}).
+@end enumerate
+
+@node What to Put in a Bug Report
+@section What to Put in a Bug Report
+
+A bug report should contain enough information for someone else to
+reproduce the problem.  Include all of the following:
+
+@itemize @bullet
+@item
+The exact version string of the compiler, from
+@command{c23cc --version}:
+
+@smallexample
+$ c23cc --version
+c23cc (lean-c23) 0.1
+There is NO WARRANTY, to the extent permitted by law.
+@end smallexample
+
+@item
+The @strong{complete command line} you used, including every option and
+the names of all input files.
+@item
+The output of the same command with @option{-v} added, which prints the
+sysroot the driver selected (@file{C23/Driver/Main.lean},
+@code{defaultSysroot}: the @option{--sysroot} option, else the
+@env{C23_SYSROOT} environment variable, else the @file{build/sysroot}
+directory next to the compiler).  Wrong header or library lookup is the
+most common environment-dependent failure, and the sysroot line
+identifies it immediately.
+@item
+A @strong{minimal test case} (@pxref{Minimizing Test Cases}).
+@item
+The @strong{expected output} and the @strong{actual output}, stated
+separately.  For a miscompilation, show the program's output or exit
+status under both the oracle compiler and @command{c23cc}; for a wrong
+diagnostic, show the diagnostic you expected (quoting the C23 clause if
+possible) and the one you got, or state that no diagnostic was
+produced.
+@item
+For wrong-code bugs, the @strong{IR and assembly} produced by
+@command{c23cc --emit-ir} and @command{c23cc -S}, which show at which
+pipeline stage the behavior diverges (@pxref{Minimizing Test Cases}).
+@end itemize
+
+@node Minimizing Test Cases
+@section Minimizing Test Cases
+
+@cindex minimizing test cases
+
+Reduce the failing program to the smallest source that still shows the
+problem.  A report with a ten-line test case is usually acted on; a
+report with a thousand-line program often is not.  Practical steps:
+
+@itemize @bullet
+@item
+Delete functions, declarations and headers one at a time, recompiling
+after each deletion, until removing anything else changes the behavior.
+@item
+Replace complex expressions with simpler ones that keep the failure
+(for example, replace a computed value with the constant it produces).
+@item
+If the problem is a missing or wrong diagnostic, use
+@option{-fsyntax-only}; this skips code generation entirely and makes
+the report independent of the backend.
+@item
+If the program compiles but runs incorrectly, dump the IR with
+@command{c23cc --emit-ir} and the assembly with @command{c23cc -S}.  If
+the IR is already wrong, the bug is in the front end (parser, semantic
+analyzer, IR lowering); if the IR is right but the assembly is wrong,
+the bug is in code generation or the register allocator; if both look
+right, the bug may be in the assembler, the linker, or the runtime
+library.
+@item
+If the failure involves a library function, check whether a small
+program that calls only that function fails the same way; if it does,
+the bug is in the library, not in your program.
+@end itemize
+
+@node Using an Oracle Compiler
+@section Using an Oracle Compiler
+
+@cindex oracle compiler
+@cindex gcc
+@cindex clang
+
+For wrong-output bugs, compare @command{c23cc} against a mature
+compiler.  The repository's own test suite does this systematically:
+@file{scripts/validate_tests.py} compiles each test with GCC (system
+@command{gcc} with glibc, @option{-std=c2x}) or with the clang bundled
+in the Lean toolchain and checks that the test's recorded expected
+output matches the oracle's actual output.  You can use the same idea
+manually:
+
+@smallexample
+gcc -std=c2x -fno-builtin -no-pie t.c -o t-gcc && ./t-gcc
+c23cc t.c -o t-c23cc && ./t-c23cc
+diff <(./t-gcc) <(./t-c23cc)
+@end smallexample
+
+If the two disagree, the expected output is whatever the oracle
+produces --- unless the program relies on behavior the standard leaves
+unspecified, in which case the oracle is not authoritative.  To check
+an existing test's expectations rather than your own program, run
+@command{python3 scripts/validate_tests.py} on the test file or
+directory; it reports @code{mismatch} when a test's recorded
+@file{.expected} file disagrees with the oracle, and @code{unsupported}
+when the oracle itself cannot compile the test (for example, clang 15
+lacks some C23 features).
+
+@node Writing a Repository Test Case
+@section Writing a Repository Test Case
+
+If you can, attach the reproduction as a test case in the repository's
+own format, so that it can be added to @file{tests/c} and the ratchet
+directly.  The format is documented in the header of
+@file{scripts/run_tests.py} and in @file{docs/DESIGN.md} (the section
+on the test file format).  In short: a test is a @file{.c} file under
+@file{tests/c/@dots{}}, with a metadata header of @code{// KEY: value}
+lines (@code{FEATURES}, @code{MODE}, @code{EXIT}, @code{FILES},
+@code{ORACLE}), and an @file{.expected} file holding the exact expected
+standard output (create it even if empty).  Helper translation units go
+into an @file{aux/} subdirectory and are listed in a @code{FILES} line.
+Compile-mode tests use @code{MODE: compile-fail} and expect the
+compiler to reject the source; preprocessing tests use @code{MODE: pp}
+and compare @command{c23cc -E} output token-wise with a @file{.i} file.
+
+@node Where to Send Bug Reports
+@section Where to Send Bug Reports
+
+Send bug reports to the project's issue tracker at
+@uref{https://github.com/114514-Quant/c23-toolchain/issues}.  The same
+address is printed by @command{c23cc --help} and @command{c23ar
+--help}, and by @command{c23ar} when it is invoked incorrectly.
+
+Reports that include a minimal test case, the compiler version, the
+complete command line and the expected/actual outputs (all as described
+above) can usually be reproduced on the first try; reports that omit
+one of these usually cannot.

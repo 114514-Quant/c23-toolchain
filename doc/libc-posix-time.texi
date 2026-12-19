@@ -1,0 +1,357 @@
+@c doc/libc-posix-time.texi -- POSIX Time Extensions.
+@node POSIX Time Extensions
+@chapter POSIX Time, Select, Poll and Memory Mappings
+
+@cindex POSIX time
+@cindex clock_gettime
+@cindex select
+@cindex poll
+@cindex mmap
+
+Beyond ISO C, the library provides the POSIX subset that real programs
+use for sleeping, waiting on file descriptors and managing memory:
+@code{<time.h>} extensions (@file{include/bits/posix_time.h}),
+@code{<sys/time.h>}, @code{<sys/select.h>}, @code{<poll.h>} and
+@code{<sys/mman.h>} (@file{include/sys/}, @file{include/poll.h}).
+The implementations are thin wrappers over the Linux x86-64 system
+calls (@file{libc/src/posix/}); every structure and macro is the Linux
+kernel ABI value, so arguments reach the kernel unchanged.
+
+These declarations are @emph{POSIX extensions}, not ISO C: the headers
+expose them only when @code{__C23_POSIX_VISIBLE} is set
+(@file{include/bits/features.h}), i.e. in the default @code{gnu23}
+dialect, in @code{-std=gnu11}/@code{gnu17}/@code{gnu23}, or in a strict
+ISO mode when the program defines @code{_POSIX_C_SOURCE},
+@code{_XOPEN_SOURCE}, @code{_GNU_SOURCE}, @code{_DEFAULT_SOURCE} or
+@code{_BSD_SOURCE} before including any header.  Portable sources that
+use these functions should define @code{_DEFAULT_SOURCE} (or
+@code{_GNU_SOURCE}) first, exactly as with glibc.
+
+@node POSIX Clocks and Sleeping
+@section POSIX Clocks and Sleeping
+
+@cindex CLOCK_REALTIME
+@cindex CLOCK_MONOTONIC
+@cindex nanosleep
+@cindex clock_nanosleep
+
+The header @code{<time.h>} (via @file{include/bits/posix_time.h})
+defines the kernel clock ids and the clock access and sleeping
+functions.  The ids are the Linux values and match the C23
+@code{TIME_*} bases one to one (@pxref{Time Base Constants}):
+
+@table @code
+@item CLOCK_REALTIME
+Expands to @code{0}.  Wall-clock time since 1970-01-01; settable.
+
+@item CLOCK_MONOTONIC
+Expands to @code{1}.  Monotonic time since some unspecified start
+point; never goes backwards.
+
+@item CLOCK_PROCESS_CPUTIME_ID
+Expands to @code{2}.  CPU time consumed by the process.
+
+@item CLOCK_THREAD_CPUTIME_ID
+Expands to @code{3}.  CPU time consumed by the calling thread.
+@end table
+
+@deftp {Type} clockid_t
+An @code{int} typedef identifying a clock for @code{clock_gettime},
+@code{clock_getres} and @code{clock_nanosleep}.
+@end deftp
+
+@deftypefun int clock_gettime (clockid_t @var{clk}, struct timespec *@var{tp})
+Stores the current time of clock @var{clk} in @code{*@var{tp}} and
+returns 0.  On an unknown clock id it returns @math{-1} with
+@code{errno} set to @code{EINVAL}.  The call is a direct
+@code{SYS_clock_gettime} wrapper (@file{libc/src/posix/time/clock.c}),
+so @code{CLOCK_REALTIME} and @code{CLOCK_MONOTONIC} have nanosecond
+kernel resolution; the CPU-time clocks are provided by the kernel as
+well.
+@end deftypefun
+
+@deftypefun int clock_getres (clockid_t @var{clk}, struct timespec *@var{res})
+Stores the resolution of clock @var{clk} in @code{*@var{res}} and
+returns 0, or @math{-1} with @code{errno} set to @code{EINVAL}.
+@end deftypefun
+
+@deftypefun int nanosleep (const struct timespec *@var{req}, struct timespec *@var{rem})
+Suspends the caller for at least the interval @code{*@var{req}}
+(@code{tv_nsec} must be in @code{[0, 999999999]}) and returns 0.  If a
+signal interrupts the sleep it returns @math{-1} with @code{errno} set
+to @code{EINTR} and, when @var{rem} is not @code{NULL}, stores the
+remaining time in @code{*@var{rem}}; an out-of-range @code{tv_nsec}
+returns @math{-1} with @code{EINVAL}.
+@end deftypefun
+
+@deftypefun int clock_nanosleep (clockid_t @var{clk}, int @var{flags}, const struct timespec *@var{req}, struct timespec *@var{rem})
+Like @code{nanosleep}, but on clock @var{clk}.  With @var{flags}
+containing @code{TIMER_ABSTIME} (@code{1}), @code{*@var{req}} is an
+absolute time on that clock instead of an interval.  Unlike most
+library functions, this function reports errors @emph{as its return
+value}: it returns 0 on success and the positive error number
+(@code{EINTR}, @code{EINVAL}, @dots{}) on failure, exactly as POSIX
+specifies; @code{errno} is not used
+(@file{libc/src/posix/time/sleep.c}).
+@end deftypefun
+
+@deftypefun void tzset (void)
+Exists for source compatibility with programs that call it before
+@code{localtime_r} or @code{strftime}.  The library has a single UTC
+time scale (@pxref{Date and Time}), so there is no time zone state to
+configure and the function does nothing.
+@end deftypefun
+
+@node Reentrant Time Conversions
+@section Reentrant Time Conversions
+
+@cindex reentrant time conversion
+@cindex gmtime_r
+@cindex localtime_r
+@cindex timegm
+
+The reentrant calendar conversions are declared by @code{<time.h>}
+together with their ISO C counterparts and share their
+implementation (@file{libc/src/time/tm.c}):
+
+@ftable @code
+@item struct tm *gmtime_r (const time_t *timer, struct tm *result)
+@itemx struct tm *localtime_r (const time_t *timer, struct tm *result)
+Like @code{gmtime}, but stores the broken-down time in
+@code{*@var{result}} instead of a static buffer, making the call safe
+in threads.  Because the library has a single UTC time scale,
+@code{localtime_r} is exactly @code{gmtime_r}.  Both return
+@var{result}, or @code{NULL} when @code{*@var{timer}} cannot be
+represented.
+
+@item char *asctime_r (const struct tm *tm, char *buf)
+@itemx char *ctime_r (const time_t *timer, char *buf)
+The reentrant forms of @code{asctime} and @code{ctime}: the 26-byte
+fixed-format string is written into @var{buf}, which the caller must
+provide.  @code{ctime_r(timer, buf)} is
+@code{asctime_r(localtime_r(timer, &tmbuf), buf)}.
+
+@item time_t timegm (struct tm *tm)
+The inverse of @code{gmtime_r}: converts a broken-down UTC time back to
+a @code{time_t}.  Like @code{mktime}, it normalizes @code{*@var{tm}}
+and accepts out-of-range members.
+@end ftable
+
+@node Timeval and gettimeofday
+@section Timeval and gettimeofday
+
+@cindex struct timeval
+@cindex gettimeofday
+@cindex suseconds_t
+
+@code{<sys/time.h>} (@file{include/sys/time.h}) defines the
+microsecond-resolution time-of-day facilities.
+
+@deftp {Type} suseconds_t
+A signed @code{long} typedef (LP64) holding microsecond counts.
+@end deftp
+
+@deftp {Structure} struct timeval
+@table @code
+@item time_t tv_sec
+Seconds since 1970-01-01 UTC.
+
+@item suseconds_t tv_usec
+Microseconds, @code{[0, 999999]}.
+@end table
+The layout is the Linux x86-64 kernel layout (16 bytes, @code{tv_sec}
+at offset 0), so a @code{struct timeval} can be passed to
+@code{gettimeofday(2)} unchanged.
+@end deftp
+
+@deftypefun int gettimeofday (struct timeval *@var{tv}, void *@var{tz})
+Stores the current wall-clock time in @code{*@var{tv}} and returns 0.
+The @var{tz} argument is ignored by Linux (pass @code{0}); the
+parameter has type @code{void *} so callers do not need a
+@code{struct timezone} definition.  On failure it returns @math{-1}
+with @code{errno} set.
+@end deftypefun
+
+The BSD timer operations on @code{struct timeval} are provided as
+macros, as in glibc:
+
+@ftable @code
+@item timerisset (tvp)
+True when @code{tvp} holds a nonzero time.
+
+@item timerclear (tvp)
+Sets @code{tvp} to the zero time.
+
+@item timercmp (a, b, op)
+Compares @code{a} and @code{b} with relational operator @code{op},
+e.g. @code{timercmp (&a, &b, <)}.
+
+@item timeradd (a, b, result)
+@itemx timersub (a, b, result)
+Adds or subtracts two times, normalizing @code{tv_usec} into
+@code{[0, 999999]}.
+@end ftable
+
+@node File Descriptor Sets
+@section File Descriptor Sets
+
+@cindex fd_set
+@cindex select
+@cindex pselect
+
+@code{<sys/select.h>} (@file{include/sys/select.h}) defines the
+synchronous I/O multiplexing facilities.
+
+@deftp {Type} fd_set
+A set of file descriptors, holding @code{FD_SETSIZE} (1024) bits in 16
+@code{unsigned long} words --- the Linux kernel layout, passed to
+@code{select(2)} unchanged.  Descriptor @var{d} is bit @var{d} of word
+@var{d}/64, mask @code{1UL << (d % 64)}.
+@end deftp
+
+The set is manipulated with the usual macros: @code{FD_ZERO(set)}
+empties it, @code{FD_SET(d, set)} and @code{FD_CLR(d, set)} add or
+remove descriptor @var{d}, and @code{FD_ISSET(d, set)} tests it.
+
+@deftypefun int select (int @var{nfds}, fd_set *@var{readfds}, fd_set *@var{writefds}, fd_set *@var{exceptfds}, struct timeval *@var{timeout})
+Waits until one of the descriptors in the three sets becomes ready, a
+signal arrives, or the timeout expires.  @var{nfds} is one more than
+the largest descriptor to test; a @code{NULL} @var{timeout} waits
+forever.  On return each set contains only the ready descriptors and
+the return value is their number, 0 on timeout, or @math{-1} with
+@code{errno} set (@code{EINTR}, @code{EBADF}, @code{EINVAL}).  Like
+the Linux system call, @code{select} writes the remaining time back
+into @code{*@var{timeout}}.
+@end deftypefun
+
+@deftypefun int pselect (int @var{nfds}, fd_set *@var{readfds}, fd_set *@var{writefds}, fd_set *@var{exceptfds}, const struct timespec *@var{timeout}, const void *@var{sigmask})
+The @code{timespec}-taking variant of @code{select}.  @var{sigmask} is
+a pointer to a signal set in the kernel ABI layout (8 bytes, bit
+@var{i} = signal @var{i}+1, the layout @code{sigset_t} uses); @code{0}
+leaves the signal mask unchanged.  The call is a @code{SYS_pselect6}
+wrapper (@file{libc/src/posix/time/select.c}).
+@end deftypefun
+
+@node Polling File Descriptors
+@section Polling File Descriptors
+
+@cindex poll
+@cindex struct pollfd
+
+@code{<poll.h>} (@file{include/poll.h}) defines the @code{poll}
+interface.
+
+@deftp {Type} nfds_t
+An @code{unsigned long} typedef counting @code{struct pollfd} entries.
+@end deftp
+
+@deftp {Structure} struct pollfd
+@table @code
+@item int fd
+File descriptor, or a negative value to ignore the entry.
+
+@item short events
+Requested event bits.
+
+@item short revents
+Returned event bits, set by @code{poll}.
+@end table
+The structure is the Linux kernel layout (8 bytes: @code{int},
+@code{short}, @code{short}).
+@end deftp
+
+The event bits are the Linux values: @code{POLLIN} (@code{0x001},
+data ready to read; @code{POLLRDNORM} is a synonym), @code{POLLPRI}
+(@code{0x002}), @code{POLLOUT} (@code{0x004}, writable;
+@code{POLLWRNORM} is a synonym), @code{POLLERR} (@code{0x008}),
+@code{POLLHUP} (@code{0x010}), @code{POLLNVAL} (@code{0x020}), plus
+@code{POLLRDBAND}, @code{POLLWRBAND}.
+
+@deftypefun int poll (struct pollfd *@var{fds}, nfds_t @var{nfds}, int @var{timeout})
+Waits up to @var{timeout} milliseconds (@math{-1}: forever, 0: return
+immediately) for an event on any of the @var{nfds} entries and sets
+each entry's @code{revents}.  Entries with @code{fd < 0} are ignored
+and get @code{revents = 0}; an invalid descriptor gets
+@code{POLLNVAL}.  Returns the number of entries with nonzero
+@code{revents}, 0 on timeout, or @math{-1} with @code{errno} set.
+@end deftypefun
+
+@node Memory Mappings
+@section Memory Mappings
+
+@cindex mmap
+@cindex mprotect
+@cindex sys/mman.h
+
+@code{<sys/mman.h>} (@file{include/sys/mman.h}) declares the POSIX
+memory management functions.  All of them are direct wrappers over the
+Linux x86-64 system calls (@file{libc/src/posix/mman.c}); the
+@code{PROT_*}, @code{MAP_*}, @code{MS_*} and @code{MADV_*} macros are
+the kernel values:
+
+@table @code
+@item PROT_NONE / PROT_READ / PROT_WRITE / PROT_EXEC
+@code{0x0 / 0x1 / 0x2 / 0x4} --- page protection.
+
+@item MAP_SHARED / MAP_PRIVATE / MAP_FIXED / MAP_ANONYMOUS
+@code{0x01 / 0x02 / 0x10 / 0x20} (@code{MAP_ANON} is a synonym
+of @code{MAP_ANONYMOUS}) --- mapping flags.
+
+@item MS_ASYNC / MS_INVALIDATE / MS_SYNC
+@code{1 / 2 / 4} --- @code{msync} flags.
+
+@item MADV_NORMAL / MADV_RANDOM / MADV_SEQUENTIAL / MADV_WILLNEED / MADV_DONTNEED
+@code{0} through @code{4} --- @code{madvise} advice.
+
+@item MAP_FAILED
+@code{((void *) -1)}, the @code{mmap}/@code{mremap} failure
+marker.
+@end table
+
+@deftypefun void *mmap (void *@var{addr}, size_t @var{length}, int @var{prot}, int @var{flags}, int @var{fd}, off_t @var{offset})
+Maps @var{length} bytes starting at byte offset @var{offset} of
+@var{fd}; @var{addr} is only a hint unless @code{MAP_FIXED} is given.
+Returns the mapping address, or @code{MAP_FAILED} with @code{errno}
+set.
+@end deftypefun
+
+@deftypefun int munmap (void *@var{addr}, size_t @var{length})
+Removes the mappings in @code{[@var{addr}, @var{addr}+@var{length})};
+@var{addr} must be page-aligned.  Returns 0, or @math{-1} with
+@code{errno} set.
+@end deftypefun
+
+@deftypefun int mprotect (void *@var{addr}, size_t @var{length}, int @var{prot})
+Changes the protection of @code{[@var{addr}, @var{addr}+@var{length})};
+@var{addr} must be page-aligned.  Returns 0, or @math{-1} with
+@code{errno} set (@code{ENOMEM} when the range is not fully mapped).
+@end deftypefun
+
+@deftypefun int msync (void *@var{addr}, size_t @var{length}, int @var{flags})
+Flushes the mapping's dirty pages; @code{MS_SYNC} blocks until the
+writeback finished, @code{MS_ASYNC} only schedules it.  Returns 0, or
+@math{-1} with @code{errno} set (@code{EINVAL} for both @code{MS_SYNC}
+and @code{MS_ASYNC}, or an unaligned @var{addr}).
+@end deftypefun
+
+@deftypefun int madvise (void *@var{addr}, size_t @var{length}, int @var{advice})
+Gives the kernel advice about @code{[@var{addr},
+@var{addr}+@var{length})} (@code{MADV_*}).  Returns 0, or @math{-1}
+with @code{errno} set (@code{EINVAL} for unknown advice,
+@code{ENOMEM} when the range is not fully mapped).
+@end deftypefun
+
+@deftypefun void *mremap (void *@var{old_address}, size_t @var{old_size}, size_t @var{new_size}, int @var{flags}, ...)
+Expands or shrinks the mapping at @var{old_address} (@var{old_size}
+bytes) to @var{new_size} bytes.  @code{MREMAP_MAYMOVE} allows moving;
+@code{MREMAP_FIXED} requires a fifth argument, the target address.
+Returns the (possibly new) address, or @code{MAP_FAILED} with
+@code{errno} set.
+@end deftypefun
+
+The functions are implemented on top of @code{SYS_mmap},
+@code{SYS_munmap}, @code{SYS_mprotect}, @code{SYS_msync},
+@code{SYS_madvise} and @code{SYS_mremap}; @code{mmap} and
+@code{mremap} return the kernel's address directly and translate a
+negative error into @code{MAP_FAILED} after setting @code{errno}, the
+others use the @math{-1}-plus-@code{errno} convention.

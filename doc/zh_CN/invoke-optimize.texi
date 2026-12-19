@@ -1,0 +1,159 @@
+@c doc/zh_CN/invoke-optimize.texi —— 中文版，译自 doc/invoke-optimize.texi
+@node Optimize Options
+@section 优化选项
+@cindex 优化级别
+@cindex 优化，控制
+
+c23cc 有三个优化级别：0、1 和 2。级别 0 把降级（lowering）产出的中间表示（IR）原样交给代码生成；级别 1 在其上运行一小组可证明可靠的重写；级别 2 在级别 1 流水线的基础上增加模块级函数内联和数据流优化（公共子表达式消除与循环优化）。代码生成、寄存器分配和指令选择在所有级别下都完全相同。未给出 @option{-O} 选项时的默认级别是 0（@file{C23/Driver/Options.lean}）。
+
+@table @code
+@item -O0
+@opindex O0
+选择级别 0：不做优化。中间表示按降级产出的原样交给代码生成（@file{C23/Opt/Pipeline.lean}）。
+
+@item -O
+@itemx -O1
+@itemx -Os
+@itemx -Oz
+@itemx -Og
+@opindex O
+@opindex O1
+@opindex Os
+@opindex Oz
+@opindex Og
+选择级别 1。
+
+@item -O2
+@itemx -O3
+@itemx -Ofast
+@opindex O2
+@opindex O3
+@opindex Ofast
+选择级别 2。
+
+@item -O@var{n}
+@opindex O@var{n}
+任何其他仅由十进制数字组成的实参（例如 @option{-O4} 或 @option{-O9000}）同样选择级别 2：级别 2 之上没有更高的级别，该数字也不会被进一步解释。
+@end table
+
+@noindent
+既不是已知级别、也不是非负整数的 @option{-O} 实参（例如 @option{-Ofoo}）会被拒绝，报错 @samp{c23cc: error: argument to '-O' is not a non-negative integer or a known level ('...')} 并以退出状态 1 结束。给出多个 @option{-O} 选项时，最后一个生效。
+
+级别 1 对每个函数依次运行常量折叠、控制流化简、标量优化和最后一次折叠（@file{C23/Opt/Pipeline.lean}）。级别 2 先在模块级内联函数调用，然后对每个函数运行：折叠、控制流化简、标量优化、公共子表达式消除、循环优化、再次标量优化、再次控制流化简，以及最后一次折叠。每个优化遍的结果都要经过翻译验证：只有当 @code{IR.verifyFunc} / @code{IR.verifyModule} 接受时，函数（内联则为模块）才会被优化遍的输出替换，否则保留输入，因此有缺陷的优化遍只会让代码变慢，绝不会产生非良构的代码。
+
+@menu
+* Constant Folding and Algebraic Rewrites:: 常量折叠与代数重写
+* Control-Flow Simplification:: 控制流化简
+* Scalar Optimisations:: 标量优化
+* Common-Subexpression Elimination:: 公共子表达式消除
+* Loop Optimisations:: 循环优化
+* Function Inlining:: 函数内联
+* Optimiser Baseline Results:: 优化器基准结果
+@end menu
+
+@node Constant Folding and Algebraic Rewrites
+@subsection 常量折叠与代数重写
+@cindex 常量折叠
+@cindex 代数重写
+
+折叠优化遍（@file{C23/Opt/Fold.lean}）逐条指令地重写，有两种方式：
+
+@itemize @bullet
+@item
+@emph{常量折叠。}当整数二元运算的两个操作数都是立即数时，该运算在编译期按参照语义 @code{Spec.evalIntBin} 求值；@code{bin} 指令被替换为一份折叠结果的拷贝。参照值未定义的运算（例如除以零，或 @code{INT_MIN / -1}）保持原样、不予折叠。
+
+@item @emph{代数重写}：形如 @code{x op c}、右操作数为常量 @code{c} 的重写。@code{x + 0} 和 @code{x - 0} 重写为 @code{x}；@code{x * 0} 重写为 @code{0}；@code{x * 1} 重写为 @code{x}；@code{x * 2^k} 重写为 @code{x << k}（当 @code{k} 是 @code{c} 精确的以 2 为底的对数、且 @code{k} 小于操作数宽度时）；@code{x | 0}、@code{x ^ 0} 和 @code{x << 0} 重写为 @code{x}；@code{x & 0} 重写为 @code{0}；@code{x / 1} 重写为 @code{x}（无符号除法总是如此；有符号除法仅在宽度大于 1 时如此，因为参照语义把 @code{INT_MIN / -1} 标记为未定义）。常量条件上的条件分支会变成无条件跳转。
+@end itemize
+
+每一条重写都有针对 @code{BitVec} 参照语义的 Lean 证明作为依据：证明义务 @code{Obl.fold_sound}、@code{Obl.fold_total_basic} 和 @code{Obl.rewrite_sound} 在 @file{C23/Proofs/OptFold.lean} 中得到证明。例如，@code{return x * 1;} 在级别 0 下降级为
+
+@smallexample
+  %1 = load i32 $slot0
+  %2 = mul i32 %1, 1
+  ret %2
+@end smallexample
+
+@noindent
+而级别 1 把 @code{mul} 折叠掉并传播拷贝，只剩 @code{ret %0}（@pxref{Developer Options}，其中的 IR 转储显示了这一差异）。
+
+@node Control-Flow Simplification
+@subsection 控制流化简
+@cindex 控制流化简
+
+CFG 优化遍（@file{C23/Opt/CFG.lean}）按五个优化遍（四种变换）清理每个函数的控制流图，依次为：不可达块删除、跳转线程化、再次不可达块删除、块合并，以及死指令消除：
+
+@itemize @bullet
+@item
+@emph{不可达块删除}：从入口块不可达的块被丢弃。
+
+@item
+@emph{跳转线程化}：跳向某个空块、且该块以跳转结尾的跳转，被重定向到最终目标。
+
+@item
+@emph{块合并}：以 @code{jmp L} 结尾的块会吸收块 @code{L}，条件是：@code{L} 不是入口块，也不是发起跳转的块本身；该跳转是 @code{L} 的唯一前驱；并且 @code{L} 自身的终止指令不跳回 @code{L}。
+
+@item
+@emph{死指令消除}：结果从未被读取的纯指令（@code{bin}、@code{un}、@code{cmp}、@code{conv}、@code{copy}）被删除。@code{memcpy}、@code{memzero}、载入、存储、调用、@code{alloca}、@code{va_*} 指令和 @code{trap} 有副作用，总是保留。
+@end itemize
+
+@noindent
+整个流水线的结果只有在仍然满足分支目标存在性、标号唯一性和入口块标号时才会被保留；否则函数原样返回（@file{C23/Opt/CFG.lean}）。证明义务 @code{Obl.cfg_targets} 和 @code{Obl.cfg_entry} 在 @file{C23/Proofs/OptCFG.lean} 中得到证明。
+
+@node Scalar Optimisations
+@subsection 标量优化
+@cindex mem2reg
+@cindex 拷贝传播
+@cindex 常量传播
+@cindex 死代码消除
+
+标量优化遍（@file{C23/Opt/SSA.lean}）在控制流化简之后、于级别 1 运行；在级别 2 于公共子表达式优化遍之前运行，并在循环优化遍之后再次运行。它按函数工作，最多进行三轮，当某一轮未改变函数时提前停止；每一轮是
+
+@itemize @bullet
+@item
+@emph{拷贝传播}：当某个虚拟寄存器恰好由一条 @code{copy} 定义一次、且其源在整个函数中保持同一值（单定义寄存器或立即数之类的纯值）时，对该寄存器的使用被替换为该拷贝的源。
+
+@item @emph{稀疏条件常量传播}：一个格（@code{top}/常量/@code{varying}）在控制流图上传播到不动点，在汇合点处取乐观值；值为已知常量的寄存器被替换，常量条件上的条件分支被替换为无条件跳转到被选中的后继。
+
+@item @emph{栈槽提升为寄存器（mem2reg）}：一个从不取地址、也不跨调用访问的标量栈槽被提升为虚拟寄存器，载入被替换为到达定义——前提是每条前驱路径都提供同一个定义。
+
+@item @emph{死代码消除}：结果从未被读取的纯指令被删除，与上述重写迭代进行。
+@end itemize
+
+与其他优化遍一样，整个标量流水线的结果只有在 @code{IR.verifyFunc} 接受时才会被保留；否则函数原样进入代码生成（@file{C23/Opt/Pipeline.lean}）。
+
+@node Common-Subexpression Elimination
+@subsection 公共子表达式消除
+@cindex 公共子表达式消除
+@cindex 值编号
+
+GVN 优化遍（@file{C23/Opt/GVN.lean}）仅在级别 2 运行。它遍历支配树，把冗余的纯指令或载入替换为先前计算出的值的一份拷贝，使同一表达式只求值一次。由于中间表示不是 SSA 形式，该优化遍是保守的：只有当涉及的所有寄存器在整个函数中都恰好只有一个定义时，表达式才会被复用；载入只在单个基本块内做值编号，绝不跨越存储、调用、原子操作或屏障；原子操作会清空整个表。同操作数的整数运算当场折叠（@code{x ^ x} 为 @code{0}，@code{x - x} 为 @code{0}，@code{x & x} 为 @code{x}，@code{x | x} 为 @code{x}）。
+
+@node Loop Optimisations
+@subsection 循环优化
+@cindex 循环不变外提
+@cindex 强度削减
+
+循环优化遍（@file{C23/Opt/Loop.lean}）仅在级别 2 运行。它找出函数的自然循环（最内层优先）并执行循环不变外提：寄存器操作数全部在循环外定义的纯指令被提升到新造的前置头块中。除法、取余和移位只有在其可能陷入的操作数是不会陷入的常量时才会被外提。在循环体内，强度削减把 @code{x * c}（@code{c} 为合适的整数常量）重写为移位和加/减。
+
+@node Function Inlining
+@subsection 函数内联
+@cindex 内联
+
+内联优化遍（@file{C23/Opt/Inline.lean}）仅在级别 2 运行，位于各按函数优化遍之前。它内联对同一模块中定义的小型非递归函数的直接调用。@code{static} 和 @code{inline} 函数比其他函数有更大的体积预算；@code{always_inline} 函数只要可能就会被内联。被调用者是可变参数函数、使用动态栈分配、变参支持或内联汇编、带有 @code{noinline}、或（传递地）递归时，绝不会被内联。被调用者仍被引用或具有外部链接时会被保留。
+
+@node Optimiser Baseline Results
+@subsection 优化器基准结果
+@cindex 基准测试
+
+优化基准测试（@file{reports/p2/bench.md}，由 @code{scripts/p2/bench.py} 生成）测量用自带工具链编译的内核风格程序的整进程墙钟时间，每个配置计时五次，报告最小值。参考机器上的代表性结果（Linux x86_64，共享 8 vCPU；绝对数值仅作参考，请比较同一程序的不同配置）：
+
+@multitable @columnfractions .20 .20 .20 .20
+@item 程序 @tab c23cc -O0 @tab c23cc -O1 @tab c23cc -O2
+@item search @tab 2.911s @tab 1.918s @tab 1.784s
+@item sieve @tab 1.741s @tab 1.411s @tab 1.600s
+@item vm @tab 2.231s @tab 2.045s @tab 1.845s
+@item hash @tab 2.145s @tab 2.020s @tab 2.052s
+@item sort @tab 0.870s @tab 0.900s @tab 0.911s
+@end multitable
+
+级别 1 和级别 2 改善了循环密集代码（search、sieve、vm）的运行时间；对受调用或内存限制的程序大致没有影响。在这些内核程序上，优化器从不会让程序变慢超过测量噪声。

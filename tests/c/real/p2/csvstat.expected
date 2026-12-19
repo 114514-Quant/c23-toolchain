@@ -1,0 +1,17 @@
+row 0: 5 fields | id sensor temp_c humidity_pct note
+row 1: 5 fields | 1 thermo-a 21 44 room 1, door open
+row 2: 5 fields | 2 thermo-a 22 47 
+row 3: 5 fields | 3 thermo-b 19 52 garage
+row 4: 5 fields | 4 thermo-b 23 51 say "ok" now
+row 5: 5 fields | 5 thermo-a 25 49 room 2
+id           n=5 min=1 max=5 sum=15
+temp_c       n=5 min=19 max=25 sum=110
+humidity_pct n=5 min=44 max=52 sum=243
+temp sum via helper=110 (rows=5)
+unterminated: nf=-3 err_col=17 state=2
+stray quote: nf=-4 err_col=1 state=1
+bad int: nf=3 conv=-1
+neg int: conv=0 val=-3
+good int: conv=0 val=9
+empty line: nf=0
+empty fields: nf=3 lens=0 0 0

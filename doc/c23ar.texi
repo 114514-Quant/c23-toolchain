@@ -1,0 +1,249 @@
+@c doc/c23ar.texi -- DOC-C23AR
+@node Invoking c23ar
+@chapter Invoking @command{c23ar}
+
+@cindex c23ar
+@cindex static archives
+@cindex archives, creating and inspecting
+
+@command{c23ar} creates and inspects static archives: @code{.a} files that
+bundle relocatable objects for later linking.  It is a minimal
+@command{ar} with exactly three commands: @code{rcs} creates an archive
+with a GNU-style symbol index, @code{t} lists its members, and @code{x}
+extracts them into the current directory.  The compiler driver
+@command{c23cc} reads such archives directly when linking
+(@pxref{Link Options}); @command{c23ar} itself never links.
+
+@smallexample
+c23ar rcs|t|x @var{archive} [@var{member}...]
+@end smallexample
+
+@menu
+* c23ar Commands::                       Creating, listing and extracting members.
+* c23ar Archive Format::                 Member headers, long names, alignment.
+* c23ar Symbol Index::                   Which symbols the index records.
+* c23ar Diagnostics and Exit Status::    Messages and exit codes.
+* c23ar Limitations and GNU Compatibility::  Missing commands, modifiers and options.
+@end menu
+
+@node c23ar Commands
+@section c23ar Commands
+
+@cindex c23ar commands
+@cindex creating an archive
+@cindex listing archive members
+@cindex extracting archive members
+
+The command is the first argument, given as one word; there are no
+single-letter commands and no modifiers (@pxref{c23ar Limitations and GNU
+Compatibility}).  The @var{member} arguments are used only by @code{rcs};
+@code{t} and @code{x} ignore them entirely.
+
+@table @code
+@item rcs
+@cindex rcs
+Create @var{archive} from the given @var{member} files.  Every member is
+read and stored verbatim, in the order given on the command line, and a
+GNU-style symbol index is built from the members' exported symbols
+(@pxref{c23ar Symbol Index}).  With no members, @code{rcs} creates an
+archive containing only the magic.  The archive is written only after every
+member has been read and parsed successfully, so a failing member leaves an
+existing archive with that name untouched.  Unlike GNU @command{ar}
+@option{r}, @code{rcs} never keeps or replaces individual members of an
+existing archive: the whole file is rewritten from scratch, replacing any
+file that already exists under the archive name (@file{C23/Link/Ar.lean}).
+
+@item t
+List the name of every member, one per line and in file order, on standard
+output.  The symbol index and the long-name table are not listed.
+
+@item x
+Extract every member: write its contents into a file named after the
+member, in the current directory, overwriting existing files.  Selective
+extraction is not supported; naming members on the command line has no
+effect.  Member names are used verbatim, so a member archived under a name
+with a directory component (for example @samp{sub/t1.o}) is written to that
+path relative to the current directory, and the extraction fails if that
+directory does not exist.
+@end table
+
+@node c23ar Archive Format
+@section c23ar Archive Format
+
+@cindex archive format
+@cindex member header
+@cindex long member names
+@cindex deterministic archives
+
+An archive begins with the magic @samp{!<arch>\n} followed by one member
+per stored file (@file{C23/Link/Ar.lean}).  Each member has a 60-byte ASCII
+header:
+
+@multitable @columnfractions .18 .14 .68
+@headitem Field @tab Width @tab Contents
+@item @code{name} @tab 16 @tab Member name, space-padded on the right.
+@item @code{mtime} @tab 12 @tab Always @samp{0}.
+@item @code{uid} @tab 6 @tab Always @samp{0}.
+@item @code{gid} @tab 6 @tab Always @samp{0}.
+@item @code{mode} @tab 8 @tab Always @samp{0}.
+@item @code{size} @tab 10 @tab Member size in bytes, space-padded decimal.
+@item @code{fmag} @tab 2 @tab The two characters @samp{`\n}.
+@end multitable
+
+Every field is ASCII, space-padded on the right.  The timestamp, owner and
+mode fields are always written as @samp{0}, so archives are deterministic,
+like the deterministic mode (@option{D}) of GNU @command{ar}.  Member data
+is padded to an even length with a single @samp{\n} byte when the size is
+odd, so every member occupies an even number of bytes
+(@file{C23/Proofs/W5/Ar.lean}).
+
+The member name is the name as given on the @code{rcs} command line,
+including any directory components; @command{c23ar} neither strips
+directories nor truncates names.  Names of up to 15 characters are stored
+GNU-style, as @samp{name/} in the 16-byte field.  Longer names are stored
+in a special member named @samp{//}, the long-name table, whose contents
+are entries of the form @samp{name/\n}; a member whose name field is
+@samp{/@var{n}} uses the name at byte offset @var{n} of that table.  The
+third special member, @samp{/}, is the symbol index (@pxref{c23ar Symbol
+Index}); it is written first, before @samp{//} and the regular members.
+The index is omitted when the archive has no symbols, and the long-name
+table when no member name exceeds 15 characters.  A reader must skip both
+special members; @command{c23ar} never lists or extracts them.
+
+The reader ignores the timestamp, owner and mode fields (it accepts any
+decimal values there) and accepts member names without the trailing
+@samp{/}.  It rejects a file whose first eight bytes are not the magic, a
+member header or member data that runs past the end of the file, a member
+whose last two header bytes are not @samp{`\n}, a size field that is not
+decimal, and a long-name offset beyond the long-name table, with the
+diagnostics listed in @ref{c23ar Diagnostics and Exit Status}.
+
+The format is the GNU/System V archive format, so archives written by
+@command{c23ar} are read by GNU @command{ar} and @command{nm}, and
+@command{c23ar} reads archives written by GNU @command{ar}, including their
+symbol index and long-name table members.
+
+@node c23ar Symbol Index
+@section c23ar Symbol Index
+
+@cindex symbol index
+@cindex exported symbols
+@cindex global symbols, in the archive index
+
+The @code{rcs} command builds a GNU-style symbol index from the members'
+ELF64 symbol tables (@file{C23/Link/Ar/ElfSymbols.lean}).  A symbol is
+indexed when it is @emph{defined}---its @code{st_shndx} is not
+@code{SHN_UNDEF}---and its binding is @code{STB_GLOBAL} or
+@code{STB_WEAK}.  Local symbols and undefined references are excluded.
+Names are taken from the member's string table, in symbol-table order;
+members are processed in command-line order.  If two members define the
+same symbol, the index records one entry per defining member.  A member
+without such symbols contributes no entries, and an archive with no
+symbols at all has no @samp{/} member.
+
+The index is a compatibility feature for GNU tools: the linker inside
+@command{c23cc} does not consult it, but reads every member and selects
+them by defined symbol, with classic left-to-right archive semantics
+(@file{C23/Link/Resolve.lean}).
+
+@node c23ar Diagnostics and Exit Status
+@section c23ar Diagnostics and Exit Status
+
+@cindex exit status of c23ar
+@cindex diagnostics of c23ar
+@cindex usage message of c23ar
+
+@command{c23ar} exits with status 0 when the requested operation succeeds
+and 1 otherwise (@file{ArMain.lean}).  Two immediate options print
+information and exit with status 0 before any command is examined:
+@option{--help} prints the usage summary with the three commands and the
+bug-reporting address on standard output, and @option{--version} prints
+the version line @samp{c23ar (lean-c23) @var{version}} followed by the
+warranty disclaimer, in the same format as @command{c23cc --version}
+(@pxref{Overall Options}).
+
+Diagnostics are written to standard error, one line each, in one of these
+forms:
+
+@table @samp
+@item usage: c23ar rcs|t|x <archive> [<member> ...]
+Printed when @command{c23ar} is invoked with fewer than two arguments,
+followed by a second line with the bug-reporting address,
+@samp{Report bugs to: @var{address}}.
+
+@item c23ar: unknown command @var{cmd}
+The first argument is not one of @code{rcs}, @code{t}, @code{x}.
+
+@item c23ar: cannot read @var{member}
+(@code{rcs}) A member file could not be read.
+
+@item c23ar: @var{member}: @var{diag}
+(@code{rcs}) A member is not a usable ELF64 relocatable object.  The
+message @var{diag} is one of @samp{not an ELF object}, @samp{not a 64-bit
+ELF}, @samp{not a relocatable object}, @samp{no symbol table}, @samp{corrupt
+section headers}, @samp{corrupt symbol string-table link} or @samp{corrupt
+symbol table}, each prefixed with the member name.
+
+@item c23ar: @var{diag}
+(@code{t}, @code{x}) The archive could not be read.  The message is one of
+@samp{archive: bad magic}, @samp{archive: truncated member header},
+@samp{archive: bad member magic}, @samp{archive: bad member size},
+@samp{archive: truncated member data}, @samp{archive: bad long-name offset}
+or @samp{archive: long-name offset out of range}.
+@end table
+
+@var{diag} is a diagnostic in the compiler's standard form
+@samp{@var{file}:@var{line}:@var{column}: error: @var{message}}; because
+@command{c23ar} errors carry no source location, the location renders as
+@samp{:0:0:}.  For example:
+
+@smallexample
+c23ar: bad.o: :0:0: error: bad.o: not an ELF object
+c23ar: :0:0: error: archive: bad magic
+@end smallexample
+
+Reading a missing archive, or extracting into a directory that does not
+exist, raises an uncaught I/O exception,
+
+@smallexample
+uncaught exception: no such file or directory (error code: 2)
+  file: @var{archive}
+@end smallexample
+
+@noindent
+and exits with status 1.
+
+@node c23ar Limitations and GNU Compatibility
+@section c23ar Limitations and GNU Compatibility
+
+@cindex limitations of c23ar
+@cindex GNU ar, differences from
+
+Compared with GNU @command{ar}, @command{c23ar} implements only the
+operations described above (@pxref{c23ar Commands}):
+
+@itemize @bullet
+@item
+No commands other than @code{rcs}, @code{t} and @code{x}: there is no
+deletion (@option{d}), quick append (@option{q}), move (@option{m}), print
+(@option{p}) or member replacement (@option{r}).
+@item
+No modifiers: no positioning modifiers (@option{a}, @option{b},
+@option{i}), no @option{u} (update), no @option{o} (preserve timestamps on
+extraction), no @option{T} (thin archives), and no @option{D}/@option{U}
+(archives are always written in deterministic form).
+@item
+@code{rcs} always rewrites the whole archive; it cannot insert, replace or
+delete individual members of an existing archive.
+@item
+No selective listing or extraction: @code{t} and @code{x} ignore member
+arguments.
+@item
+No @command{ranlib} equivalent: the symbol index is written only by
+@code{rcs}, at creation time.
+@item
+No options except the two immediate ones @option{--help} and
+@option{--version}, which print the usage summary and the version
+information and exit with status 0; the only other usage information is
+the one-line usage message printed on a usage error.
+@end itemize

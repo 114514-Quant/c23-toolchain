@@ -1,0 +1,219 @@
+@c doc/libc-threads-sync.texi -- Thread Synchronization.
+@node Thread Synchronization
+@chapter Thread Synchronization
+@cindex synchronization primitives
+@cindex mutexes
+@cindex condition variables
+@cindex semaphores
+
+The synchronization primitives live in @file{libc/src/thread/sync/}.
+They build on the kernel futex syscalls (@code{FUTEX_WAIT} and
+@code{FUTEX_WAKE} with the @code{FUTEX_PRIVATE_FLAG}) and on the atomic
+operations of @file{libc/src/internal/atomic.h}.  All objects are
+initialized to all-zero bytes by their @code{_init} functions or by
+static initializers such as @code{PTHREAD_MUTEX_INITIALIZER}, so a
+zeroed object is always a valid, unlocked primitive.
+
+@menu
+* Mutexes::                @code{pthread_mutex_*}: normal, recursive, errorcheck
+* Condition Variables::    @code{pthread_cond_*}
+* Read/Write Locks::       @code{pthread_rwlock_*}
+* Spinlocks::              @code{pthread_spin_*}
+* Barriers::               @code{pthread_barrier_*}
+* Semaphores::             @code{sem_*} from @code{<semaphore.h>}
+* C11 Threads Layer::      @code{<threads.h>} on top of the POSIX core
+@end menu
+
+@node Mutexes
+@section Mutexes
+@cindex @code{pthread_mutex_lock}
+
+A mutex is one word of state (@code{__i[0]}): 0 means unlocked, 1 means
+locked.  Recursive and errorcheck mutexes keep additional words: the
+owner's thread id and a recursion count.  A separate waiter-count word
+records how many threads are sleeping; unlock wakes one waiter only
+when the count is non-zero, so the uncontended lock and unlock paths
+never enter the kernel.
+
+@deftypefun int pthread_mutex_init (pthread_mutex_t *restrict @var{m}, const pthread_mutexattr_t *restrict @var{attr})
+Initializes @var{m}.  The type attribute selects normal (default),
+@code{PTHREAD_MUTEX_RECURSIVE} or @code{PTHREAD_MUTEX_ERRORCHECK}
+behavior.  Returns 0 on success, @code{EINVAL} if @var{attr} carries an
+unknown type.
+@end deftypefun
+
+@deftypefun int pthread_mutex_lock (pthread_mutex_t *@var{m})
+Takes the mutex with a compare-and-swap fast path; on contention the
+thread sleeps in @code{futex(FUTEX_WAIT_PRIVATE)} on the state word and
+retries.  A recursive mutex owned by the caller increments its count
+instead of deadlocking.  An errorcheck mutex returns @code{EDEADLK}
+when the caller already owns it.
+@end deftypefun
+
+@deftypefun int pthread_mutex_trylock (pthread_mutex_t *@var{m})
+Attempts one compare-and-swap; returns @code{EBUSY} when the mutex is
+held (or, for a recursive mutex, owned by another thread).
+@end deftypefun
+
+@deftypefun int pthread_mutex_timedlock (pthread_mutex_t *restrict @var{m}, const struct timespec *restrict @var{abstime})
+Like @code{pthread_mutex_lock}, but the futex wait carries an absolute
+deadline.  When the kernel reports @code{ETIMEDOUT} the function
+returns @code{ETIMEDOUT} and the mutex is not taken.
+@end deftypefun
+
+@deftypefun int pthread_mutex_unlock (pthread_mutex_t *@var{m})
+Stores the unlocked state and wakes one waiter if any are sleeping.
+Unlocking a mutex the caller does not own returns @code{EPERM} for the
+errorcheck type.
+@end deftypefun
+
+@deftypefun int pthread_mutex_destroy (pthread_mutex_t *@var{m})
+No-op; the object is a plain word of state and needs no resources.
+@end deftypefun
+
+@node Condition Variables
+@section Condition Variables
+@cindex @code{pthread_cond_wait}
+
+A condition variable is a sequence counter (@code{__i[0]}).
+@code{pthread_cond_wait} reads the counter under the caller's mutex,
+unlocks the mutex, sleeps on the counter with @code{FUTEX_WAIT}, and
+relocks the mutex when woken.  Because every @code{pthread_cond_signal}
+and @code{pthread_cond_broadcast} increments the counter before waking,
+a signal that arrives between the counter read and the sleep changes
+the value, the futex wait returns @code{EAGAIN} immediately, and no
+wakeup is lost.
+
+@deftypefun int pthread_cond_wait (pthread_cond_t *restrict @var{c}, pthread_mutex_t *restrict @var{m})
+Atomically (with respect to signals) releases @var{m} and blocks on
+@var{c}, then re-acquires @var{m} before returning.  Spurious wakeups
+are possible; the caller must re-check its predicate in a loop.
+@end deftypefun
+
+@deftypefun int pthread_cond_timedwait (pthread_cond_t *restrict @var{c}, pthread_mutex_t *restrict @var{m}, const struct timespec *restrict @var{abstime})
+Like @code{pthread_cond_wait} with a deadline; returns
+@code{ETIMEDOUT} when the deadline passes first.  A null @var{abstime}
+or a @code{tv_nsec} outside @code{[0, 999999999]} returns
+@code{EINVAL}.
+@end deftypefun
+
+@deftypefun int pthread_cond_signal (pthread_cond_t *@var{c})
+Wakes at least one thread waiting on @var{c}.
+@end deftypefun
+
+@deftypefun int pthread_cond_broadcast (pthread_cond_t *@var{c})
+Wakes all threads waiting on @var{c}.
+@end deftypefun
+
+@node Read/Write Locks
+@section Read/Write Locks
+@cindex @code{pthread_rwlock_rdlock}
+
+The rwlock keeps four words: the state (@code{__i[0]}, @minus{}1 for a
+writer, 0 for free, the reader count when positive), the number of
+waiting writers (@code{__i[1]}), the writer owner's thread id
+(@code{__i[2]}, set while write-locked so recursive write locks can be
+detected) and a wake sequence (@code{__i[3]}).
+Waiting writers give writers preference: a reader only takes the lock
+while no writer is waiting.
+
+Waiters sleep on the wake sequence, not on the state word: the state
+can return to a value a sleeper already saw (0 after a writer round
+trip), which would strand a sleeper whose wakeup had already fired.
+Every transition that can end a wait @emph{increments the wake
+sequence} and wakes all sleepers; a waiter samples the sequence before
+re-checking the blocking condition, so a bump that lands before the
+sleep turns the futex wait into an immediate retry and no wakeup is
+lost.
+
+@deftypefun int pthread_rwlock_rdlock (pthread_rwlock_t *@var{rw})
+Takes the lock for reading, blocking while a writer holds it or is
+waiting.
+@end deftypefun
+@deftypefun int pthread_rwlock_tryrdlock (pthread_rwlock_t *@var{rw})
+Takes the lock for reading or returns @code{EBUSY}.
+@end deftypefun
+@deftypefun int pthread_rwlock_wrlock (pthread_rwlock_t *@var{rw})
+Takes the lock exclusively, blocking while it is read-held or
+write-held.
+@end deftypefun
+@deftypefun int pthread_rwlock_trywrlock (pthread_rwlock_t *@var{rw})
+Takes the lock exclusively or returns @code{EBUSY}.
+@end deftypefun
+@deftypefun int pthread_rwlock_unlock (pthread_rwlock_t *@var{rw})
+Releases one read hold, or clears a write hold.  When the last reader
+leaves or the writer leaves, the wake sequence is bumped and all
+sleepers are woken to re-check.
+@end deftypefun
+
+@node Spinlocks
+@section Spinlocks
+@cindex @code{pthread_spin_lock}
+
+@deftypefun int pthread_spin_lock (pthread_spinlock_t *@var{l})
+Exchanges the state word and, while it is taken, spins on a plain
+load of it with the pause hint (@code{__builtin_ia32_pause}) before
+retrying the exchange, so queued cores do not hammer the cache line.
+@end deftypefun
+@deftypefun int pthread_spin_trylock (pthread_spinlock_t *@var{l})
+One compare-and-swap attempt; returns @code{EBUSY} when held.
+@end deftypefun
+@deftypefun int pthread_spin_unlock (pthread_spinlock_t *@var{l})
+Stores 0 with a release store.
+@end deftypefun
+
+@node Barriers
+@section Barriers
+@cindex @code{pthread_barrier_wait}
+
+A barrier packs its whole state into one word: the party count in the
+high bits and the arrived count in the low bits, with the round number
+in bits 20 and above.  The last thread to arrive performs one
+compare-and-swap that resets the arrived count and bumps the round,
+then wakes all waiters.  Waiters sleep on the @emph{round number}, so a
+thread that arrives late (after the release) waits for the next round
+instead of being stranded by a wakeup that already fired.
+
+@deftypefun int pthread_barrier_wait (pthread_barrier_t *@var{b})
+Blocks until the party count arrived.  Exactly one thread per round
+receives @code{PTHREAD_BARRIER_SERIAL_THREAD}; the others receive 0.
+Initializing with a count of 0 returns @code{EINVAL}.
+@end deftypefun
+
+@node Semaphores
+@section Semaphores
+@cindex @code{sem_wait}
+
+The unnamed semaphores of @code{<semaphore.h>} are one futex word
+holding the count.  @code{sem_wait} decrements with a fast path and
+sleeps on the word under contention; @code{sem_post} increments and
+wakes one waiter.  @code{sem_timedwait} waits with an absolute
+deadline and returns @minus{}1 with @code{errno} set to
+@code{ETIMEDOUT} when it passes; @code{sem_trywait} returns @minus{}1
+with @code{EAGAIN} when the count is zero.  @code{sem_init} on a null
+pointer, or with a value above @code{0x7fffffff}, fails with
+@code{EINVAL}.
+
+All absolute-deadline primitives (@code{pthread_mutex_timedlock},
+@code{pthread_cond_timedwait}, @code{sem_timedwait}) convert a
+@code{struct timespec} deadline to the kernel's 64-bit nanosecond
+value and wait with @code{FUTEX_WAIT_BITSET}.  A deadline that has
+already passed skips the sleep and reports @code{ETIMEDOUT}
+immediately.  The raw syscall reports a timeout as @minus{}@code{ETIMEDOUT};
+the wrappers translate that into the C library's @code{ETIMEDOUT}.
+
+@node C11 Threads Layer
+@section C11 Threads Layer
+@cindex @code{<threads.h>}
+
+The @code{<threads.h>} interface of C23 is a thin layer over the POSIX
+core in @file{libc/src/thread/c11/}: @code{thrd_create} wraps
+@code{pthread_create} through a trampoline that releases the thread's
+slot before running the user function, @code{mtx_*} wrap the
+corresponding @code{pthread_mutex_*} calls with the C11 return codes
+(@code{thrd_success}, @code{thrd_busy}, @code{thrd_timedout},
+@code{thrd_error}), @code{cnd_*} wrap the condition variable, and
+@code{call_once} wraps @code{pthread_once}.  @code{tss_create},
+@code{tss_get} and @code{tss_set} wrap the thread-specific-key
+interface; @code{thrd_sleep} wraps @code{nanosleep} and
+@code{thrd_yield} wraps @code{sched_yield}.

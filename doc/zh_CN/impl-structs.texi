@@ -1,0 +1,56 @@
+@c doc/impl-structs.texi -- DOC-IMPL-CORE
+@node Structures unions enumerations and bit-fields implementation
+@section 结构体、联合、枚举与位域
+@cindex 结构体，布局
+@cindex 位域，分配
+@cindex 联合，布局
+@cindex 枚举，兼容类型
+
+@itemize @bullet
+@item
+@cite{“普通”int 位域按有符号 int 位域还是无符号 int 位域对待（6.7.3、6.7.3.2）。}
+
+“普通”@code{int} 位域按 @code{signed int} 位域对待。例如，在 @code{struct @{ int f:4; @} s; s.f = 19;} 之后，@code{s.f} 的值为 3，即 19 对 16 取模后落入有符号 4 位字段的范围（@file{b05_bitfield_signed.c}，@file{tests/c/lang/struct/}）。加载和存储该字段时使用的符号性取自位域的声明类型（@file{C23/IR/LowerExpr.lean}）。
+@end itemize
+
+@itemize @bullet
+@item
+@cite{除 bool、signed int、unsigned int 和位精确整数类型之外允许的位域类型（6.7.3.2）。}
+
+所有其他整数类型都允许作为位域类型：@code{char}、@code{signed char}、@code{unsigned char}、@code{short}、@code{unsigned short}、@code{long}、@code{unsigned long}、@code{long long}、@code{unsigned long long} 以及枚举类型。位域必须是整数类型；用指针、浮点或其他非整数类型声明位域会被诊断为 @samp{bit-field has non-integer type}（@file{C23/Sema/Decl.lean}）。
+@end itemize
+
+@itemize @bullet
+@item
+@cite{位域是否允许原子类型（6.7.3.2）。}
+
+提供原子类型。@code{__STDC_NO_ATOMICS__} 未被预定义，且 @code{<stdatomic.h>} 会在它被设置时取消定义（@file{include/stdatomic.h}）。以 @code{_Atomic} 限定的左值按原子方式访问：读取降级为原子加载，简单赋值降级为原子存储，整数和指针类型上的复合赋值或 @code{++}/@code{--} 降级为原子的读-改-写；原子对象上的其余运算符使用比较并交换循环。所有原子操作都是顺序一致的；@file{<stdatomic.h>} 函数的内存序实参会被求值，但除此之外被忽略。原子类型的大小为 1、2、4、8 字节的对象始终都是无锁的（@file{C23/IR/LowerAtomic.lean}、@file{C23/CG/Atomic.lean}）。允许以 @code{_Atomic} 限定的整数类型声明位域：这样的位域会被接受，并按对应的无限定整数类型分配。原子浮点类型回退到普通（非原子）访问路径。
+@end itemize
+
+@itemize @bullet
+@item
+@cite{位域能否跨越存储单元边界（6.7.3.2）。}
+
+位域不会跨越存储单元边界。声明类型为 @var{T} 的位域分配在 @code{sizeof(@var{T})} 字节的存储单元内；该存储单元按 @code{sizeof(@var{T})} 字节边界对齐。如果字段放不进当前存储单元的剩余位，分配会在声明类型的新存储单元中继续，从下一个 @code{sizeof(@var{T})} 字节边界开始。类型为 @var{T} 的零宽位域把当前位置推进到下一个 @code{sizeof(@var{T})} 字节边界，并且对结构的对齐没有任何贡献（@file{C23/Sema/Layout.lean}；由 @file{tests/c/lang/struct/b02_bitfield_cross_unit.c} 和 @file{tests/c/lang/struct/b03_bitfield_zero_width.c} 检查）。
+@end itemize
+
+@itemize @bullet
+@item
+@cite{存储单元内位域的分配顺序（6.7.3.2）。}
+
+位域在存储单元内从最低有效位开始分配，成员按声明顺序分配。例如，在 @code{struct @{ unsigned a:1; unsigned b:2; @} s;} 中，@code{a} 占据存储单元的第 0 位，@code{b} 占据第 1 和第 2 位（@file{b01_bitfield_basic.c}，@file{tests/c/lang/struct/}）。
+@end itemize
+
+@itemize @bullet
+@item
+@cite{结构体非位域成员的对齐（6.7.3.2）。}
+
+非位域成员按其自然对齐对齐：即其类型在 System V AMD64 ABI 下要求的对齐，或 @code{_Alignas} 说明符指定的对齐（若更大）。GCC 的 @code{packed} 属性被遵守：当它出现在结构体或联合定义上、或单个成员上时，受影响成员的自然对齐被降为 1（如果显式的 @code{aligned} 要求大于 packed 对齐，则仍然遵守）。结构体的对齐是其成员的最大对齐（包括匿名成员；对联合而言则是所有成员，它们都从偏移 0 开始）；结构体或联合的大小向上取整到其对齐的倍数。柔性数组成员贡献其元素类型的对齐，但不贡献大小（@file{C23/Sema/Layout.lean}；由 @file{tests/c/lang/struct/al01_alignas_member.c} 和其他 @file{tests/c/lang/struct/} 布局测试检查）。
+@end itemize
+
+@itemize @bullet
+@item
+@cite{与每个无固定底层类型的枚举类型兼容的整数类型（6.7.3.3）。}
+
+对于无固定底层类型的枚举类型，兼容类型的选择方式与 GCC 相同：如果每个枚举项的值都非负且都能放入 @code{unsigned int}，则兼容类型为 @code{unsigned int}；否则它是 @code{int}、@code{long}、@code{unsigned long}、@code{long long}、@code{unsigned long long} 中第一个能表示所有枚举项值的类型（仅当所有值都非负时才考虑无符号类型）；如果都不能，实现报告 @samp{enumerator value out of range}。枚举类型的大小和对齐就是所选整数类型的大小和对齐。对于有固定底层类型的枚举类型（@code{enum E : T}），兼容类型恰好是 @var{T}，且 @var{T} 必须是整数类型（@file{C23/Sema/Decl.lean}）。
+@end itemize

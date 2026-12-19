@@ -1,0 +1,383 @@
+@c doc/libc-string.texi -- DOC-LIBC-STRING
+@node String Handling
+@section String Handling
+
+The header @code{<string.h>} declares the C23 string handling utilities
+(ISO/IEC 9899:2024, section 7.26): memory block operations, string copying
+and concatenation, byte-wise comparison, search, tokenization, and error
+message lookup.  The implementation lives in @file{libc/src/string/string.c}
+and @file{libc/src/string/strerror.c}; every function is a plain
+byte-at-a-time loop with no hidden platform code, and the whole group builds
+with @option{-fno-builtin} so the compiler never replaces these definitions
+with its own intrinsics.
+
+Two properties hold across the chapter and are worth stating up front.
+First, the library is single-threaded: functions with internal state, most
+notably @code{strtok}, keep that state in plain static objects and are not
+reentrant.  Second, only the @samp{C} locale is provided, so the
+locale-sensitive functions @code{strcoll} and @code{strxfrm} behave exactly
+like their byte-order counterparts @code{strcmp} and the identity
+transformation (@file{libc/src/string/string.c}).
+
+@menu
+* String Header Definitions::     What @code{<string.h>} defines itself
+* Memory Block Functions::        @code{memcpy}, @code{memmove}, @code{memccpy}, @code{memset}
+* String Copying and Concatenation::  @code{strcpy}, @code{strncpy}, @code{strcat}, @code{strncat}, @code{strdup}, @code{strndup}
+* String Comparison Functions::   @code{memcmp}, @code{strcmp}, @code{strncmp}
+* Collation Order in the C Locale::  @code{strcoll} and @code{strxfrm}
+* Memory and String Search::      @code{memchr}, @code{strchr}, @code{strrchr}, span and find functions
+* String Tokenization State::     @code{strtok} and its static save pointer
+* String Length Function::        @code{strlen}
+* Error Message Lookup::          @code{strerror} and the error number table
+@end menu
+
+@node String Header Definitions
+@subsection String Header Definitions
+
+@cindex string header definitions
+@cindex @code{size_t} in @code{<string.h>}
+@cindex @code{NULL} in @code{<string.h>}
+
+@code{<string.h>} is freestanding-friendly: it defines @code{size_t} and
+@code{NULL} itself instead of including @code{<stddef.h>}, so the header
+compiles standalone under @option{-nostdinc} before the freestanding
+headers exist.  The definitions are guarded by @code{_C23_SIZE_T_DEFINED}
+and @code{NULL} respectively and are identical to the ones
+@code{<stddef.h>} provides; C11 and later allow identical typedef
+redefinition, so both headers may be included in any order
+(@file{include/string.h}).  @code{size_t} is @code{unsigned long}, the
+64-bit unsigned type of the x86-64 SysV data model.
+
+@node Memory Block Functions
+@subsection Memory Block Functions
+
+@cindex memory block functions
+@cindex overlapping copy
+
+@deffn Function void *memcpy (void *restrict s1, const void *restrict s2, size_t n)
+Copies @var{n} bytes from @var{s2} to @var{s1} and returns @var{s1}.
+The copy proceeds byte by byte in increasing address order.  Because both
+pointers are @code{restrict}, the objects must not overlap; use
+@code{memmove} when they might.  With @var{n} equal to zero the function
+returns @var{s1} without touching memory
+(@file{libc/src/string/string.c}, tested by
+@file{tests/c/libc/w5_string/memcpy_zero_ret.c} in the wave-5 edge suite).
+@end deffn
+
+@deffn Function void *memmove (void *s1, const void *s2, size_t n)
+Copies @var{n} bytes from @var{s2} to @var{s1} and returns @var{s1},
+correctly handling overlapping objects.  If the destination starts before
+the source the copy runs forward, otherwise it runs backward from the end;
+identical pointers or a zero length return immediately
+(@file{libc/src/string/string.c}).  Both directions are covered by
+@file{tests/c/libc/string/memmove_overlap_fwd.c} and
+@file{tests/c/libc/string/memmove_overlap_back.c}.
+@end deffn
+
+@deffn Function void *memccpy (void *restrict s1, const void *restrict s2, int c, size_t n)
+Copies at most @var{n} bytes from @var{s2} to @var{s1}, stopping after the
+byte equal to @code{(unsigned char)@var{c}} has been copied, and returns a
+pointer just past that byte inside @var{s1}.  If @var{c} does not occur in
+the first @var{n} bytes the function returns @code{NULL} after copying all
+@var{n} bytes; with @var{n} equal to zero it returns @code{NULL} and copies
+nothing.  The stop byte is converted to @code{unsigned char}, so a value
+such as @code{0x141} matches the byte @code{0x41}
+(@file{libc/src/string/string.c}).  @code{memccpy} is a standard C23
+function (subclause 7.26.2.2), not an extension.
+@end deffn
+
+@deffn Function void *memset (void *s, int c, size_t n)
+Fills the first @var{n} bytes of @var{s} with @code{(unsigned char)@var{c}}
+and returns @var{s}.  The conversion to @code{unsigned char} means a fill
+value of @code{0x141} stores @code{0x41} in every byte
+(@file{libc/src/string/string.c}).
+@end deffn
+
+@deffn Function void *memset_explicit (void *s, int c, size_t n)
+The C23 secure-fill variant of @code{memset}: it stores through a
+@code{volatile unsigned char *} pointer, which forbids the compiler from
+eliding the stores even when the object is dead afterwards.  Use it to
+scrub buffers that held secrets; the return value is @var{s}
+(@file{libc/src/string/string.c}).
+@end deffn
+
+@node String Copying and Concatenation
+@subsection String Copying and Concatenation
+
+@cindex string copying
+@cindex string concatenation
+@cindex string duplication
+
+@deffn Function char *strcpy (char *restrict s1, const char *restrict s2)
+Copies @var{s2}, including the terminating null character, into @var{s1}
+and returns @var{s1}.  The arrays must not overlap.
+@end deffn
+
+@deffn Function char *strncpy (char *restrict s1, const char *restrict s2, size_t n)
+Copies at most @var{n} bytes from @var{s2} into @var{s1} and returns
+@var{s1}.  Copying stops early at the null character of @var{s2}, and the
+remainder of the @var{n} bytes is zero-padded; if @var{s2} is at least
+@var{n} bytes long, no null character is written and @var{s1} is not
+terminated (@file{libc/src/string/string.c}; see
+@file{tests/c/libc/string/strncpy_pad.c} and
+@file{tests/c/libc/string/strncpy_truncate.c}).
+@end deffn
+
+@deffn Function char *strcat (char *restrict s1, const char *restrict s2)
+Appends a copy of @var{s2}, including its null character, to the end of the
+string in @var{s1}, and returns @var{s1}.
+@end deffn
+
+@deffn Function char *strncat (char *restrict s1, const char *restrict s2, size_t n)
+Appends at most @var{n} characters from @var{s2} to @var{s1} and then
+exactly one null character, and returns @var{s1}.  Unlike @code{strncpy}
+the result is always terminated and never zero-padded
+(@file{libc/src/string/string.c}; see
+@file{tests/c/libc/string/strncat_nlarger.c}).
+@end deffn
+
+@deffn Function char *strdup (const char *s)
+Allocates @code{strlen(@var{s}) + 1} bytes with @code{malloc}, copies
+@var{s} into it, and returns the new string, or @code{NULL} if the
+allocation fails.  The copy is independent of the original
+(@file{tests/c/libc/string/strdup_basic.c}).  @code{strdup} is declared in
+@code{<string.h>} as a C23 function; the @code{malloc} it calls is declared
+in @code{<stdlib.h>}.
+@end deffn
+
+@deffn Function char *strndup (const char *s, size_t n)
+Like @code{strdup}, but copies at most @var{n} characters and always
+terminates the result with a null character.  Returns @code{NULL} if the
+allocation fails (@file{libc/src/string/string.c}).
+@end deffn
+
+@node String Comparison Functions
+@subsection String Comparison Functions
+
+@cindex string comparison
+@cindex unsigned char comparison semantics
+
+@deffn Function int memcmp (const void *s1, const void *s2, size_t n)
+Compares the first @var{n} bytes of the objects at @var{s1} and @var{s2}
+as @code{unsigned char} values and returns a positive, zero, or negative
+value according to the first difference; the bytes are equal if the
+function returns zero.  The implementation returns the arithmetic
+difference @code{(int)*a - (int)*b} of the first differing bytes, so only
+the sign of the result is specified (@file{libc/src/string/string.c}).
+@end deffn
+
+@deffn Function int strcmp (const char *s1, const char *s2)
+Compares the strings at @var{s1} and @var{s2} byte by byte as
+@code{unsigned char} values, stopping at the first difference or at the
+terminating null characters, which compare equal to each other.  Only the
+sign of the result is specified.
+@end deffn
+
+@deffn Function int strncmp (const char *s1, const char *s2, size_t n)
+Like @code{strcmp}, but compares at most @var{n} characters.  If the first
+@var{n} characters agree, the function returns zero even if both strings
+continue.
+@end deffn
+
+@node Collation Order in the C Locale
+@subsection Collation Order in the C Locale
+
+@cindex collation order
+@cindex locale, C locale
+@cindex string transformation
+
+@deffn Function int strcoll (const char *s1, const char *s2)
+Compares the strings according to the collation order of the current
+locale.  The library provides only the @samp{C} locale, in which the
+collation order is byte order, so @code{strcoll} simply calls
+@code{strcmp} (@file{libc/src/string/string.c}).
+@end deffn
+
+@deffn Function size_t strxfrm (char *restrict s1, const char *restrict s2, size_t n)
+Transforms @var{s2} so that @code{strcmp} on two transformed strings
+returns the same sign as @code{strcoll} on the originals, and returns the
+full length the transformed string would need.  In the @samp{C} locale the
+transformation is the identity: the function computes
+@code{len = strlen(@var{s2})}, copies @code{min(len, @var{n} - 1)} bytes
+when @var{n} is greater than zero, writes the terminating null character
+only when @var{n} exceeds @code{len}, and always returns @code{len}
+(@file{libc/src/string/string.c}).  Calling it with @var{n} equal to zero
+leaves @var{s1} untouched and yields the buffer size a later call needs.
+The equivalence of @code{strcoll} and @code{strcmp} after transformation is
+checked by @file{tests/c/libc/w5_string/strcoll_strxfrm.c}.
+@end deffn
+
+@node Memory and String Search
+@subsection Memory and String Search
+
+@cindex search functions
+@cindex prefix length functions
+
+@deffn Function void *memchr (const void *s, int c, size_t n)
+Scans the first @var{n} bytes of @var{s} for the byte
+@code{(unsigned char)@var{c}} and returns a pointer to it, or @code{NULL}
+if it does not occur.
+@end deffn
+
+@deffn Function char *strchr (const char *s, int c)
+Returns a pointer to the first occurrence of
+@code{(unsigned char)@var{c}} in the string @var{s}, or @code{NULL}.  The
+terminating null character is part of the string, so
+@code{strchr(@var{s}, 0)} returns a pointer to its end
+(@file{libc/src/string/string.c}; see
+@file{tests/c/libc/string/strchr_nul.c}).
+@end deffn
+
+@deffn Function char *strrchr (const char *s, int c)
+Like @code{strchr}, but returns a pointer to the @emph{last} occurrence,
+also including the terminating null character, or @code{NULL}.
+@end deffn
+
+@deffn Function size_t strspn (const char *s1, const char *s2)
+Returns the length of the initial segment of @var{s1} that consists
+entirely of characters from @var{s2}.
+@end deffn
+
+@deffn Function size_t strcspn (const char *s1, const char *s2)
+Returns the length of the initial segment of @var{s1} that consists
+entirely of characters @emph{not} from @var{s2}.
+@end deffn
+
+@deffn Function char *strpbrk (const char *s1, const char *s2)
+Returns a pointer to the first character in @var{s1} that also occurs in
+@var{s2}, or @code{NULL} if there is none.
+@end deffn
+
+@deffn Function char *strstr (const char *s1, const char *s2)
+Returns a pointer to the first occurrence of the string @var{s2} inside
+the string @var{s1}, or @code{NULL} if @var{s2} does not occur.  An empty
+@var{s2} matches at the start of @var{s1}, so the function returns
+@var{s1} in that case (@file{libc/src/string/string.c}).
+@end deffn
+
+@node String Tokenization State
+@subsection String Tokenization State
+
+@cindex tokenization
+@cindex reentrancy, single-threaded library
+
+@deffn Function char *strtok (char *restrict s1, const char *restrict s2)
+Splits @var{s1} into tokens delimited by characters from @var{s2}.  On the
+first call @var{s1} points to the string to split; on later calls it must
+be @code{NULL} and the function continues in the string saved from the
+previous call.  Leading delimiters are skipped with @code{strspn}; the
+token is terminated by overwriting the first delimiter with a null
+character, and the internal save pointer is left just past it.  The
+function returns the token, or @code{NULL} when no token remains, in which
+case the save pointer is reset.
+
+The save pointer is a static object, @code{strtok_save}, in
+@file{libc/src/string/string.c}; the library is single-threaded, so the
+function is not reentrant and two interleaved tokenizations need separate
+copies of the input.  The delimiter set may change from call to call.
+@end deffn
+
+@node String Length Function
+@subsection String Length Function
+
+@cindex string length
+
+@deffn Function size_t strlen (const char *s)
+Returns the number of characters before the terminating null character of
+the string @var{s}, not counting the null character itself.
+@end deffn
+
+@node Error Message Lookup
+@subsection Error Message Lookup
+
+@cindex error messages
+@cindex error numbers
+@cindex @code{errno} message strings
+
+@deffn Function char *strerror (int errnum)
+Maps the error number @var{errnum} to a descriptive message and returns a
+pointer to it.  The messages come from a static table indexed by the error
+number in @file{libc/src/string/strerror.c}; the wording follows the
+conventional Linux/glibc messages, and the numbering follows
+@file{include/errno.h}, which uses the Linux x86-64 kernel ABI
+numbering, so every constant has the same value as in the kernel ABI.  The known-error messages are static string literals and
+are never modified, so callers may keep those pointers.  For an error
+number outside the table, or one whose table entry is absent, the
+function formats @samp{Unknown error @var{n}} (with a minus sign for
+negative numbers) into a private static buffer and returns a pointer
+to that buffer; the buffer is reused by the next unknown-error call,
+so its contents are only valid until then.
+@end deffn
+
+The table below lists the error numbers in common use, their values in
+@code{<errno.h>}, and the exact message @code{strerror} returns
+(@file{libc/src/string/strerror.c}, @file{include/errno.h}).  The full
+table in the source covers every @code{<errno.h>} constant with the
+glibc wording; only error numbers that @code{<errno.h>} does not define
+fall through to the @samp{Unknown error} message.
+
+@multitable @columnfractions 0.30 0.12 0.58
+@headitem Error number @tab Value @tab Message
+@item @code{0} @tab 0 @tab Success
+@item @code{EPERM} @tab 1 @tab Operation not permitted
+@item @code{ENOENT} @tab 2 @tab No such file or directory
+@item @code{ESRCH} @tab 3 @tab No such process
+@item @code{EINTR} @tab 4 @tab Interrupted system call
+@item @code{EIO} @tab 5 @tab Input/output error
+@item @code{ENXIO} @tab 6 @tab No such device or address
+@item @code{E2BIG} @tab 7 @tab Argument list too long
+@item @code{ENOEXEC} @tab 8 @tab Exec format error
+@item @code{EBADF} @tab 9 @tab Bad file descriptor
+@item @code{ECHILD} @tab 10 @tab No child processes
+@item @code{EAGAIN} @tab 11 @tab Resource temporarily unavailable
+@item @code{ENOMEM} @tab 12 @tab Cannot allocate memory
+@item @code{EACCES} @tab 13 @tab Permission denied
+@item @code{EFAULT} @tab 14 @tab Bad address
+@item @code{ENOTBLK} @tab 15 @tab Block device required
+@item @code{EBUSY} @tab 16 @tab Device or resource busy
+@item @code{EEXIST} @tab 17 @tab File exists
+@item @code{EXDEV} @tab 18 @tab Invalid cross-device link
+@item @code{ENODEV} @tab 19 @tab No such device
+@item @code{ENOTDIR} @tab 20 @tab Not a directory
+@item @code{EISDIR} @tab 21 @tab Is a directory
+@item @code{EINVAL} @tab 22 @tab Invalid argument
+@item @code{ENFILE} @tab 23 @tab Too many open files in system
+@item @code{EMFILE} @tab 24 @tab Too many open files
+@item @code{ENOTTY} @tab 25 @tab Inappropriate ioctl for device
+@item @code{ETXTBSY} @tab 26 @tab Text file busy
+@item @code{EFBIG} @tab 27 @tab File too large
+@item @code{ENOSPC} @tab 28 @tab No space left on device
+@item @code{ESPIPE} @tab 29 @tab Illegal seek
+@item @code{EROFS} @tab 30 @tab Read-only file system
+@item @code{EMLINK} @tab 31 @tab Too many links
+@item @code{EPIPE} @tab 32 @tab Broken pipe
+@item @code{EDOM} @tab 33 @tab Numerical argument out of domain
+@item @code{ERANGE} @tab 34 @tab Numerical result out of range
+@item @code{EDEADLK} @tab 35 @tab Resource deadlock avoided
+@item @code{ENAMETOOLONG} @tab 36 @tab File name too long
+@item @code{ENOLCK} @tab 37 @tab No locks available
+@item @code{ENOSYS} @tab 38 @tab Function not implemented
+@item @code{ENOTEMPTY} @tab 39 @tab Directory not empty
+@item @code{ELOOP} @tab 40 @tab Too many levels of symbolic links
+@item @code{ENOMSG} @tab 42 @tab No message of desired type
+@item @code{EIDRM} @tab 43 @tab Identifier removed
+@item @code{EOVERFLOW} @tab 75 @tab Value too large for defined data type
+@item @code{EILSEQ} @tab 84 @tab Invalid or incomplete multibyte sequence
+@item @code{ENOTSOCK} @tab 88 @tab Socket operation on non-socket
+@item @code{EOPNOTSUPP} @tab 95 @tab Operation not supported
+@item @code{ENETRESET} @tab 102 @tab Network dropped connection on reset
+@item @code{ECONNRESET} @tab 104 @tab Connection reset by peer
+@item @code{ENOBUFS} @tab 105 @tab No buffer space available
+@item @code{EAFNOSUPPORT} @tab 97 @tab Address family not supported by protocol
+@item @code{EADDRINUSE} @tab 98 @tab Address already in use
+@item @code{ECONNREFUSED} @tab 111 @tab Connection refused
+@item @code{EHOSTUNREACH} @tab 113 @tab No route to host
+@item @code{EALREADY} @tab 114 @tab Operation already in progress
+@item @code{ETIMEDOUT} @tab 110 @tab Connection timed out
+@end multitable
+
+Error numbers with no entry in this range (for example 41, or 44 through
+74) fall through to the @samp{Unknown error @var{n}} format.  The macro
+@code{EWOULDBLOCK} is a synonym for @code{EAGAIN} in
+@code{<errno.h>}, so both share the message @samp{Resource
+temporarily unavailable}.

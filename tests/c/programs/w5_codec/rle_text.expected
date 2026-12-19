@@ -1,0 +1,21 @@
+encode and decode
+  a                            ( 1) -> a1                       ( 2) ratio 200%  rt ok
+  aaabbb                       ( 6) -> a3b3                     ( 4) ratio  66%  rt ok
+  aabcccccaaa                  (11) -> a2b1c5a3                 ( 8) ratio  72%  rt ok
+  mississippi                  (11) -> m1i1s2i1s2i1p2i1         (16) ratio 145%  rt ok
+  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (30) -> x30                      ( 3) ratio  10%  rt ok
+  abcdefghij                   (10) -> a1b1c1d1e1f1g1h1i1j1     (20) ratio 200%  rt ok
+  AaAaAaBBB                    ( 9) -> A1a1A1a1A1a1B3           (14) ratio 155%  rt ok
+  qwertyuiopasdfghjklzxcvbnm   (26) -> q1w1e1r1t1y1u1i1o1p1a1s1d1f1g1h1j1k1l1z1x1c1v1b1n1m1 (52) ratio 200%  rt ok
+round trips: 8/8
+malformed encodings
+  3abc             rejected yes
+  a                rejected yes
+  a0               rejected yes
+  a01              rejected yes
+  ab               rejected yes
+  12               rejected yes
+  a1b              rejected yes
+  a999999999999    rejected yes
+doc: 113 bytes -> 218 bytes (192%), roundtrip ok
+rle: all checks passed

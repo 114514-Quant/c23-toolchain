@@ -1,0 +1,199 @@
+@c doc/invoke-preprocessor.texi -- DOC-INV-PP
+@node Preprocessor Options
+@section Preprocessor Options
+@cindex preprocessor options
+@cindex command-line macros
+@cindex macros, defining on the command line
+
+The C preprocessor of @command{c23cc} is not a separate program: the preprocessor
+runs on every @code{.c} input before parsing, in every mode (@file{C23/Driver/Main.lean}).
+There is no standalone preprocessor command.  The options in this section therefore
+take effect in all modes, not only with @option{-E}; @option{-E}, which stops after
+preprocessing, is described in @ref{Overall Options}, and the form of its output in
+@ref{Preprocessor Output}.  The options that control header search,
+@option{-I}, @option{-isystem} and @option{-nostdinc}, are described in
+@ref{Directory Options}.
+
+The only options that define or cancel macros on the command line are
+@option{-D} and @option{-U}.
+
+@table @code
+@item -D@var{name}
+@itemx -D@var{name}=@var{definition}
+@opindex D
+Predefine @var{name} as an object-like macro before the first line of any input
+file is processed; the definition is visible to directives and to every header
+included later.  Only the joined spellings shown above are accepted: the option
+and its argument must form one command-line argument
+(@file{C23/Driver/Options.lean}, @code{parseArgs}).  Writing @samp{-D @var{name}}
+as two arguments does not define @var{name}: the bare @option{-D} is parsed as a
+definition whose name is empty, which is silently ignored, and @var{name} is
+taken for an input file name, so the driver fails with
+@samp{c23cc: error: unsupported input file '@var{name}'} and exit status 1.
+
+Without @samp{=}, the macro is defined with the value @code{1}.  With @samp{=},
+the text after the @emph{first} @samp{=} is the definition, and further
+@samp{=} characters belong to the definition, so
+@option{-D@var{name}=a=b} defines @var{name} as @code{a=b}; an empty definition
+(@option{-D@var{name}=}) defines @var{name} with an empty replacement list.
+The name is used verbatim: it is not trimmed, and it is not checked to be an
+identifier.  A definition whose name is empty (@option{-D=@var{value}}) or
+unusable (for example @option{-D3X=1}) is accepted but can never be referenced,
+and a function-like spelling such as @option{-DF(@var{x})=1} has no effect
+either, so function-like macros cannot be defined on the command line.
+
+The contents of @var{definition} are tokenized before use, as if they appeared in
+translation phase 3: line splicing is performed, comments are replaced by white
+space, and string and character literals must be closed within the argument
+(@file{C23/PP/Directive.lean}, @code{macroOfString}).  A definition that cannot
+be tokenized is rejected with an error diagnostic (for example
+@samp{:1:3: error: unterminated literal}) and exit status 1.
+
+@item -U@var{name}
+@opindex U
+Cancel any definition of @var{name}, whether predefined by the implementation or
+provided by an earlier @option{-D} (@file{C23/PP/Directive.lean},
+@code{initialMacros}).  Only the joined spelling is accepted; @samp{-U @var{name}}
+as two arguments takes @var{name} for an input file name and fails like
+@samp{-D @var{name}}.  Undefining a name that is not defined is silently accepted.
+@end table
+
+The macro table used for each input file is built in a fixed order
+(@code{initialMacros} in @file{C23/PP/Directive.lean}); the same command-line
+definitions are installed for every input file:
+
+@enumerate
+@item
+The predefined macros are installed (@code{predefinedMacros} in
+@file{C23/PP/Types.lean}; the list is documented in @ref{Predefined Macros}).
+@item
+The @option{-D} definitions are installed in command-line order.  Installing a
+definition replaces any macro of the same name installed before it: a later
+@option{-D} of the same name wins (@samp{-D@var{foo}=1 -D@var{foo}=2} leaves
+@code{foo} as @code{2}), and a @option{-D} of a predefined macro's name silently
+overrides the predefined value (@samp{-D__STDC__=0} makes @code{__STDC__} expand
+to @code{0}), although a @code{#define} of the same name in a source file is
+diagnosed.
+@item
+Command-line definitions of the four dynamic builtins @code{__FILE__},
+@code{__LINE__}, @code{__DATE__} and @code{__TIME__} are installed first, but
+those four macros are then installed again as dynamic builtins and are
+substituted dynamically at each use (@ref{Predefined Macros}), so a
+@option{-D} of one of these names has no effect.
+@item
+All @option{-U} options are applied.  Because this happens after every
+definition, @option{-U} removes a macro even when a @option{-D} of the same name
+appears later on the command line: @samp{-U@var{foo} -D@var{foo}=1} and
+@samp{-D@var{foo}=1 -U@var{foo}} both leave @code{foo} undefined.  @option{-U}
+can remove predefined macros; it has no observable effect on the four dynamic
+builtins.
+@end enumerate
+
+A command-line definition also counts as a previous definition for the benign
+redefinition rule of @code{#define}: a later @code{#define} of @var{name} with
+the same replacement list is silent, while a different one is diagnosed as
+@samp{'@var{name}' macro redefined} and compilation fails
+(@ref{Macro Expansion}).
+
+The options of other C compilers' preprocessors that @command{c23cc} implements
+are the following (@file{C23/Driver/Options.lean}, @code{parseArgs};
+@file{C23/PP/Directive.lean}, @code{preprocessCore}).
+
+@table @code
+@item -include @var{file}
+@itemx -imacros @var{file}
+@opindex include
+@opindex imacros
+Process @var{file} before the first line of any input file, as if it were
+included with @code{#include "@var{file}"}; the file is searched for like a
+@code{"..."} include (the directory of the input file, then the quote and
+system directories).  With @option{-imacros} the macros defined in @var{file}
+take effect but its non-directive tokens are discarded, so the output is only
+the input file's own text; with @option{-include} the tokens become part of the
+output.  The options may be repeated and take effect in command-line order, so
+@option{-imacros @var{a} -include @var{b}} processes @var{a} first.  A file
+that cannot be found is an error (@samp{'@var{file}' file not found}) and exit
+status 1.
+
+@item -P
+@opindex P
+Accepted for compatibility; it has no effect, because the preprocessed output
+never contains line markers anyway (@pxref{Preprocessor Output}).
+
+@item -dM
+@itemx -dD
+@itemx -dI
+@opindex dM
+@opindex dD
+@opindex dI
+With @option{-E}, @option{-dM} writes the final macro table instead of the
+preprocessed tokens: one @code{#define} line per macro, sorted by name, with
+function-like macros shown with their parameter list.  @option{-dD} keeps the
+@code{#define} and @code{#undef} lines in the output (they are removed
+otherwise), and @option{-dI} keeps the @code{#include} lines (it implies
+@option{-dD}, as in GCC).
+
+@item -undef
+@opindex undef
+Do not predefine the implementation- and target-specific macros; only the
+@code{__STDC}-prefixed standard macros (@code{__STDC__},
+@code{__STDC_VERSION__}, @code{__STDC_HOSTED__}) remain predefined.
+
+@item -H
+@opindex H
+Print the name of each header used to standard error, in GCC's format:
+one @samp{.} per level of @code{#include} nesting, followed by a space and
+the header name as written in the directive (@file{C23/PP/Directive.lean},
+field @code{showIncludes} of @code{PPConfig}).
+@end table
+
+The dependency-generation options are implemented with GCC's semantics
+(@file{C23/Driver/Main.lean}, @code{compileC}):
+
+The dependency-generation options are implemented with GCC's semantics
+(@file{C23/Driver/Main.lean}, @code{compileC}):
+
+@table @code
+@item -M
+@itemx -MM
+Instead of compiling, write one make rule per input file: the object file name
+(the @option{-o} argument, or the input name with the extension replaced by
+@code{.o}) as the target, followed by the input file and every header it
+transitively includes.  @option{-MM} omits system headers (headers found in the
+@option{-isystem} directories or the sysroot).  The rule is written to standard
+output, or to the file named by @option{-MF}.
+
+@item -MD
+@itemx -MMD
+Like @option{-M} / @option{-MM}, but compilation proceeds normally and the rule
+is written to a @file{.d} file while compiling: the file named by
+@option{-MF}, or the @option{-o} file name with its extension replaced by
+@code{.d}.
+
+@item -MF @var{file}
+@itemx -MT @var{target}
+@itemx -MQ @var{target}
+@itemx -MP
+@itemx -MG
+@option{-MF @var{file}} names the dependency output file (with @option{-M} /
+@option{-MM} it replaces standard output).  @option{-MT @var{target}} replaces
+the default target; the argument is split at white space, so
+@option{-MT '@var{a} @var{b}'} names two targets.  @option{-MQ @var{target}}
+takes its whole argument as one target and quotes it for make (@code{$} is
+doubled, @code{#}, space and tab are escaped with a backslash), so
+@option{-MQ '@var{a} @var{b}'} names the single target @code{@var{a}\ @var{b}}.
+@option{-MP} adds a phony target
+(@code{@var{dep}:}) for every dependency other than the main file.
+@option{-MG} treats a header that cannot be found as a generated file: it is
+recorded as a dependency (as written in the @code{#include}) instead of being
+an error, and preprocessing continues.
+
+@item -Wp,-MD,@var{file}
+@itemx -Wp,-MMD,@var{file}
+The two pass-through spellings GCC's own driver handles itself are recognized
+and behave like @option{-MD} / @option{-MMD} with @option{-MF @var{file}}.
+Any other @option{-Wp,@var{preargs}} argument is still accepted but not passed
+to the preprocessor; the driver reports
+@samp{c23cc: warning: pass-through option '@var{option}' is not supported and
+was ignored}, so @option{-Wp,-D@var{foo}=1} does not define @code{foo}.
+@end table

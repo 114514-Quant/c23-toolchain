@@ -1,0 +1,8 @@
+lcs3=7 table_sum=3627
+lcs2 ab=9 ac=9 bc=8
+ab=bcabdcabe
+ac=cabdcabcd
+bc=cabdabca
+lcs3_str=cabdcab
+subseq_ok=1
+verify=1

@@ -1,0 +1,147 @@
+@c doc/libc-posix-proc.texi -- POSIX Process and Signal Extensions.
+@node POSIX Process and Signal Extensions
+@chapter POSIX Process and Signal Extensions
+@cindex POSIX process control
+@cindex POSIX signals
+@cindex sigaction
+@cindex process termination
+
+This section documents the POSIX process and signal subset that the lean-c23
+C library provides for x86-64 Linux: the header
+@file{include/sys/wait.h}, the POSIX extensions to @code{<signal.h>} in
+@file{include/bits/posix_signal.h}, the signal implementations in
+@file{libc/src/signal/}, the process implementations in
+@file{libc/src/posix/} and the revised @code{abort} in
+@file{libc/src/process/exit.c}.
+
+All declarations live behind the feature-test logic of
+@file{include/bits/features.h}: they are visible in the default dialect
+(@code{gnu23}) and whenever the program defines @code{_POSIX_C_SOURCE},
+@code{_XOPEN_SOURCE}, @code{_GNU_SOURCE}, @code{_DEFAULT_SOURCE} or
+@code{_BSD_SOURCE}; a strict ISO mode (@code{-std=c23} and friends) hides
+them unless the program asks for them.  Library sources that use the
+extensions define @code{_POSIX_C_SOURCE 200809L} before their includes so
+they compile in every mode.
+
+@node Signal Sets
+@section Signal Sets and sigset_t
+@cindex sigset_t
+@cindex signal sets
+
+@code{sigset_t} is a struct with a single @code{unsigned long} member,
+covering signals 1 through 64.  This is exactly the 8-byte signal mask that
+the x86-64 kernel exchanges with the @code{rt_*} signal system calls, so a
+@code{sigset_t} can be handed to the kernel unchanged and no conversion or
+allocation is ever needed.  It is deliberately @emph{not} the 128-byte
+glibc layout; programs that only use the POSIX set functions cannot observe
+the difference.
+
+The set functions are static inline in @file{include/bits/posix_signal.h}:
+@code{sigemptyset}, @code{sigfillset}, @code{sigaddset},
+@code{sigdelset} and @code{sigismember}.  Signal numbers outside 1..64 are
+rejected with @code{-1} (the POSIX @code{EINVAL} behavior); valid numbers
+return 0, or the membership (0 or 1) for @code{sigismember}.
+
+@node The sigaction Interface
+@section The sigaction Interface
+@cindex sigaction
+@cindex SA_RESTORER
+@cindex signal handler trampoline
+
+@code{struct sigaction} uses the POSIX field order --- @code{sa_handler},
+@code{sa_mask}, @code{sa_flags} --- with @code{sa_handler} typed as the C23
+handler pointer (@code{SIG_DFL}, @code{SIG_IGN} or a function).  The
+implementation in @file{libc/src/signal/sigaction.c} converts it to the
+kernel's @code{rt_sigaction} layout, which on x86-64 is
+@code{@{handler, flags, restorer, mask@}}: the mask moves to the last slot,
+the 32-bit @code{sa_flags} are zero-extended (the kernel flag values,
+including @code{SA_RESETHAND} @code{0x80000000}, are unsigned), and the
+kernel always receives @code{SA_RESTORER} (@code{0x04000000}) plus the
+trampoline @code{__c23_sigrestorer}
+(@file{libc/arch/x86_64/sigrestorer.s}), which the signal frame returns
+into to execute @code{rt_sigreturn}.  Reading a disposition back masks
+@code{SA_RESTORER} out of the flags and converts the kernel layout back, so
+callers only ever see the POSIX view.
+
+@code{sigaction} passes @code{sigsetsize} 8 and returns 0 on success, -1 on
+failure (an invalid @code{sig}).  The flags @code{SA_NOCLDSTOP},
+@code{SA_NOCLDWAIT}, @code{SA_RESTART}, @code{SA_NODEFER},
+@code{SA_RESETHAND} and @code{SA_ONSTACK} carry their Linux kernel values;
+@code{SA_SIGINFO} handlers are not supported and the flag is reserved.
+
+@node Signal Mask and Delivery
+@section Signal Mask, Pending Signals and Delivery
+@cindex sigprocmask
+@cindex sigpending
+@cindex sigsuspend
+@cindex kill
+
+@code{sigprocmask} wraps @code{rt_sigprocmask} with @code{how} unchanged
+(@code{SIG_BLOCK} 0, @code{SIG_UNBLOCK} 1, @code{SIG_SETMASK} 2) and the
+8-byte @code{sigset_t}; either pointer may be null.  @code{sigpending}
+wraps @code{rt_sigpending} with the same size and stores the set of raised
+but blocked signals.  @code{sigsuspend} wraps @code{rt_sigsuspend}: it
+atomically installs @code{*mask} and sleeps until a signal is delivered,
+always returning -1 with @code{errno} equal to @code{EINTR} (POSIX: the
+call always returns -1); the original mask is restored by the kernel before
+the call returns.
+
+@code{kill} wraps @code{kill(2)} and sends @code{sig} to a process or
+process group; signal 0 checks for existence without delivering anything.
+
+@node Process Creation and Waiting
+@section Process Creation and Waiting
+@cindex fork
+@cindex wait
+@cindex waitpid
+@cindex WNOHANG
+
+@code{fork} (@file{libc/src/posix/proc/fork.c}) wraps @code{fork(2)}: the
+child gets 0, the parent the child's pid, -1 with @code{errno} on failure.
+The child inherits the signal mask and the dispositions; the two processes
+run concurrently and only the address space is duplicated.
+
+@code{wait} and @code{waitpid} (@file{libc/src/posix/proc/wait.c}) wrap
+@code{wait4}: @code{waitpid} waits for the child selected by @code{pid}
+(-1 any child, 0 any child in the process group, > 0 that child),
+@code{wait} is @code{waitpid(-1, status, 0)}.  @code{WNOHANG} reports 0
+when the child has not exited, @code{WUNTRACED} also reports children
+stopped by @code{SIGSTOP}-class signals; both are passed through to the
+kernel unchanged.  The status macros in @code{<sys/wait.h>} decode the
+Linux wait status: @code{WIFEXITED}/@code{WEXITSTATUS},
+@code{WIFSIGNALED}/@code{WTERMSIG}, @code{WIFSTOPPED}/@code{WSTOPSIG},
+@code{WIFCONTINUED}.
+
+@node Running Shell Commands with system
+@section Running Shell Commands with system
+@cindex system
+@cindex shell command processor
+
+@code{system} is implemented in @file{libc/src/posix/proc/system.c} with
+raw system calls:
+@code{system(NULL)} probes @code{/bin/sh} with @code{access(X_OK)} and
+returns nonzero when a command processor is available, 0 otherwise.
+Otherwise it forks, the child execs @code{/bin/sh -c command} (on exec
+failure the child exits 127), and the parent waits for that specific child,
+restarting the wait on @code{EINTR}.  The return value is the raw wait
+status: decode it with the @code{WIFEXITED}/@code{WEXITSTATUS} and
+@code{WIFSIGNALED}/@code{WTERMSIG} macros from @code{<sys/wait.h>}; a
+command the shell cannot find reports 127.
+
+@node Abort Termination Semantics
+@section Abort Termination Semantics
+@cindex abort
+@cindex SIGABRT
+
+@code{abort} (@file{libc/src/process/exit.c}) implements the C23
+7.24.4.1 semantics with a real @code{SIGABRT} death instead of an exit
+status: it flushes the open output streams, unblocks @code{SIGABRT} with
+@code{sigprocmask} and raises @code{SIGABRT} (abort must override
+blocking).  If a handler returns, the disposition is reset to
+@code{SIG_DFL} and the signal is raised again, so a handler can inspect
+state but cannot stop the termination; ignoring or blocking
+@code{SIGABRT} does not stop it either.  The @code{_Exit(134)} fallback is
+reachable only if the kernel refuses to deliver the signal.  A process
+that dies this way is observed by @code{wait}/@code{waitpid} as
+@code{WIFSIGNALED} with @code{WTERMSIG} @code{SIGABRT} --- not as an exit
+status of 134.

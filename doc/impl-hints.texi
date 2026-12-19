@@ -1,0 +1,40 @@
+@c doc/impl-hints.texi -- DOC-IMPL-CORE
+@node Hints implementation
+@section Hints implementation
+@cindex register storage-class specifier
+@cindex inline function specifier
+@cindex hints, effect of
+
+@itemize @bullet
+@item
+@cite{The extent to which suggestions made by using the register storage-class specifier are effective (6.7.2).}
+
+The @code{register} storage-class specifier is accepted and parsed, but it
+has no effect on code generation.  An object declared @code{register} is
+treated exactly like an ordinary automatic object: it is allocated like any
+other automatic object, and taking its address with @code{&} is
+permitted, which the standard allows when the implementation gives the
+declaration no effect.  No diagnostic is issued for taking the address of
+a @code{register} object (@file{C23/Sema/Decl.lean}).
+@end itemize
+
+@itemize @bullet
+@item
+@cite{The extent to which suggestions made by using the inline function specifier are effective (6.7.5).}
+
+The @code{inline} function specifier is accepted and recorded.  At
+optimization levels above @option{-O0} the optimizer performs function
+inlining: a direct call of a small, non-recursive function defined in the
+same module may be replaced by a copy of the callee's body.  Functions
+declared @code{inline} or @code{static} are preferred inline targets and
+receive a larger size budget than other functions; a function declared
+@code{always_inline} is inlined regardless of size, and one declared
+@code{noinline} is never inlined.  Variadic functions, functions using
+@code{alloca} or variable-argument support, inline assembly, or
+frame/return-address queries, and recursive or weakly defined functions
+are never inlined.  A callee whose body is fully inlined and that has
+internal linkage and no remaining references is removed
+(@file{C23/Opt/Inline.lean}).  At
+@option{-O0} no inlining is performed and the specifier has no effect on
+code generation.
+@end itemize

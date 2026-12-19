@@ -1,0 +1,20 @@
+count=17 height=5 sum=752 check=1
+inorder: 5 10 15 20 25 30 35 40 42 45 50 60 65 70 75 80 85
+sel[0]=5
+sel[3]=20
+sel[6]=35
+sel[9]=45
+sel[12]=65
+sel[15]=80
+rank(5)=0
+rank(26)=5
+rank(44)=9
+rank(50)=10
+rank(71)=14
+rank(90)=17
+sum[20..60]=347
+sum[42..42]=42
+after count=11 height=4 sum=600 check=1
+inorder: 20 25 35 40 45 60 65 70 75 80 85
+first=20 last=85
+rank(44)=4 rank(90)=11

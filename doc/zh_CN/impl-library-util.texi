@@ -1,0 +1,168 @@
+@c doc/impl-library-util.texi -- DOC-IMPL-LIB3
+@node Library functions utilities implementation
+@subsection 标准库函数：工具
+
+@cindex 实现定义行为，库函数
+@cindex 数值转换函数，实现定义行为
+@cindex 内存管理函数，实现定义行为
+@cindex 时间函数，实现定义行为
+
+本节记录精简 C23 库的字符串转换、内存管理、进程控制、多字节字符和时间设施的实现定义行为：附录 J.3（N3220）@cite{Library functions} 条款的第 37 至 54 项。每一项逐字引用要求，然后说明本实现的做法，并给出实现它的源文件。与 @code{<stdio.h>} 有关的各项在 @ref{Library functions stdio implementation} 中记录；其余一般条目在 @ref{Library functions general implementation} 中。
+
+@menu
+* Numeric Conversion NaN Sequences::       strtod 的 NaN 载荷与下溢时的 errno
+* Decimal Floating Point Conversions::     不提供 strtod32 及其同类
+* Zero-Size Allocations::                  大小为 0 的 malloc、calloc、realloc、aligned_alloc
+* Termination Status and Streams::         abort、_Exit、exit、quick_exit、system
+* Multibyte Conversion Internal State::    转换函数的内部状态
+* Unicode Conversion Internal State::      uchar.h 的内部 mbstate_t 对象
+* Time Functions and Time Bases::          clock_t、time_t、时区、时间基准、%Z
+@end menu
+
+@node Numeric Conversion NaN Sequences
+@subsubsection 数值转换的 NaN 序列
+@cindex NaN，@code{strtod} 中的 n 字符序列
+@cindex @code{strtod} 函数，NaN 载荷
+@cindex 下溢，@code{strtod} 函数中的 @code{errno} 处理
+
+@itemize @bullet
+@item
+@cite{由 strtod、strtof、strtold、wcstod、wcstof 或 wcstold 函数转换的表示 NaN 的字符串中任何 n 字符或 n 宽字符序列的含义（7.24.1.5、7.31.4.1.2）。}
+
+@code{nan(...)} 括号之间的序列被扫描到第一个 @samp{)} 为止，除此之外被忽略：其字符不被验证，也不影响返回的值。每次 NaN 转换都返回同一个安静 NaN，符号位取自输入的符号：@code{double} NaN 的位模式是 @code{0x7FF8000000000000}，@code{float} NaN 是 @code{0x7FC00000}，@code{long double} NaN 是整数位和安静位都置位的 x87 80 位安静 NaN（@file{libc/src/conv/strtod.c}）。未闭合的 @samp{(} 意味着只消费 @code{nan}，@code{*@var{endptr}} 指向它之后。宽函数 @code{wcstod}、@code{wcstof} 和 @code{wcstold} 行为相同：它们把宽字符串的前导 ASCII 段复制到窄缓冲区并调用窄实现（@file{libc/src/wchar/wconv.c}）。转换 NaN 时不设置 @code{errno}。该行为由测试 @file{tests/c/libc/stdlib_conv/strtod_nan.c} 固定。
+
+@item
+@cite{发生下溢时 strtod、strtof、strtold、wcstod、wcstof 或 wcstold 函数是否把 errno 置为 ERANGE（7.24.1.5、7.31.4.1.2）。}
+
+是。当结果不精确地下溢时，这些函数把 @code{errno} 置为 @code{ERANGE}：非零主题序列的正确舍入结果是不精确的次正规值，或零。返回正或负无穷大的上溢也置 @code{ERANGE}。恰好可表示的次正规结果不设置 @code{errno}（@file{libc/src/conv/strtod.c}）；边界由测试 @file{tests/c/libc/stdlib_conv/strtod_subnormal.c} 固定。
+@end itemize
+
+@node Decimal Floating Point Conversions
+@subsubsection 十进制浮点转换
+@cindex 十进制浮点，不支持
+@cindex @code{strtod32}，不提供
+
+@itemize
+@item
+@cite{由 strtod32、strtod64、strtod128、wcstod32、wcstod64 或 wcstod128 函数转换的表示 NaN 的字符串中任何 d 字符或 d 宽字符序列的含义（7.24.1.6、7.31.4.1.3）。}
+
+不适用：本实现中不存在该函数。
+
+@item
+@cite{发生下溢时 strtod32、strtod64、strtod128、wcstod32、wcstod64 或 wcstod128 函数是否把 errno 置为 ERANGE（7.24.1.6、7.31.4.1.3）。}
+@end itemize
+
+不提供十进制浮点转换函数 @code{strtod32}、@code{strtod64}、@code{strtod128}、@code{wcstod32}、@code{wcstod64} 和 @code{wcstod128}：库的任何头文件都不声明它们，库也不实现任何十进制浮点算术。编译器以诊断 @samp{not supported: this type specifier} 拒绝相应的类型 @code{_Decimal32}、@code{_Decimal64} 和 @code{_Decimal128}（@file{C23/Sema/Decl.lean}）。因此既没有 @code{d-char-sequence} 需要解释，也没有十进制浮点下溢需要报告。
+
+@node Zero-Size Allocations
+@subsubsection 零大小分配
+@cindex 零大小分配
+@cindex @code{malloc}，大小为零
+
+@itemize @bullet
+@item
+@cite{当请求的大小为零时，calloc、malloc、realloc 和 aligned_alloc 函数返回空指针还是指向已分配对象的指针（7.24.3）。}
+
+请求零字节返回指向一个唯一已分配对象的指针，绝不是空指针（除非分配本身失败）：@code{malloc} 把大小 0 当作一个字节（@file{libc/src/malloc/malloc.c}）。@code{calloc} 同样如此，它相乘后经 @code{malloc} 分配；具有有效二的幂对齐的 @code{aligned_alloc} 也同样如此，它返回具有请求对齐的唯一指针。@code{realloc} 是例外：重分配到大小 0 会释放旧对象并返回空指针（@file{libc/src/malloc/malloc.c}）。
+
+@end itemize
+
+@node Termination Status and Streams
+@subsubsection 终止状态与流
+@cindex 程序终止，实现定义行为
+@cindex @code{abort}，流刷新
+@cindex @code{_Exit}，流刷新
+@cindex 终止状态
+
+@itemize @bullet
+@item
+@cite{调用 abort 或 _Exit 函数时，是否刷新带有未写出缓冲数据的打开流、是否关闭打开的流、是否移除临时文件（7.24.4.1、7.24.4.5）。}
+
+@code{_Exit} 用 @code{exit_group} 系统调用立即终止进程：不刷新任何流，不关闭任何流，不移除任何临时文件（@file{libc/src/process/exit.c}）。@code{abort} 在终止前确实刷新所有打开的输出流：在运行用户安装的 @code{SIGABRT} 处理函数（如果安装了）之后，它调用与 @code{fflush(NULL)} 使用的相同的 @code{__c23_flush_all} 例程（@file{libc/src/stdio/stdio.c}）。两个函数都不关闭流。@code{tmpfile} 创建的临时文件在创建时就被解除链接，因此无论用哪个终止函数，进程终止时它们都会消失（@file{libc/src/stdio/stdio.c}）。
+
+@item
+@cite{abort、exit、_Exit 或 quick_exit 函数返回给宿主环境的终止状态（7.24.4.1、7.24.4.4、7.24.4.5、7.24.4.7）。}
+
+@code{exit}、@code{_Exit} 和 @code{quick_exit} 把实参原样传给宿主环境：该值被原样交给 @code{exit_group} 系统调用（@file{libc/src/process/exit.c}）。@code{abort} 总是以 @code{SIGABRT} 信号终止进程：shell 观察到惯用的 @code{128 + SIGABRT} = 134 的中止状态，@code{waitpid} 报告因信号 @code{SIGABRT} 死亡（@file{libc/src/process/exit.c}）。
+
+@item
+@cite{当实参不是空指针时 system 函数返回的值（7.24.4.8）。}
+
+@code{system} 用 @samp{/bin/sh -c} 运行命令字符串，并返回 shell 的原始等待状态（用 @code{<sys/wait.h>} 的 @code{W*} 宏解码；shell 的退出状态就是命令的退出状态，@code{exec} 失败时为 127）；子进程无法创建或等待失败时返回 @minus{}1。@code{system(NULL)} 在命令处理器可用时返回非零值（@file{libc/src/posix/proc/system.c}）。
+@end itemize
+
+@node Multibyte Conversion Internal State
+@subsubsection 多字节转换的内部状态
+@cindex 多字节转换状态
+@cindex @code{mbstate_t}，内部状态
+
+@itemize
+@item
+@cite{多字节/宽字符转换函数的内部状态是否具有线程存储期，以及在新创建的线程中它的初始值（7.24.7）。}
+
+@code{<stdlib.h>} 中保持内部状态的转换函数（@code{mblen}、@code{mbtowc}、@code{wctomb}）在本实现中不保持任何状态：多字节编码是无状态的 UTF-8，因此空的 @code{s} 实参返回 0（``不依赖状态''），并且没有状态需要重置（@file{libc/src/conv/mbyte.c}）。可重启函数 @code{mbrtowc}、@code{mbrlen}、@code{mbsrtowcs} 和 @code{wcsrtombs} 使用调用者提供的 @code{mbstate_t}；当传入空指针时，每个需要状态的函数使用它自己的单个内部 @code{mbstate_t} 对象，一个零初始化的静态存储期静态对象，即初始转换状态（@file{libc/src/wchar/wchar.c}）。内部状态@emph{不}具有线程存储期：它是程序所有线程共享的一个对象，因此新创建的线程观察到先前调用留在其中的任何状态（最初是初始转换状态）。需要独立转换状态的程序应传入自己的 @code{mbstate_t} 对象。
+
+@item
+@cite{多字节/宽字符转换函数是否避免与其他对同一函数的调用发生数据竞争（7.24.7）。}
+
+内部状态对象是没有任何同步的普通静态对象（@file{libc/src/wchar/wchar.c}）；来自多个线程对同一函数的调用共享该状态并可能竞争。带调用者提供的 @code{mbstate_t} 的可重启函数和无状态函数没有共享状态，只要不触碰其他共享数据，就可以并发安全地调用。
+@end itemize
+
+@node Unicode Conversion Internal State
+@subsubsection Unicode 转换的内部状态
+@cindex @code{uchar.h}，内部转换状态
+
+@itemize
+@item
+@cite{内部 mbstate_t 对象是否具有线程存储期（7.30.1、7.31.6.3、7.31.6.4）。}
+
+否。当调用者传入空的 @code{ps} 时，@code{<uchar.h>} 转换函数 @code{mbrtoc8}、@code{c8rtomb}、@code{mbrtoc16}、@code{c16rtomb}、@code{mbrtoc32} 和 @code{c32rtomb}，以及 @code{<wchar.h>} 的可重启函数，每个函数使用一个内部 @code{mbstate_t} 对象：一个初始值为初始转换状态的静态对象，由所有调用和所有线程共享（@file{libc/src/uchar/uchar.c}、@file{libc/src/wchar/wchar.c}）。需要独立转换状态的程序应传入自己的 @code{mbstate_t} 对象。
+@end itemize
+
+@node Time Functions and Time Bases
+@subsubsection 时间函数与时间基准
+@cindex 时间函数，实现定义行为
+@cindex @code{clock_t}，范围与精度
+@cindex @code{time_t}，范围与精度
+@cindex 时区，仅 UTC
+@cindex @code{timespec_get}，时间基准
+@cindex @code{clock} 函数，纪元
+@cindex @code{TIME_UTC} 纪元
+@cindex @code{%Z}，替换字符串
+
+@itemize @bullet
+@item
+@cite{clock_t 和 time_t 中可表示时间的范围和精度（7.29）。}
+
+@code{clock_t} 和 @code{time_t} 都是 64 位有符号整数类型（x86-64 LP64 目标上的 @code{long}，@ref{Data Model and Type Layout}）。@code{time_t} 计量自纪元起的秒数，因此它可以表示 1970-01-01 前后各约 2920 亿年；其精度为一秒。@code{clock_t} 以 @code{CLOCKS_PER_SEC} 为单位计量，@code{CLOCKS_PER_SEC} 为 1000000（@file{include/time.h}）；@code{clock} 的实现把纳秒进程 CPU 时间时钟缩放为微秒，因此 @code{clock_t} 值的精度为一微秒，其范围允许约 292000 年的处理器时间才上溢（@file{libc/src/time/time.c}）。
+
+@item
+@cite{clock 函数的纪元（7.29.2.1）。}
+
+@code{clock} 读取内核的每进程 CPU 时间时钟（@code{CLOCK_PROCESS_CPUTIME_ID}），它在进程创建时从零开始：纪元就是进程的生命期，值是进程到目前为止消耗的处理器时间（@file{libc/src/time/time.c}）。
+
+@item
+@cite{TIME_MONOTONIC 或 TIME_ACTIVE 是否是受支持的时间基准（7.29.1）。}
+
+两者都受支持。@code{timespec_get} 和 @code{timespec_getres} 把 @code{TIME_UTC}、@code{TIME_MONOTONIC}、@code{TIME_ACTIVE} 和 @code{TIME_THREAD_ACTIVE} 一一映射到内核时钟 @code{CLOCK_REALTIME}、@code{CLOCK_MONOTONIC}、@code{CLOCK_PROCESS_CPUTIME_ID} 和 @code{CLOCK_THREAD_CPUTIME_ID}；未知的基准返回 0（@file{libc/src/time/time.c}）。
+
+@item
+@cite{TIME_THREAD_ACTIVE 是否是受支持的时间基准（7.29.1、7.28.1）。}
+
+是。@code{TIME_THREAD_ACTIVE} 被映射到内核 @code{CLOCK_THREAD_CPUTIME_ID} 时钟（@file{libc/src/time/time.c}）。
+
+@item
+@cite{TIME_UTC 的纪元（7.29.2.6）。}
+
+@code{TIME_UTC} 读取内核实时时钟：@code{tv_sec} 是自纪元 1970-01-01 00:00:00 UTC 起的秒数，与 @code{time} 返回的值相同（@file{libc/src/time/time.c}）。
+
+@item
+@cite{本地时区和夏令时（7.29.1）。}
+
+本实现只有一个时区，UTC：@code{localtime} 即 @code{gmtime}，@code{mktime} 即 @code{timegm}，@code{tm_isdst} 总是 0 且被忽略，没有夏令时，也没有时区数据库（@file{include/time.h}、@file{libc/src/time/tm.c}）。
+
+@item
+@cite{"C" 区域设置中 strftime 和 wcsftime 函数的 %Z 说明符的替换字符串（7.29.3.5、7.31.5.1）。}
+
+在 @code{strftime} 中，@code{%Z} 转换被替换为 @samp{UTC}，即唯一受支持时区的名字；@code{%z} 被替换为 @samp{+0000}（@file{libc/src/time/strftime.c}）。@code{wcsftime} 不实现 @code{%Z}：无法识别的转换说明符被原样复制，因此 @code{%Z} 产生两个字符 @samp{%Z}（@file{libc/src/wchar/wstr.c}）。
+@end itemize

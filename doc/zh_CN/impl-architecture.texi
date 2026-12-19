@@ -1,0 +1,339 @@
+@c doc/impl-architecture.texi -- DOC-IMPL-ARCH
+@node Architecture implementation
+@section 体系结构实现
+@cindex 体系结构，实现定义行为
+@cindex 实现定义行为，体系结构
+@cindex x86-64 目标，数据表示
+
+本节记录 C23（@cite{ISO/IEC 9899:2024}，附录 @cite{J.3.14 Architecture}）要求实现为其目标体系结构记录的实现定义行为。@command{c23cc} 的目标是采用 System V AMD64 ABI 和 LP64 数据模型的 x86-64 Linux；这里总结的决策记录在 @file{docs/DESIGN.md} 中，并实现在 @file{C23/Core/Types.lean}、@file{C23/Sema/Layout.lean} 和 @file{C23/CG/} 下的代码生成器中。
+
+@menu
+* Architecture Header Macro Values::
+* Threads and Automatic Storage Duration::
+* Byte Order and Encoding of Objects::
+* Alignment Support and Extended Alignments::
+* Valid Alignment Values::
+* sizeof and alignof of Scalar Types::
+@end menu
+
+@node Architecture Header Macro Values
+@subsection 体系结构头文件宏值
+@cindex 宏值，float.h limits.h stdint.h
+@cindex 浮点特征，宏
+@cindex 整数类型限制，宏
+
+@cite{@code{<float.h>}、@code{<limits.h>} 和 @code{<stdint.h>} 中指定的宏所赋的值或表达式（5.2.5.3、7.22）。}
+
+下表列出这些头文件为该目标定义的每个宏的值或表达式。定义逐字引用自 @file{include/float.h}、@file{include/limits.h} 和 @file{include/stdint.h}；头文件中以表达式形式书写的值，原样给出该表达式。C 库一章引用这些表而不是重复这些值（@pxref{Library functions implementation}）。
+
+@subsubheading 浮点类型的特征（@code{<float.h>}）
+
+@multitable @columnfractions 0.45 0.55
+@headitem 宏 @tab 定义
+@item @code{FLT_RADIX} @tab @code{2}
+@item @code{FLT_MANT_DIG} @tab @code{24}
+@item @code{DBL_MANT_DIG} @tab @code{53}
+@item @code{LDBL_MANT_DIG} @tab @code{64}
+@item @code{FLT_DIG} @tab @code{6}
+@item @code{DBL_DIG} @tab @code{15}
+@item @code{LDBL_DIG} @tab @code{18}
+@item @code{FLT_DECIMAL_DIG} @tab @code{9}
+@item @code{DBL_DECIMAL_DIG} @tab @code{17}
+@item @code{LDBL_DECIMAL_DIG} @tab @code{21}
+@item @code{DECIMAL_DIG} @tab @code{LDBL_DECIMAL_DIG}
+@item @code{FLT_MIN_EXP} @tab @code{(-125)}
+@item @code{DBL_MIN_EXP} @tab @code{(-1021)}
+@item @code{LDBL_MIN_EXP} @tab @code{(-16381)}
+@item @code{FLT_MIN_10_EXP} @tab @code{(-37)}
+@item @code{DBL_MIN_10_EXP} @tab @code{(-307)}
+@item @code{LDBL_MIN_10_EXP} @tab @code{(-4931)}
+@item @code{FLT_MAX_EXP} @tab @code{128}
+@item @code{DBL_MAX_EXP} @tab @code{1024}
+@item @code{LDBL_MAX_EXP} @tab @code{16384}
+@item @code{FLT_MAX_10_EXP} @tab @code{38}
+@item @code{DBL_MAX_10_EXP} @tab @code{308}
+@item @code{LDBL_MAX_10_EXP} @tab @code{4932}
+@item @code{FLT_MAX} @tab @code{0x1.fffffep+127F}
+@item @code{DBL_MAX} @tab @code{0x1.fffffffffffffp+1023}
+@item @code{LDBL_MAX} @tab @code{0x1.fffffffffffffffep+16383L}
+@item @code{FLT_NORM_MAX} @tab @code{0x1.fffffep+127F}
+@item @code{DBL_NORM_MAX} @tab @code{0x1.fffffffffffffp+1023}
+@item @code{LDBL_NORM_MAX} @tab @code{0x1.fffffffffffffffep+16383L}
+@item @code{FLT_EPSILON} @tab @code{0x1p-23F}
+@item @code{DBL_EPSILON} @tab @code{0x1p-52}
+@item @code{LDBL_EPSILON} @tab @code{0x1p-63L}
+@item @code{FLT_MIN} @tab @code{0x1p-126F}
+@item @code{DBL_MIN} @tab @code{0x1p-1022}
+@item @code{LDBL_MIN} @tab @code{0x1p-16382L}
+@item @code{FLT_TRUE_MIN} @tab @code{0x1p-149F}
+@item @code{DBL_TRUE_MIN} @tab @code{0x1p-1074}
+@item @code{LDBL_TRUE_MIN} @tab @code{0x1p-16445L}
+@item @code{FLT_ROUNDS} @tab @code{1}
+@item @code{FLT_EVAL_METHOD} @tab @code{0}
+@item @code{FLT_IS_IEC_60559} @tab @code{1}
+@item @code{DBL_IS_IEC_60559} @tab @code{1}
+@item @code{LDBL_IS_IEC_60559} @tab @code{1}
+@item @code{FLT_HAS_SUBNORM} @tab @code{1}
+@item @code{DBL_HAS_SUBNORM} @tab @code{1}
+@item @code{LDBL_HAS_SUBNORM} @tab @code{1}
+@item @code{INFINITY} @tab @code{(__builtin_inff())}
+@item @code{NAN} @tab @code{(__builtin_nanf(""))}
+@item @code{FLT_SNAN} @tab @code{__builtin_nansf("")}
+@item @code{DBL_SNAN} @tab @code{__builtin_nans("")}
+@item @code{LDBL_SNAN} @tab @code{__builtin_nansl("")}
+@end multitable
+
+@subsubheading 整数类型的特征（@code{<limits.h>}）
+
+@multitable @columnfractions 0.45 0.55
+@headitem 宏 @tab 定义
+@item @code{CHAR_BIT} @tab @code{8}
+@item @code{BOOL_WIDTH} @tab @code{1}
+@item @code{CHAR_WIDTH} @tab @code{8}
+@item @code{SCHAR_WIDTH} @tab @code{8}
+@item @code{UCHAR_WIDTH} @tab @code{8}
+@item @code{SHRT_WIDTH} @tab @code{16}
+@item @code{USHRT_WIDTH} @tab @code{16}
+@item @code{INT_WIDTH} @tab @code{32}
+@item @code{UINT_WIDTH} @tab @code{32}
+@item @code{LONG_WIDTH} @tab @code{64}
+@item @code{ULONG_WIDTH} @tab @code{64}
+@item @code{LLONG_WIDTH} @tab @code{64}
+@item @code{ULLONG_WIDTH} @tab @code{64}
+@item @code{MB_LEN_MAX} @tab @code{4}
+@item @code{BITINT_MAXWIDTH} @tab @code{64}
+@item @code{SCHAR_MIN} @tab @code{(-128)}
+@item @code{SCHAR_MAX} @tab @code{127}
+@item @code{UCHAR_MAX} @tab @code{255}
+@item @code{CHAR_MIN} @tab @code{SCHAR_MIN}
+@item @code{CHAR_MAX} @tab @code{SCHAR_MAX}
+@item @code{SHRT_MIN} @tab @code{(-32767 - 1)}
+@item @code{SHRT_MAX} @tab @code{32767}
+@item @code{USHRT_MAX} @tab @code{65535}
+@item @code{INT_MIN} @tab @code{(-2147483647 - 1)}
+@item @code{INT_MAX} @tab @code{2147483647}
+@item @code{UINT_MAX} @tab @code{4294967295U}
+@item @code{LONG_MIN} @tab @code{(-9223372036854775807L - 1)}
+@item @code{LONG_MAX} @tab @code{9223372036854775807L}
+@item @code{ULONG_MAX} @tab @code{18446744073709551615UL}
+@item @code{LLONG_MIN} @tab @code{(-9223372036854775807LL - 1)}
+@item @code{LLONG_MAX} @tab @code{9223372036854775807LL}
+@item @code{ULLONG_MAX} @tab @code{18446744073709551615ULL}
+@end multitable
+
+@subsubheading 整数类型（@code{<stdint.h>}）
+
+@code{<stdint.h>} 把精确宽度、最小宽度、最快、持有指针和最大宽度整数类型定义为 @code{typedef}，并定义下面的宏。这些 @code{typedef} 是：@code{int8_t} = @code{signed char}，@code{int16_t} = @code{short}，@code{int32_t} = @code{int}，@code{int64_t} = @code{long}；@code{int_least@var{N}_t} 与 @code{int@var{N}_t} 相同；@code{int_fast8_t} = @code{signed char}，@code{int_fast16_t} = @code{int_fast32_t} = @code{int_fast64_t} = @code{long}；@code{intptr_t} = @code{long}，@code{uintptr_t} = @code{unsigned long}，@code{intmax_t} = @code{long}，@code{uintmax_t} = @code{unsigned long}（@file{include/stdint.h}）。
+
+@multitable @columnfractions 0.45 0.55
+@headitem 宏 @tab 定义
+@item @code{__STDC_VERSION_STDINT_H__} @tab @code{202311L}
+@item @code{INT8_WIDTH} @tab @code{8}
+@item @code{INT16_WIDTH} @tab @code{16}
+@item @code{INT32_WIDTH} @tab @code{32}
+@item @code{INT64_WIDTH} @tab @code{64}
+@item @code{UINT8_WIDTH} @tab @code{8}
+@item @code{UINT16_WIDTH} @tab @code{16}
+@item @code{UINT32_WIDTH} @tab @code{32}
+@item @code{UINT64_WIDTH} @tab @code{64}
+@item @code{INT_LEAST8_WIDTH} @tab @code{8}
+@item @code{INT_LEAST16_WIDTH} @tab @code{16}
+@item @code{INT_LEAST32_WIDTH} @tab @code{32}
+@item @code{INT_LEAST64_WIDTH} @tab @code{64}
+@item @code{UINT_LEAST8_WIDTH} @tab @code{8}
+@item @code{UINT_LEAST16_WIDTH} @tab @code{16}
+@item @code{UINT_LEAST32_WIDTH} @tab @code{32}
+@item @code{UINT_LEAST64_WIDTH} @tab @code{64}
+@item @code{INT_FAST8_WIDTH} @tab @code{8}
+@item @code{INT_FAST16_WIDTH} @tab @code{64}
+@item @code{INT_FAST32_WIDTH} @tab @code{64}
+@item @code{INT_FAST64_WIDTH} @tab @code{64}
+@item @code{UINT_FAST8_WIDTH} @tab @code{8}
+@item @code{UINT_FAST16_WIDTH} @tab @code{64}
+@item @code{UINT_FAST32_WIDTH} @tab @code{64}
+@item @code{UINT_FAST64_WIDTH} @tab @code{64}
+@item @code{INTPTR_WIDTH} @tab @code{64}
+@item @code{UINTPTR_WIDTH} @tab @code{64}
+@item @code{INTMAX_WIDTH} @tab @code{64}
+@item @code{UINTMAX_WIDTH} @tab @code{64}
+@item @code{PTRDIFF_WIDTH} @tab @code{64}
+@item @code{SIG_ATOMIC_WIDTH} @tab @code{32}
+@item @code{SIZE_WIDTH} @tab @code{64}
+@item @code{WCHAR_WIDTH} @tab @code{32}
+@item @code{WINT_WIDTH} @tab @code{32}
+@item @code{INT8_MIN} @tab @code{(-128)}
+@item @code{INT16_MIN} @tab @code{(-32767 - 1)}
+@item @code{INT32_MIN} @tab @code{(-2147483647 - 1)}
+@item @code{INT64_MIN} @tab @code{(-9223372036854775807L - 1)}
+@item @code{INT8_MAX} @tab @code{127}
+@item @code{INT16_MAX} @tab @code{32767}
+@item @code{INT32_MAX} @tab @code{2147483647}
+@item @code{INT64_MAX} @tab @code{9223372036854775807L}
+@item @code{UINT8_MAX} @tab @code{255}
+@item @code{UINT16_MAX} @tab @code{65535}
+@item @code{UINT32_MAX} @tab @code{4294967295U}
+@item @code{UINT64_MAX} @tab @code{18446744073709551615UL}
+@item @code{INT_LEAST8_MIN} @tab @code{INT8_MIN}
+@item @code{INT_LEAST8_MAX} @tab @code{INT8_MAX}
+@item @code{INT_LEAST16_MIN} @tab @code{INT16_MIN}
+@item @code{INT_LEAST16_MAX} @tab @code{INT16_MAX}
+@item @code{INT_LEAST32_MIN} @tab @code{INT32_MIN}
+@item @code{INT_LEAST32_MAX} @tab @code{INT32_MAX}
+@item @code{INT_LEAST64_MIN} @tab @code{INT64_MIN}
+@item @code{INT_LEAST64_MAX} @tab @code{INT64_MAX}
+@item @code{UINT_LEAST8_MAX} @tab @code{UINT8_MAX}
+@item @code{UINT_LEAST16_MAX} @tab @code{UINT16_MAX}
+@item @code{UINT_LEAST32_MAX} @tab @code{UINT32_MAX}
+@item @code{UINT_LEAST64_MAX} @tab @code{UINT64_MAX}
+@item @code{INT_FAST8_MIN} @tab @code{INT8_MIN}
+@item @code{INT_FAST8_MAX} @tab @code{INT8_MAX}
+@item @code{INT_FAST16_MIN} @tab @code{INT64_MIN}
+@item @code{INT_FAST16_MAX} @tab @code{INT64_MAX}
+@item @code{INT_FAST32_MIN} @tab @code{INT64_MIN}
+@item @code{INT_FAST32_MAX} @tab @code{INT64_MAX}
+@item @code{INT_FAST64_MIN} @tab @code{INT64_MIN}
+@item @code{INT_FAST64_MAX} @tab @code{INT64_MAX}
+@item @code{UINT_FAST8_MAX} @tab @code{UINT8_MAX}
+@item @code{UINT_FAST16_MAX} @tab @code{UINT64_MAX}
+@item @code{UINT_FAST32_MAX} @tab @code{UINT32_MAX}
+@item @code{UINT_FAST64_MAX} @tab @code{UINT64_MAX}
+@item @code{INTPTR_MIN} @tab @code{INT64_MIN}
+@item @code{INTPTR_MAX} @tab @code{INT64_MAX}
+@item @code{UINTPTR_MAX} @tab @code{UINT64_MAX}
+@item @code{INTMAX_MIN} @tab @code{INT64_MIN}
+@item @code{INTMAX_MAX} @tab @code{INT64_MAX}
+@item @code{UINTMAX_MAX} @tab @code{UINT64_MAX}
+@item @code{PTRDIFF_MIN} @tab @code{INT64_MIN}
+@item @code{PTRDIFF_MAX} @tab @code{INT64_MAX}
+@item @code{SIG_ATOMIC_MIN} @tab @code{INT32_MIN}
+@item @code{SIG_ATOMIC_MAX} @tab @code{INT32_MAX}
+@item @code{SIZE_MAX} @tab @code{UINT64_MAX}
+@item @code{WCHAR_MIN} @tab @code{(-2147483647 - 1)}
+@item @code{WCHAR_MAX} @tab @code{2147483647}
+@item @code{WINT_MIN} @tab @code{0U}
+@item @code{WINT_MAX} @tab @code{UINT32_MAX}
+@item @code{INT8_C(@var{c})} @tab @code{c}
+@item @code{INT16_C(@var{c})} @tab @code{c}
+@item @code{INT32_C(@var{c})} @tab @code{c}
+@item @code{INT64_C(@var{c})} @tab @code{c ## L}
+@item @code{UINT8_C(@var{c})} @tab @code{c}
+@item @code{UINT16_C(@var{c})} @tab @code{c}
+@item @code{UINT32_C(@var{c})} @tab @code{c ## U}
+@item @code{UINT64_C(@var{c})} @tab @code{c ## UL}
+@item @code{INTMAX_C(@var{c})} @tab @code{c ## L}
+@item @code{UINTMAX_C(@var{c})} @tab @code{c ## UL}
+@end multitable
+
+@node Threads and Automatic Storage Duration
+@subsection 线程与自动存储期
+@cindex 线程，宿主支持
+@cindex thread_local，每线程实例
+@cindex 自动对象，从其他线程访问
+
+@cite{尝试从与具有自动或线程存储期的对象相关联的线程之外的线程间接访问该对象的结果（6.2.4）。}
+
+宿主程序可以创建线程：库提供 @code{<threads.h>}（构建在 POSIX 线程之上）和 @code{<pthread.h>}，并且不预定义 @code{__STDC_NO_THREADS__}。声明为 @code{thread_local} 的对象具有真正的线程存储期：每个线程得到自己的实例，放在 @code{.tdata} 或 @code{.tbss} 段中，并通过线程指针寻址（@file{C23/IR/LowerExpr.lean}、@file{C23/CG/ISel.lean}）。块作用域的 @code{thread_local} 声明还必须是 @code{static} 或 @code{extern}（C23 6.7.1.1p5）；实现对其他组合发出诊断。
+
+由于每个 @code{thread_local} 对象在每个线程中都有一个独立的实例，从另一个线程间接访问线程存储期对象访问的是那个线程自己的实例，并且与任何其他共享访问一样有效——程序必须像对任何其他共享数据一样同步它。从另一个线程间接访问@emph{自动}对象在标准的意义上是未定义行为：实现不执行任何额外检查，访问只是作用于该地址处的字节，而一旦离开其栈帧，拥有线程的栈帧不再保证这些字节仍持有原来的内容。
+
+@node Byte Order and Encoding of Objects
+@subsection 字节序与对象的编码
+@cindex 字节序，小端
+@cindex 二进制补码，有符号整数
+@cindex IEEE 754，浮点格式
+@cindex long double，x87 扩展格式
+@cindex 位域，存储单元
+
+@itemize @bullet
+@item
+@cite{任何对象的字节数、顺序和编码（当本文档未明确指定时）（6.2.6.1）。}
+
+@itemize @minus
+@item
+@code{CHAR_BIT} 为 8；一个字节是 8 位（@file{include/limits.h}）。
+
+@item
+对象以小端存储：多字节对象的最低有效字节占据最低地址。这是 x86-64 目标的本机字节序（@file{docs/DESIGN.md}）。
+
+@item
+有符号整数类型使用没有填充位的二进制补码表示：值位是类型的宽度减去符号位（@file{C23/Core/Types.lean}，@code{IntKind.width}）。超出范围的值转换为有符号整数类型是数学值的二进制补码回绕（@file{C23/Core/Types.lean} 中的 @code{IntKind.wrap}）。
+
+@item
+@code{float} 是 IEEE 754 binary32，@code{double} 是 IEEE 754 binary64，用 SSE2 计算（@file{docs/DESIGN.md}）。@code{long double} 是 x87 80 位扩展格式：64 位有效数字、15 位偏置指数和一个符号位，占据 16 字节对象的低 10 字节（@code{LDBL_MANT_DIG} 为 64）。@code{long double} 对象的 6 个填充字节不被加载和存储写出，加载和存储恰好移动 10 字节（@file{C23/CG/ISelFloat.lean}）；它们的内容是未指定的。
+
+@item
+普通 @code{char} 是有符号的，与 @code{signed char} 具有相同的表示（@file{docs/DESIGN.md}）。
+
+@item
+结构和联合按 @pxref{Structures unions enumerations and bit-fields implementation} 中描述的方式布局：成员按声明顺序放在对齐到成员对齐的下一个偏移处，记录的对齐是其成员对齐的最小公倍数，大小向上取整到该对齐（@file{C23/Sema/Layout.lean}）。位域在声明类型的存储单元中分配，从不跨越单元边界；零宽度位域前进到下一个单元边界（@file{C23/Sema/Layout.lean}）。
+@end itemize
+@end itemize
+
+@node Alignment Support and Extended Alignments
+@subsection 对齐支持与扩展对齐
+@cindex 扩展对齐，支持的上下文
+@cindex _Alignas，支持的上下文
+@cindex alignas，支持的上下文
+@cindex max_align_t
+
+标量类型的基本对齐是 @ref{sizeof and alignof of Scalar Types} 中列出的二的幂；最大的基本对齐是 16，即 @code{long double} 的对齐，@code{max_align_t} 的对齐为 16（@file{include/stddef.h}）。
+
+@cite{是否支持任何扩展对齐，以及在哪些上下文中支持（6.2.8）。}
+
+扩展对齐——大于 @code{_Alignof(long double)} 的对齐——通过对齐说明符 @code{_Alignas}（用 @code{<stdalign.h>} 时拼作 @code{alignas}）支持。该说明符在对象声明的声明说明符中以及在结构或联合的成员上被接受；也接受 @code{_Alignas(@var{type-name})} 形式。操作数必须是非负整数常量表达式；负值被诊断拒绝（@file{C23/Sema/Decl.lean}）。声明符之后不接受对齐说明符。
+
+对齐要求按如下方式被遵守：
+
+@itemize
+@item
+在结构或联合成员上，该要求参与记录布局：成员放在满足要求的下一个偏移处，记录对齐相应提高（@file{C23/Sema/Layout.lean}）。
+
+@item
+在有初始值设定项的静态存储期对象上，以及在块作用域 @code{static} 对象上，该要求作为对象段符号的对齐发出（@file{C23/CG/Main.lean}），并由汇编器和链接器遵守（@file{C23/Asm/Assemble.lean}）。
+
+@item
+在自动对象上，该要求选择栈帧内对齐到该要求的帧槽（@file{C23/CG/Frame.lean}）。当任何槽需要超过 16 字节的对齐时，帧按 GCC 的方式重新对齐：序言保存一个基址寄存器，用 @code{and} 把栈指针向下舍入到所需对齐，并把对齐的基址保存在该寄存器中，因此所有自动对象的@emph{绝对}地址都满足为它们声明的最大要求。
+
+@item
+在跨所有声明没有初始值设定项的文件作用域对象（暂定定义）上，该要求记录在提供存储的占位符上，并在后来的定义替换占位符时保留：对象以其所有声明中声明的最大对齐发出（@file{C23/Sema/Decl.lean}）。
+@end itemize
+
+@node Valid Alignment Values
+@subsection 有效对齐值
+@cindex 对齐，有效值
+@cindex 二的幂，对齐值
+
+@cite{除基本类型的 alignof 表达式返回的值之外的有效对齐值，如果有的话（6.2.8）。}
+
+任何非负整数常量表达式都被接受为 @code{_Alignas} 操作数（@file{C23/Sema/Decl.lean}）。操作数为零意味着没有对齐要求，对象保持其类型的自然对齐。正操作数应当是二的幂；对象的放置按普通字节倍数向上取整到该操作数，因此非二的幂的操作数被接受并产生字节倍数的放置，但只有二的幂的值对应于 x86-64 psABI 和携带对象的 ELF 段的对齐概念。保证正确的扩展值是静态对象、成员和自动对象从 32 向上的二的幂：需要它们的自动帧按 @ref{Alignment Support and Extended Alignments} 中描述的方式重新对齐。
+
+@node sizeof and alignof of Scalar Types
+@subsection 标量类型的 sizeof 和 alignof
+@cindex sizeof，值
+@cindex alignof，值
+@cindex 数据模型，LP64
+
+@cite{sizeof 和 alignof 运算符的结果的值（6.5.4.4）。}
+
+@ref{Data Model and Type Layout} 描述目标的数据模型。下表给出每个标量类型的 @code{sizeof} 和 @code{alignof} 的值；@code{alignof} 对所有这些类型都等于 @code{sizeof}，因为每个标量类型都是自对齐的（@file{C23/Core/Types.lean}，@code{CType.alignOf?}）。
+
+@multitable @columnfractions 0.5 0.25 0.25
+@headitem 类型 @tab @code{sizeof} @tab @code{alignof}
+@item @code{_Bool} @tab 1 @tab 1
+@item @code{char}、@code{signed char}、@code{unsigned char} @tab 1 @tab 1
+@item @code{short}、@code{unsigned short} @tab 2 @tab 2
+@item @code{int}、@code{unsigned int} @tab 4 @tab 4
+@item @code{long}、@code{unsigned long} @tab 8 @tab 8
+@item @code{long long}、@code{unsigned long long} @tab 8 @tab 8
+@item @code{_BitInt(@var{N})}，@var{N} @leq{} 8 @tab 1 @tab 1
+@item @code{_BitInt(@var{N})}，9 @leq{} @var{N} @leq{} 16 @tab 2 @tab 2
+@item @code{_BitInt(@var{N})}，17 @leq{} @var{N} @leq{} 32 @tab 4 @tab 4
+@item @code{_BitInt(@var{N})}，33 @leq{} @var{N} @leq{} 64 @tab 8 @tab 8
+@item @code{float} @tab 4 @tab 4
+@item @code{double} @tab 8 @tab 8
+@item @code{long double} @tab 16 @tab 16
+@item 指针类型和 @code{nullptr_t} @tab 8 @tab 8
+@item 枚举类型 @tab 底层整数类型的大小 @tab 相同
+@end multitable
+
+枚举类型具有其底层整数类型的大小和对齐：给定 @code{enum E : T} 时为固定的类型，否则为实际实现的 GCC 兼容选择（@file{C23/Sema/Decl.lean}）：当每个枚举项非负且适合 @code{unsigned int} 时为 @code{unsigned int}，否则为 @code{int}、@code{long}、@code{unsigned long}、@code{long long}、@code{unsigned long long} 中第一个能表示所有枚举项值的（仅当每个枚举项非负时才考虑无符号类型）；如果都不能，定义被 @samp{enumerator value out of range} 拒绝。@code{sizeof} 的结果类型为 @code{size_t}（@code{unsigned long}），@code{alignof} 的结果同样；对于可变修改类型，@code{sizeof} 在运行时求值。对不完整类型或函数类型应用 @code{sizeof} 或 @code{alignof} 是一个诊断。

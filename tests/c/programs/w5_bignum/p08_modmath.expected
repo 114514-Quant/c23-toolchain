@@ -1,0 +1,8 @@
+2^100 mod 1000000007 = 976371285
+3^1000 mod 4294967291 = 3879500890
+4294967291 prime: 1
+4294967290 prime: 0
+inverse ok
+rsa n=1022117 d=832193
+rsa roundtrip ok
+dlog base 11 of 510 mod 1009: x=123 ok

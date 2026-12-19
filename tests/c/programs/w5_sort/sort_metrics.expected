@@ -1,0 +1,17 @@
+n=40
+random:
+  insert    cmp= 436 moves= 480
+  merge     cmp= 167 moves= 432
+  heap      cmp= 303 moves= 525
+ascending:
+  insert    cmp=  39 moves=  78
+  merge     cmp= 100 moves= 432
+  heap      cmp= 321 moves= 606
+descending:
+  insert    cmp= 780 moves= 858
+  merge     cmp= 116 moves= 432
+  heap      cmp= 278 moves= 462
+few-unique:
+  insert    cmp= 309 moves= 348
+  merge     cmp= 161 moves= 432
+  heap      cmp= 284 moves= 456

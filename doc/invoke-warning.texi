@@ -1,0 +1,269 @@
+@c doc/invoke-warning.texi
+@node Warning Options
+@section Warning Options
+@cindex warning options
+@cindex warnings, controlling
+@cindex suppressing warnings
+
+@command{c23cc} warns about suspicious (but legal) constructs found
+while analyzing the typed abstract syntax tree.  The checks run in a
+dedicated lint pass over the whole translation unit after semantic
+analysis has succeeded (@file{C23/Sema/Lint.lean}); every warning is
+reported in the usual diagnostic format with the construct's source
+location and the @option{-W}@var{option} name that controls it:
+
+@smallexample
+warn.c:2:7: warning: unused variable 'x' [-Wunused-variable]
+@end smallexample
+
+@menu
+* Enabling and Disabling Warnings::  -Wall, -Wextra, -Werror and friends.
+* Individual Warning Options::       Every warning the compiler produces.
+* Errors by Default::                Checks reported as errors unless demoted.
+* Warning Names Without Checks::     Accepted names that stay silent.
+@end menu
+
+@node Enabling and Disabling Warnings
+@subsection Enabling and Disabling Warnings
+@cindex -Wall
+@cindex -Wextra
+@cindex -Werror
+
+Each warning belongs to one @emph{group} (@file{C23/Core/LangOpts.lean}):
+warnings that are always on, warnings enabled by @option{-Wall}, and
+warnings enabled by @option{-Wextra}.  The groups are independent:
+@option{-Wextra} enables only the @option{-Wextra} warnings and does
+@emph{not} imply @option{-Wall}, unlike some other compilers.  An
+individual warning can be enabled with @option{-W}@var{option},
+disabled with @option{-Wno-}@var{option}, promoted to an error with
+@option{-Werror=}@var{option}, or demoted again with
+@option{-Wno-error=}@var{option}; @option{-w} disables every warning,
+including the always-on ones.
+
+@table @code
+@item -Wall
+@opindex Wall
+Enable the warnings in the @option{-Wall} group.
+
+@item -Wextra
+@opindex Wextra
+Enable the warnings in the @option{-Wextra} group.  This does not
+enable the @option{-Wall} group; give both options to enable both
+groups.
+
+@item -w
+@opindex w
+Inhibit all warnings, including the always-on ones.
+
+@item -W@var{option}
+@opindex W
+Enable the individual warning @var{option}, even one outside the
+@option{-Wall}/@option{-Wextra} sets.
+
+@item -Wno-@var{option}
+@opindex Wno
+Disable @var{option}.  Disabling a warning that is not currently
+enabled, or whose name the compiler does not know, is silently
+accepted.
+
+@item -Werror
+@opindex Werror
+Make all warnings errors: a diagnostic that would be a warning is
+reported with severity @code{error} and the compilation fails.
+
+@item -Werror=@var{option}
+@opindex Werror=
+Promote @var{option} to an error; other warnings are unaffected.  The
+option also @emph{enables} @var{option}, so
+@option{-Werror=unused-variable} alone reports unused variables as
+errors.
+
+@item -Wno-error=@var{option}
+@opindex Wno-error
+Keep @var{option} enabled but as a warning, even under
+@option{-Werror}.
+
+@item -fpermissive
+@opindex fpermissive
+Downgrade the checks that are errors by default
+(@pxref{Errors by Default}) to warnings.
+@end table
+
+An unknown @option{-W}@var{name} is not an error; the driver reports
+
+@example
+c23cc: warning: unknown warning option '-W@var{name}' [-Wunsupported-option]
+@end example
+
+@noindent
+and continues (@pxref{Unrecognized Diagnostic Options}).  A
+@option{-Wno-}@var{name} spelling for an unknown name is accepted
+without a diagnostic, so command lines written for other compilers
+keep working.
+
+@node Individual Warning Options
+@subsection Individual Warning Options
+@cindex individual warnings
+
+The warnings the compiler produces are the following.  Each entry names
+the option, the group it belongs to, and what triggers it.
+
+@table @option
+@item -Wdeprecated-declarations
+Always on.  An entity declared with @code{__attribute__((deprecated))}
+(or @code{__attribute__((deprecated("@var{message}")))}) is used.  The
+warning names the entity and, when the attribute carries one, appends
+its message: @samp{'old' is deprecated: use new}.
+
+@item -Wdiv-by-zero
+Always on.  The divisor of @code{/} or @code{%} is the integer
+constant 0.
+
+@item -Wmultichar
+Always on.  A plain (not @code{L}/@code{u}/@code{U}) character
+constant contains more than one character, as in @code{'ab'}.  The
+warning is emitted while parsing the constant
+(@file{C23/Lex/Literal.lean}, @file{C23/Parse/Expr.lean}).
+
+@item -Wnonnull
+Always on.  A null pointer constant is passed as argument @var{i} of a
+call to a function whose @var{i}-th parameter is declared
+@code{__attribute__((nonnull))} (with no argument list the attribute
+covers every pointer parameter).
+
+@item -Woverflow
+Always on.  Constant signed integer arithmetic overflows the type of
+the expression, as in @code{2147483647 + 1}.
+
+@item -Wreturn-local-addr
+Always on.  A @code{return} statement returns the address of an
+automatic local variable (directly, or through a local pointer that
+holds it).
+
+@item -Wshift-count-negative
+Always on.  The shift count of @code{<<} or @code{>>} is a negative
+integer constant.
+
+@item -Wshift-count-overflow
+Always on.  The shift count of @code{<<} or @code{>>} is not smaller
+than the width of the (promoted) left operand.
+
+@item -Wunused-result
+Always on.  A call to a function declared
+@code{__attribute__((warn_unused_result))} (or with the C23
+@code{[[nodiscard]]} attribute) occurs in a discarded-value statement,
+so the marked result is ignored: @samp{ignoring return value of 'f',
+declared with attribute warn_unused_result}.
+
+@item -Wunused-variable
+Included in @option{-Wall}.  A local variable is declared but never
+used.
+
+@item -Wunused-but-set-variable
+Included in @option{-Wall}.  A local variable is set (assigned,
+incremented) but never read.
+
+@item -Wunused-parameter
+Included in @option{-Wextra}.  A function parameter is never used.
+Parameters of @code{main} are exempt.
+
+@item -Wunused-but-set-parameter
+Included in @option{-Wextra}.  A function parameter is set but never
+read.
+
+@item -Wunused-function
+Included in @option{-Wall}.  A @code{static} function is defined but
+never referenced.  Non-static (external) functions are never reported.
+
+@item -Wunused-label
+Included in @option{-Wall}.  A label is defined but no @code{goto}
+jumps to it.
+
+@item -Wunused-value
+Included in @option{-Wall}.  An expression statement has no effect
+(no store, call or volatile access), as in a bare @code{x;} or
+@code{x + 1;}.
+
+@item -Wparentheses
+Included in @option{-Wall}.  An assignment is used as a condition, as
+in @code{if (a = b)}.
+
+@item -Wreturn-type
+Included in @option{-Wall}.  Control reaches the end of a
+non-@code{void} function without returning a value.  @code{main} is
+exempt, and a function whose body ends in a call to a function known
+not to return (@code{_Noreturn} or @code{__attribute__((noreturn))},
+declared in the same translation unit) is known not to fall off the
+end.
+
+@item -Wsign-compare
+Included in @option{-Wextra}.  A signed and an unsigned integer are
+compared with a relational or equality operator.
+
+@item -Wimplicit-fallthrough
+Included in @option{-Wextra}.  A @code{case} label falls through into
+the next one without an annotation.  This warning is reported without
+a source location, as @samp{:0:0:}.
+
+@item -Wcpp
+Always on.  A @code{#warning} directive was executed
+(@pxref{Preprocessing Directives}).
+@end table
+
+@noindent
+The @option{-Wformat} family, which checks the format strings of the
+formatted I/O functions, is described in its own chapter
+(@pxref{Warning Options for Format Strings}).
+
+For example, the following translation unit compiled with
+@option{-Wall -Wextra} produces six warnings:
+
+@smallexample
+int f(int a, unsigned b, int c) @{  /* warning: unused parameter 'c' */
+  int x;                      /* warning: unused variable 'x' */
+  int y = 0;
+  y;                          /* warning: statement with no effect */
+  if (y = 1)                  /* warning: suggest parentheses around
+                                 assignment used as truth value */
+    return a < b;             /* warning: control reaches end of
+                                 non-void function */
+@}                             /* warning: comparison of 'int' and
+                                 'unsigned int' */
+@end smallexample
+
+@node Errors by Default
+@subsection Checks That Are Errors by Default
+@cindex errors by default
+@cindex -fpermissive
+
+A few checks are reported as @code{error} diagnostics by default, in
+the spirit of GCC 14's ``permerrors''.  The check the compiler
+currently reports this way is the implicit declaration of a function,
+which is an error in the pre-C23 dialects (@option{-std=c11},
+@option{-std=c17}, @option{-std=gnu11}, @option{-std=gnu17}; C23
+removed implicit declarations and reports a plain error instead):
+
+@example
+perm.c:1:19: error: implicit declaration of function 'g'
+[-Werror=implicit-function-declaration]
+@end example
+
+@option{-fpermissive} or
+@option{-Wno-error=implicit-function-declaration} keeps the check
+enabled but reports it as a warning
+(@samp{[-Wimplicit-function-declaration]});
+@option{-Wno-implicit-function-declaration} disables it entirely.
+
+@node Warning Names Without Checks
+@subsection Warning Names Without Checks
+@cindex unimplemented warnings
+
+The compiler accepts every @option{-W}@var{name} spelling listed in
+its warning table (@file{C23/Core/LangOpts.lean}) without an ``unknown
+option'' diagnostic, but most of them have no check behind them: they
+are reserved for checks that are not implemented, and enabling or
+disabling them has no effect.  A warning documented above is produced
+exactly where its entry says; no other construct produces a warning.
+Preprocessing warnings (@code{#warning}, @code{#pragma} diagnostics)
+are described in @ref{Diagnostic Message Formatting Options} and in
+the preprocessor chapter.

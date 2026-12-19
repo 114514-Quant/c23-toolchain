@@ -1,0 +1,5 @@
+F(40)=102334155 F(41)=165580141
+det(a)=-10 det(b)=58
+det(ab)=130 det(a)*det(b)=130 ok
+trace ok det ok
+matrix power ok

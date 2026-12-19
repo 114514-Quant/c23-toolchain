@@ -1,0 +1,290 @@
+@c doc/impl-library-util.texi -- DOC-IMPL-LIB3
+@node Library functions utilities implementation
+@subsection Library Functions: Utilities
+@cindex implementation-defined behavior, library functions
+@cindex numeric conversion functions, implementation-defined behavior
+@cindex memory management functions, implementation-defined behavior
+@cindex time functions, implementation-defined behavior
+
+This section documents the implementation-defined behavior of the string
+conversion, memory management, process-control, multibyte-character and
+time facilities of the lean-c23 C library: items 37 through 54 of the
+@cite{Library functions} clause of Annex J.3 (N3220).  Each item quotes
+the requirement verbatim and then states what this implementation does,
+with the source file that implements it.  The items concerned with
+@code{<stdio.h>} are documented in @ref{Library functions stdio
+implementation}; the remaining general items in @ref{Library functions
+general implementation}.
+
+@menu
+* Numeric Conversion NaN Sequences::       strtod NaN payloads and errno on underflow
+* Decimal Floating Point Conversions::     strtod32 and friends are not provided
+* Zero-Size Allocations::                  malloc, calloc, realloc, aligned_alloc with size 0
+* Termination Status and Streams::         abort, _Exit, exit, quick_exit, system
+* Multibyte Conversion Internal State::    internal state of the conversion functions
+* Unicode Conversion Internal State::      internal mbstate_t objects of uchar.h
+* Time Functions and Time Bases::          clock_t, time_t, zones, bases, %Z
+@end menu
+
+@node Numeric Conversion NaN Sequences
+@subsubsection Numeric Conversion NaN Sequences
+@cindex NaN, n-char sequence in @code{strtod}
+@cindex @code{strtod} functions, NaN payload
+@cindex underflow, @code{errno} handling in the @code{strtod} functions
+
+@itemize @bullet
+@item
+@cite{The meaning of any n-char or n-wchar sequence in a string representing a NaN that is converted by the strtod, strtof, strtold, wcstod, wcstof, or wcstold function (7.24.1.5, 7.31.4.1.2).}
+
+The sequence between the parentheses of @code{nan(...)} is scanned up to
+the first @samp{)} and is otherwise ignored: its characters are not
+validated and they do not influence the returned value.  Every NaN
+conversion returns the same quiet NaN, with the sign bit taken from the
+input sign: the @code{double} NaN has the bit pattern
+@code{0x7FF8000000000000}, the @code{float} NaN @code{0x7FC00000}, and
+the @code{long double} NaN is the x87 80-bit quiet NaN with the integer
+and quiet bits set (@file{libc/src/conv/strtod.c}).  An unclosed
+@samp{(} means that only @code{nan} is consumed and @code{*@var{endptr}}
+points just past it.  The wide functions @code{wcstod}, @code{wcstof}
+and @code{wcstold} behave identically: they copy the leading ASCII run
+of the wide string into a narrow buffer and call the narrow
+implementations (@file{libc/src/wchar/wconv.c}).  @code{errno} is not
+set when a NaN is converted.  The behavior is pinned by the test
+@file{tests/c/libc/stdlib_conv/strtod_nan.c}.
+
+@item
+@cite{Whether the strtod, strtof, strtold, wcstod, wcstof, or wcstold function sets errno to ERANGE when underflow occurs (7.24.1.5, 7.31.4.1.2).}
+
+Yes.  The functions set @code{errno} to @code{ERANGE} when the result
+underflows inexactly: a nonzero subject sequence whose correctly rounded
+result is an inexact subnormal value, or zero.  Overflow, which returns
+positive or negative infinity, also sets @code{ERANGE}.  An exactly
+representable subnormal result does not set @code{errno}
+(@file{libc/src/conv/strtod.c}); the boundary is pinned by the test
+@file{tests/c/libc/stdlib_conv/strtod_subnormal.c}.
+@end itemize
+
+@node Decimal Floating Point Conversions
+@subsubsection Decimal Floating Point Conversions
+@cindex decimal floating point, not supported
+@cindex @code{strtod32}, not provided
+
+@itemize @bullet
+@item
+@cite{The meaning of any d-char or d-wchar sequence in a string representing a NaN that is converted by the strtod32, strtod64, strtod128, wcstod32, wcstod64, or wcstod128 function (7.24.1.6, 7.31.4.1.3).}
+
+Not applicable: the function does not exist in this implementation.
+
+@item
+@cite{Whether the strtod32, strtod64, strtod128, wcstod32, wcstod64, or wcstod128 function sets errno to ERANGE when underflow occurs (7.24.1.6, 7.31.4.1.3).}
+@end itemize
+
+The decimal floating-point conversion functions @code{strtod32},
+@code{strtod64}, @code{strtod128}, @code{wcstod32}, @code{wcstod64} and
+@code{wcstod128} are not provided: no header of the library declares
+them and the library implements no decimal floating-point arithmetic.
+The compiler rejects the corresponding types @code{_Decimal32},
+@code{_Decimal64} and @code{_Decimal128} with the diagnostic
+@samp{not supported: this type specifier} (@file{C23/Sema/Decl.lean}).
+Neither question therefore arises: there is no @code{d-char-sequence}
+to interpret and no decimal floating-point underflow to report.
+
+@node Zero-Size Allocations
+@subsubsection Zero-Size Allocations
+@cindex zero-size allocation
+@cindex @code{malloc}, size zero
+
+@itemize @bullet
+@item
+@cite{Whether the calloc, malloc, realloc, and aligned_alloc functions return a null pointer or a pointer to an allocated object when the size requested is zero (7.24.3).}
+
+A request for zero bytes returns a pointer to a unique allocated object,
+never a null pointer (unless the allocation itself fails): @code{malloc}
+treats a size of 0 as one byte (@file{libc/src/malloc/malloc.c}).  The
+same holds for @code{calloc}, which multiplies and allocates through
+@code{malloc}, and for @code{aligned_alloc} with a valid power-of-two
+alignment, which returns a unique pointer with the requested alignment.
+@code{realloc} is the exception: reallocating to size 0 deallocates the
+old object and returns a null pointer (@file{libc/src/malloc/malloc.c}).
+@end itemize
+
+@node Termination Status and Streams
+@subsubsection Termination Status and Streams
+@cindex program termination, implementation-defined behavior
+@cindex @code{abort}, stream flushing
+@cindex @code{_Exit}, stream flushing
+@cindex termination status
+
+@itemize @bullet
+@item
+@cite{Whether open streams with unwritten buffered data are flushed, open streams are closed, or temporary files are removed when the abort or _Exit function is called (7.24.4.1, 7.24.4.5).}
+
+@code{_Exit} terminates the process immediately with the
+@code{exit_group} system call: no stream is flushed, no stream is
+closed, and no temporary file is removed
+(@file{libc/src/process/exit.c}).  @code{abort} does flush all open
+output streams before terminating: after running a user-installed
+@code{SIGABRT} handler, if one is installed, it calls the same
+@code{__c23_flush_all} routine that @code{fflush(NULL)} uses
+(@file{libc/src/stdio/stdio.c}).  Neither function closes streams.
+Temporary files created by @code{tmpfile} are unlinked at creation, so
+they disappear when the process terminates regardless of the
+termination function (@file{libc/src/stdio/stdio.c}).
+
+@item
+@cite{The termination status returned to the host environment by the abort, exit, _Exit, or quick_exit function (7.24.4.1, 7.24.4.4, 7.24.4.5, 7.24.4.7).}
+
+@code{exit}, @code{_Exit} and @code{quick_exit} pass their argument to
+the host environment unchanged: the value is given to the
+@code{exit_group} system call as it is
+(@file{libc/src/process/exit.c}).  @code{abort} always terminates the
+process by the @code{SIGABRT} signal: a shell observes the conventional
+@code{128 + SIGABRT} = 134 abort status, and @code{waitpid} reports
+death by signal @code{SIGABRT} (@file{libc/src/process/exit.c}).
+
+@item
+@cite{The value returned by the system function when its argument is not a null pointer (7.24.4.8).}
+
+The command is executed by @file{/bin/sh -c}: @code{system}
+forks, the child executes the shell with @code{execve}, and the parent
+waits for it with @code{wait4} (@file{libc/src/posix/proc/system.c}).
+The return value is the raw wait status of the child, which the macros
+of @code{<sys/wait.h>} decode; it is -1 when the child could
+not be created.  While the child runs, the parent ignores
+@code{SIGINT} and @code{SIGQUIT}.
+@end itemize
+
+@node Multibyte Conversion Internal State
+@subsubsection Multibyte Conversion Internal State
+@cindex multibyte conversion state
+@cindex @code{mbstate_t}, internal state
+
+@itemize @bullet
+@item
+@cite{Whether the internal state of multibyte/wide character conversion functions has thread-storage duration, and its initial value in newly created threads (7.24.7).}
+
+The conversion functions of @code{<stdlib.h>} that keep an internal
+state (@code{mblen}, @code{mbtowc}, @code{wctomb}) keep none in this
+implementation: the multibyte encoding is stateless UTF-8, so a null
+@code{s} argument returns 0 (``not state-dependent'') and there is no
+state to reset (@file{libc/src/conv/mbyte.c}).  The restartable
+functions @code{mbrtowc}, @code{mbrlen}, @code{mbsrtowcs} and
+@code{wcsrtombs} use the caller-provided @code{mbstate_t}; when a null
+pointer is passed, each function that needs one uses its own single
+internal @code{mbstate_t} object, a static object with static storage
+duration that is zero-initialized, which is the initial conversion
+state (@file{libc/src/wchar/wchar.c}).  The internal state does
+@emph{not} have thread-storage duration: it is one object shared by all
+threads of the program, so a newly created thread observes whatever
+state previous calls have left in it (initially the initial conversion
+state).  A program that needs independent conversion states passes its
+own @code{mbstate_t} objects.
+
+@item
+@cite{Whether the multibyte/wide character conversion functions avoid data races with other calls to the same function (7.24.7).}
+
+The internal state objects are plain static objects with no
+synchronization (@file{libc/src/wchar/wchar.c}); calls from multiple
+threads to the same function share that state and can race.  The
+restartable functions with a caller-provided @code{mbstate_t} and the
+stateless functions have no shared state and are safe to call
+concurrently as long as they touch no other shared data.
+@end itemize
+
+@node Unicode Conversion Internal State
+@subsubsection Unicode Conversion Internal State
+@cindex @code{uchar.h}, internal conversion state
+
+@itemize
+@item
+@cite{Whether internal mbstate_t objects have thread storage duration (7.30.1, 7.31.6.3, 7.31.6.4).}
+
+No.  The @code{<uchar.h>} conversion functions @code{mbrtoc8},
+@code{c8rtomb}, @code{mbrtoc16}, @code{c16rtomb}, @code{mbrtoc32} and
+@code{c32rtomb}, and the restartable functions of @code{<wchar.h>}, use
+a single internal @code{mbstate_t} object per function when the caller
+passes a null @code{ps}: a static object whose initial value is the
+initial conversion state, shared by all calls and by all threads
+(@file{libc/src/uchar/uchar.c}, @file{libc/src/wchar/wchar.c}).  A
+program that needs independent conversion states passes its own
+@code{mbstate_t} objects.
+@end itemize
+
+@node Time Functions and Time Bases
+@subsubsection Time Functions and Time Bases
+@cindex time functions, implementation-defined behavior
+@cindex @code{clock_t}, range and precision
+@cindex @code{time_t}, range and precision
+@cindex time zone, UTC only
+@cindex @code{timespec_get}, time bases
+@cindex @code{clock} function, era
+@cindex @code{TIME_UTC} epoch
+@cindex @code{%Z}, replacement string
+
+@itemize @bullet
+@item
+@cite{The range and precision of times representable in clock_t and time_t (7.29).}
+
+Both @code{clock_t} and @code{time_t} are 64-bit signed integer types
+(@code{long} on the x86-64 LP64 target, @ref{Data Model and Type
+Layout}).  @code{time_t} counts seconds since the Epoch, so it can
+represent about 292 billion years on either side of 1970-01-01; its
+precision is one second.  @code{clock_t} counts
+@code{CLOCKS_PER_SEC} units, and @code{CLOCKS_PER_SEC} is 1000000
+(@file{include/time.h}); the implementation of @code{clock} scales the
+nanosecond process CPU-time clock to microseconds, so the precision of
+a @code{clock_t} value is one microsecond, and the range allows about
+292000 years of processor time before overflow
+(@file{libc/src/time/time.c}).
+
+@item
+@cite{The era for the clock function (7.29.2.1).}
+
+@code{clock} reads the kernel's per-process CPU-time clock
+(@code{CLOCK_PROCESS_CPUTIME_ID}), which starts at zero when the
+process is created: the era is the lifetime of the process, and the
+value is the processor time consumed by the process so far
+(@file{libc/src/time/time.c}).
+
+@item
+@cite{Whether TIME_MONOTONIC or TIME_ACTIVE are supported time bases (7.29.1).}
+
+Both are supported.  @code{timespec_get} and @code{timespec_getres}
+map @code{TIME_UTC}, @code{TIME_MONOTONIC}, @code{TIME_ACTIVE} and
+@code{TIME_THREAD_ACTIVE} one to one onto the kernel clocks
+@code{CLOCK_REALTIME}, @code{CLOCK_MONOTONIC},
+@code{CLOCK_PROCESS_CPUTIME_ID} and @code{CLOCK_THREAD_CPUTIME_ID}; an
+unknown base returns 0 (@file{libc/src/time/time.c}).
+
+@item
+@cite{Whether TIME_THREAD_ACTIVE is a supported time bases (7.29.1, 7.28.1).}
+
+Yes.  @code{TIME_THREAD_ACTIVE} is mapped to the kernel
+@code{CLOCK_THREAD_CPUTIME_ID} clock (@file{libc/src/time/time.c}).
+
+@item
+@cite{The TIME_UTC epoch (7.29.2.6).}
+
+@code{TIME_UTC} reads the kernel real-time clock: @code{tv_sec} is the
+number of seconds since the Epoch, 1970-01-01 00:00:00 UTC, the same
+value that @code{time} returns (@file{libc/src/time/time.c}).
+
+@item
+@cite{The local time zone and Daylight Saving Time (7.29.1).}
+
+The implementation has one time zone, UTC: @code{localtime} is
+@code{gmtime}, @code{mktime} is @code{timegm}, @code{tm_isdst} is
+always 0 and is ignored, and there is no daylight saving time and no
+time zone database (@file{include/time.h},
+@file{libc/src/time/tm.c}).
+
+@item
+@cite{The replacement string for the %Z specifier to the strftime, and wcsftime functions in the "C" locale (7.29.3.5, 7.31.5.1).}
+
+In @code{strftime} the @code{%Z} conversion is replaced by @samp{UTC},
+the name of the only supported time zone; @code{%z} is replaced by
+@samp{+0000} (@file{libc/src/time/strftime.c}).  @code{wcsftime} does
+not implement @code{%Z}: an unrecognized conversion specifier is
+copied through unchanged, so @code{%Z} produces the two characters
+@samp{%Z} (@file{libc/src/wchar/wstr.c}).
+@end itemize

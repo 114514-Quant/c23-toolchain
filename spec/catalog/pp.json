@@ -1,0 +1,250 @@
+{
+ "features": [
+  {
+   "id": "pp.obj-macro",
+   "area": "pp",
+   "ref": "6.10.5",
+   "title": "object-like macros"
+  },
+  {
+   "id": "pp.func-macro",
+   "area": "pp",
+   "ref": "6.10.5",
+   "title": "function-like macros"
+  },
+  {
+   "id": "pp.stringize",
+   "area": "pp",
+   "ref": "6.10.5.2",
+   "title": "# operator"
+  },
+  {
+   "id": "pp.paste",
+   "area": "pp",
+   "ref": "6.10.5.3",
+   "title": "## operator"
+  },
+  {
+   "id": "pp.rescan",
+   "area": "pp",
+   "ref": "6.10.5.4",
+   "title": "rescanning and hide sets"
+  },
+  {
+   "id": "pp.va-args",
+   "area": "pp",
+   "ref": "6.10.5",
+   "title": "__VA_ARGS__"
+  },
+  {
+   "id": "pp.va-opt",
+   "area": "pp",
+   "ref": "6.10.5.2",
+   "title": "__VA_OPT__ (C23)"
+  },
+  {
+   "id": "pp.std-examples",
+   "area": "pp",
+   "ref": "6.10.5.6",
+   "title": "standard's macro examples"
+  },
+  {
+   "id": "pp.undef",
+   "area": "pp",
+   "ref": "6.10.5.5",
+   "title": "#undef"
+  },
+  {
+   "id": "pp.redefine",
+   "area": "pp",
+   "ref": "6.10.5",
+   "title": "benign redefinition"
+  },
+  {
+   "id": "pp.if",
+   "area": "pp",
+   "ref": "6.10.2",
+   "title": "#if"
+  },
+  {
+   "id": "pp.ifdef",
+   "area": "pp",
+   "ref": "6.10.2",
+   "title": "#ifdef/#ifndef"
+  },
+  {
+   "id": "pp.elif",
+   "area": "pp",
+   "ref": "6.10.2",
+   "title": "#elif"
+  },
+  {
+   "id": "pp.elifdef",
+   "area": "pp",
+   "ref": "6.10.2",
+   "title": "#elifdef/#elifndef (C23)"
+  },
+  {
+   "id": "pp.nesting",
+   "area": "pp",
+   "ref": "6.10.2",
+   "title": "nested conditionals / skipped groups"
+  },
+  {
+   "id": "pp.defined",
+   "area": "pp",
+   "ref": "6.10.2",
+   "title": "defined operator"
+  },
+  {
+   "id": "pp.if-arith",
+   "area": "pp",
+   "ref": "6.10.2",
+   "title": "intmax_t arithmetic in #if"
+  },
+  {
+   "id": "pp.if-unsigned",
+   "area": "pp",
+   "ref": "6.10.2",
+   "title": "uintmax_t in #if"
+  },
+  {
+   "id": "pp.if-char-const",
+   "area": "pp",
+   "ref": "6.10.2",
+   "title": "character constants in #if"
+  },
+  {
+   "id": "pp.has-include",
+   "area": "pp",
+   "ref": "6.10.2",
+   "title": "__has_include (C23)"
+  },
+  {
+   "id": "pp.has-c-attribute",
+   "area": "pp",
+   "ref": "6.10.2",
+   "title": "__has_c_attribute (C23)"
+  },
+  {
+   "id": "pp.has-embed",
+   "area": "pp",
+   "ref": "6.10.2",
+   "title": "__has_embed (C23)"
+  },
+  {
+   "id": "pp.include-quote",
+   "area": "pp",
+   "ref": "6.10.3",
+   "title": "#include \"...\""
+  },
+  {
+   "id": "pp.include-angle",
+   "area": "pp",
+   "ref": "6.10.3",
+   "title": "#include <...>"
+  },
+  {
+   "id": "pp.include-macro",
+   "area": "pp",
+   "ref": "6.10.3",
+   "title": "computed #include"
+  },
+  {
+   "id": "pp.include-guard",
+   "area": "pp",
+   "ref": "6.10.3",
+   "title": "include guards"
+  },
+  {
+   "id": "pp.pragma-once",
+   "area": "pp",
+   "ref": "-",
+   "title": "#pragma once"
+  },
+  {
+   "id": "pp.line",
+   "area": "pp",
+   "ref": "6.10.6",
+   "title": "#line"
+  },
+  {
+   "id": "pp.error",
+   "area": "pp",
+   "ref": "6.10.7",
+   "title": "#error"
+  },
+  {
+   "id": "pp.warning",
+   "area": "pp",
+   "ref": "6.10.7",
+   "title": "#warning (C23)"
+  },
+  {
+   "id": "pp.pragma",
+   "area": "pp",
+   "ref": "6.10.8",
+   "title": "#pragma"
+  },
+  {
+   "id": "pp.pragma-op",
+   "area": "pp",
+   "ref": "6.10.11",
+   "title": "_Pragma operator"
+  },
+  {
+   "id": "pp.null-directive",
+   "area": "pp",
+   "ref": "6.10.9",
+   "title": "null directive"
+  },
+  {
+   "id": "pp.predef-std",
+   "area": "pp",
+   "ref": "6.10.10",
+   "title": "__STDC__ / __STDC_VERSION__ etc."
+  },
+  {
+   "id": "pp.predef-file-line",
+   "area": "pp",
+   "ref": "6.10.10",
+   "title": "__FILE__/__LINE__"
+  },
+  {
+   "id": "pp.predef-date-time",
+   "area": "pp",
+   "ref": "6.10.10",
+   "title": "__DATE__/__TIME__"
+  },
+  {
+   "id": "pp.embed",
+   "area": "pp",
+   "ref": "6.10.4",
+   "title": "#embed (C23)"
+  },
+  {
+   "id": "pp.embed-params",
+   "area": "pp",
+   "ref": "6.10.4",
+   "title": "#embed limit/prefix/suffix/if_empty"
+  },
+  {
+   "id": "pp.digraph-hash",
+   "area": "pp",
+   "ref": "6.4.6",
+   "title": "%: directives"
+  },
+  {
+   "id": "pp.empty-args",
+   "area": "pp",
+   "ref": "6.10.5",
+   "title": "empty macro arguments"
+  },
+  {
+   "id": "pp.nested-calls",
+   "area": "pp",
+   "ref": "6.10.5",
+   "title": "nested macro invocations / args spanning lines"
+  }
+ ]
+}

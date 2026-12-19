@@ -1,0 +1,205 @@
+.\" -*- coding: utf-8 -*-
+.\" doc/c23ar.1 -- man page for c23ar (lean-c23 user manual, task DOC-C23AR).
+.TH C23AR 1 "2026-12-16" "lean-c23" "lean-c23"
+.SH 名称
+c23ar \- 为 lean-c23 C23 工具链创建、列出并解包静态归档
+.SH 概要
+.B c23ar
+.IB rcs|t|x " archive"
+.RI [ member ...]
+.SH 描述
+.B c23ar
+创建并检查静态归档：即
+.I .a
+文件，其中打包了供以后链接使用的可重定位目标文件。它是一个
+.BR ar (1)
+的极简版本，只有恰好三个命令。编译器驱动
+.BR c23cc (1)
+在链接时直接读取这类归档；
+.B c23ar
+本身从不进行链接。
+.PP
+命令是第一个实参，写作一个单词；没有单字母命令，也没有修饰符。成员实参只有
+.BR rcs " 会使用； " t " 和 " x " 则忽略它们。"
+.SH 命令
+.TP
+.B rcs
+根据给定的
+.I member
+文件创建
+.I archive
+，替换同名位置上已有的任何文件。每个成员都按命令行上给出的顺序原样读入并存储，并根据成员导出的符号构建 GNU 风格的符号索引。不带成员时，
+.B rcs
+创建只含魔数的归档。成员必须是 ELF64 可重定位目标文件；其定义的全局符号与弱符号会被索引。只有当所有成员都成功读入并解析之后，归档才会被写出，因此某个成员失败时，已有的同名归档保持原样。与 GNU
+.BR ar (1)
+的
+.BR r ,
+不同，
+.B rcs
+从不保留或替换已有归档中的个别成员：整个文件从头重写。
+.TP
+.B t
+在标准输出上列出每个成员的名字，每行一个，按文件顺序。符号索引与长名表不会列出。成员实参被忽略。
+.TP
+.B x
+解包每个成员：把其内容写入以成员命名的文件，位置在当前目录，覆盖已有文件。不支持选择性解包；在命令行上给出成员名没有效果。成员名原样使用，因此以带目录成分的名字归档的成员（例如
+.BR sub/t1.o )
+会写到相对于当前目录的该路径上，若该目录不存在则解包失败。
+.SH 归档格式
+归档以魔数
+.B !<arch>\en
+开始，其后每个存储的文件对应一个成员。每个成员有一个 60 字节的 ASCII 头部：
+.TP
+.B name
+16 字节：成员名，右侧以空格填充。
+.TP
+.B mtime
+12 字节：始终为
+.BR 0 .
+.TP
+.B uid
+6 字节：始终为
+.BR 0 .
+.TP
+.B gid
+6 字节：始终为
+.BR 0 .
+.TP
+.B mode
+8 字节：始终为
+.BR 0 .
+.TP
+.B size
+10 字节：成员大小（字节），十进制，右侧以空格填充。
+.TP
+.B fmag
+2 字节：两个字符
+.BR `\en .
+.PP
+每个字段都是 ASCII，右侧以空格填充。时间戳、属主与模式字段始终写作
+.BR 0 ,
+因此归档是确定性的，如同 GNU
+.BR ar (1)
+的确定性模式
+.RB ( \-D )
+。成员数据在大小为奇数时用单个换行字节填充到偶数长度，因此每个成员占据偶数字节数。
+.PP
+成员名是
+.B rcs
+命令行上给出的名字，包括目录成分；名字既不剥离目录也不截断。不超过 15 个字符的名字按 GNU 风格存储为 16 字节字段中的
+.BI name /
+。更长的名字存储在一个名为
+.BR //
+的特殊成员——长名表——中，其内容是形如
+.BI name /\en ;
+的条目；名字字段为
+.BI / n
+的成员使用该表中字节偏移
+.I n
+处的名字。第三个特殊成员
+.BR /
+是符号索引；它最先写出，位于
+.B //
+与普通成员之前，两个特殊成员在为空时都会省略。读取方必须跳过它们；
+.B c23ar
+从不列出或解包它们。
+.PP
+读取方忽略时间戳、属主与模式字段（那里接受任何十进制值），并接受不带尾部
+.BR /
+的成员名。它拒绝：前八个字节不是魔数的文件、越过文件末尾的成员头或成员数据、头部最后两个字节不是
+.BR `\en ,
+的成员、不是十进制的 size 字段，以及超出长名表的长名偏移。该格式就是 GNU/System V 归档格式，因此
+.B c23ar
+写出的归档可被 GNU
+.BR ar (1)
+与
+.BR nm (1)
+读取，
+.B c23ar
+也能读取 GNU
+.BR ar (1)
+写出的归档，包括其符号索引与长名表成员。
+.SH 选项
+.TP
+.B \-\-help
+在检查任何命令之前，向标准输出打印用法摘要（三个命令与错误报告地址）并以状态 0 退出。
+.TP
+.B \-\-version
+向标准输出打印版本行
+.BR \(dq c23ar\ (lean-c23)\ 0.1 \(dq
+及随后的免责声明，并以状态 0 退出，格式与
+.BR c23cc (1)
+的版本输出相同。
+.SH 退出状态
+.TP
+.B 0
+请求的操作成功完成。
+.TP
+.B 1
+发生错误：用法错误、未知命令、无法读取的成员、不是可用 ELF64 可重定位目标文件的成员，或格式有误的归档。
+.SH 诊断
+诊断信息写入标准错误，每行一条，形式为以下之一：
+.TP
+.B usage: c23ar rcs|t|x <archive> [<member> ...]
+在
+.B c23ar
+被以少于两个实参调用时打印，其后是第二行，即错误报告地址
+.BR \(dq Report\ bugs\ to:\ <address> \(dq .
+.TP
+.BI "c23ar: unknown command " cmd
+第一个实参不是
+.BR rcs ", " t " 或 " x .
+.TP
+.BI "c23ar: cannot read " member
+.RB ( rcs )
+无法读取成员文件。
+.TP
+.BI "c23ar: " member ": " diag
+.RB ( rcs )
+成员不是可用的 ELF64 可重定位目标文件。消息是以下之一
+.BR "not an ELF object" ", " "not a 64-bit ELF" ", " "not a relocatable object" ", " "no symbol table" ", " "corrupt section headers" ", " "corrupt symbol string-table link" " 或 " "corrupt symbol table" ,
+每条都以成员名作前缀。
+.TP
+.BI "c23ar: " diag
+.RB ( t ", " x )
+归档无法读取。消息是以下之一
+.BR "archive: bad magic" ", " "archive: truncated member header" ", " "archive: bad member magic" ", " "archive: bad member size" ", " "archive: truncated member data" ", " "archive: bad long-name offset" " 或 " "archive: long-name offset out of range" .
+.PP
+读取不存在的归档，或解包到不存在的目录，会引发未捕获的 I/O 异常
+.RS
+.PP
+uncaught exception: no such file or directory (error code: 2)
+  file: \fIarchive\fP
+.RE
+.PP
+并以状态 1 退出。
+.SH 局限
+与 GNU
+.BR ar (1)
+相比，
+.B c23ar
+只实现上述命令：没有删除
+.RB ( d ),
+快速追加
+.RB ( q ),
+移动
+.RB ( m ),
+打印
+.RB ( p )
+或成员替换
+.RB ( r );
+没有修饰符
+.RB ( a ", " b ", " i ", " u ", " o ", " T ",
+也没有
+.BR D / U ,
+因为归档总是以确定性形式写出）；没有 thin 归档；没有选择性列出或解包；没有
+.B ranlib
+等价物（符号索引只在创建时由
+.BR rcs ,
+写出）；除两个立即选项
+.B \-\-help
+与
+.BR \-\-version ,
+（它们打印用法摘要与版本信息并以状态 0 退出）之外没有其他选项。其余唯一的用法信息是用法错误时打印的单行用法消息。
+.SH 另请参阅
+.BR c23cc (1)

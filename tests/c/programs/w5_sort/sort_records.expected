@@ -1,0 +1,33 @@
+by salary only:
+  dept=3 salary=   33 nils     id=5
+  dept=3 salary=   33 abel     id=9
+  dept=3 salary=   40 tariq    id=13
+  dept=1 salary=   45 belle    id=2
+  dept=1 salary=   45 ivan     id=6
+  dept=2 salary=   51 tara     id=0
+  dept=2 salary=   51 xu       id=3
+  dept=2 salary=   51 lena     id=11
+  dept=0 salary=   55 mia      id=8
+  dept=1 salary=   58 rose     id=10
+  dept=2 salary=   62 petra    id=7
+  dept=0 salary=   70 omar     id=1
+  dept=0 salary=   70 ada      id=4
+  dept=0 salary=   70 bo       id=12
+sorted=1
+by dept, salary desc, name:
+  dept=0 salary=   70 ada      id=4
+  dept=0 salary=   70 bo       id=12
+  dept=0 salary=   70 omar     id=1
+  dept=0 salary=   55 mia      id=8
+  dept=1 salary=   58 rose     id=10
+  dept=1 salary=   45 belle    id=2
+  dept=1 salary=   45 ivan     id=6
+  dept=2 salary=   62 petra    id=7
+  dept=2 salary=   51 lena     id=11
+  dept=2 salary=   51 tara     id=0
+  dept=2 salary=   51 xu       id=3
+  dept=3 salary=   40 tariq    id=13
+  dept=3 salary=   33 abel     id=9
+  dept=3 salary=   33 nils     id=5
+sorted=1 stable=1
+dept=2 salary=51 ids: 11 0 3

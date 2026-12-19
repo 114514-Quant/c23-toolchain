@@ -1,0 +1,343 @@
+@c doc/libc-posix-unistd.texi -- POSIX Unistd.
+@node POSIX Unistd
+@chapter POSIX Unistd
+@cindex unistd.h
+@cindex @code{unistd.h}
+@cindex POSIX
+@cindex system calls
+
+This chapter documents the POSIX subset provided by @code{<unistd.h>},
+@code{<sys/types.h>}, @code{<sys/syscall.h>} and @code{<getopt.h>}: the
+basic file-descriptor I/O and file-system operations, the process
+creation and execution family, the option parser, the configuration
+query interface and the raw system-call escape hatch.  These facilities
+are not part of ISO C; they are declared only when the translation unit
+sees a POSIX-visible dialect (@pxref{C Dialect Options}) --- by default
+in the compiler's own mode, and in a strict ISO mode only after defining
+@code{_POSIX_C_SOURCE}, @code{_DEFAULT_SOURCE} or @code{_GNU_SOURCE}.
+
+The implementations live in @file{libc/src/posix/unistd/}
+(@file{unistd_io.c}, @file{unistd_fs.c}, @file{unistd_proc.c},
+@file{getopt.c}) and are declared in @file{include/unistd.h} and
+@file{include/getopt.h}.
+
+@menu
+* Process Identity and Environment::
+* Basic File Descriptor I/O::
+* File System Operations::
+* Process Creation and Execution::
+* Sleeping and Alarms::
+* sysconf and System Limits::
+* The syscall Interface::
+* getopt and getopt_long::
+@end menu
+
+@node Process Identity and Environment
+@section Process Identity and Environment
+@cindex process identity
+@cindex @code{getpid}
+@cindex @code{environ}
+
+@deftypefun pid_t getpid (void)
+Returns the process ID of the calling process.  The process ID is
+obtained from the kernel at startup and cached.
+@end deftypefun
+
+@deftypefun pid_t getppid (void)
+Returns the process ID of the parent of the calling process.
+@end deftypefun
+
+@deftypefun uid_t getuid (void)
+@deftypefunx uid_t geteuid (void)
+@deftypefunx gid_t getgid (void)
+@deftypefunx gid_t getegid (void)
+Return the real or effective user ID / group ID of the calling process.
+@end deftypefun
+
+@deftypefun int setuid (uid_t @var{uid})
+@deftypefunx int setgid (gid_t @var{gid})
+Set the real (and, when privileged, effective) user or group ID.  They
+return @code{0} on success and @code{-1} on failure.
+@end deftypefun
+
+@deftypefun pid_t getpgrp (void)
+@deftypefunx int setpgid (pid_t @var{pid}, pid_t @var{pgid})
+@deftypefunx pid_t getpgid (pid_t @var{pid})
+Query or change the process group of the calling process (or of process
+@var{pid}).
+@end deftypefun
+
+@deftypefun pid_t setsid (void)
+@deftypefunx pid_t getsid (pid_t @var{pid})
+Create a new session (the caller becomes its leader) or return the
+session ID of process @var{pid}.
+@end deftypefun
+
+@deftypevar {char **} environ
+A NULL-terminated array of the process environment strings, each of the
+form @code{"NAME=VALUE"}.  It is declared in @code{<unistd.h>} and
+populated by the process startup code.
+@end deftypevar
+
+@node Basic File Descriptor I/O
+@section Basic File Descriptor I/O
+@cindex file descriptors
+@cindex @code{read}
+@cindex @code{write}
+
+@deftypefun ssize_t read (int @var{fd}, void *@var{buf}, size_t @var{n})
+@deftypefunx ssize_t write (int @var{fd}, const void *@var{buf}, size_t @var{n})
+Read up to @var{n} bytes from descriptor @var{fd} into @var{buf}, or
+write up to @var{n} bytes from @var{buf} to @var{fd}.  Both return the
+number of bytes transferred, @code{0} at end of file (read), or
+@code{-1} on error.
+@end deftypefun
+
+@deftypefun off_t lseek (int @var{fd}, off_t @var{off}, int @var{whence})
+Reposition the file offset of @var{fd} relative to @code{SEEK_SET},
+@code{SEEK_CUR} or @code{SEEK_END} and return the new absolute offset,
+or @code{-1} on error.
+@end deftypefun
+
+@deftypefun ssize_t pread (int @var{fd}, void *@var{buf}, size_t @var{n}, off_t @var{off})
+@deftypefunx ssize_t pwrite (int @var{fd}, const void *@var{buf}, size_t @var{n}, off_t @var{off})
+Read or write at absolute offset @var{off} without moving the file
+offset.
+@end deftypefun
+
+@deftypefun int dup (int @var{fd})
+@deftypefunx int dup2 (int @var{fd}, int @var{fd2})
+@deftypefunx int dup3 (int @var{fd}, int @var{fd2}, int @var{flags})
+Duplicate a descriptor.  @code{dup2} closes @var{fd2} first if needed
+and returns @var{fd2}; @code{dup3} additionally applies @var{flags}
+(e.g. @code{O_CLOEXEC}).
+@end deftypefun
+
+@deftypefun int pipe (int @var{fds}[2])
+@deftypefunx int pipe2 (int @var{fds}[2], int @var{flags})
+Create a unidirectional data channel: @var{fds[0]} is the read end,
+@var{fds[1]} the write end.  @code{pipe2} applies @var{flags} such as
+@code{O_NONBLOCK} atomically.
+@end deftypefun
+
+@deftypefun int fsync (int @var{fd})
+@deftypefunx int fdatasync (int @var{fd})
+Flush buffered data (and, for @code{fsync}, metadata) of @var{fd} to
+the underlying storage.
+@end deftypefun
+
+@deftypefun int close (int @var{fd})
+Close descriptor @var{fd}.
+@end deftypefun
+
+@node File System Operations
+@section File System Operations
+@cindex file system
+@cindex @code{unlink}
+@cindex @code{getcwd}
+
+@deftypefun int unlink (const char *@var{path})
+@deftypefunx int rmdir (const char *@var{path})
+Remove a file (or an empty directory) named @var{path}.
+@end deftypefun
+
+@deftypefun int link (const char *@var{old}, const char *@var{new})
+@deftypefunx int symlink (const char *@var{old}, const char *@var{new})
+Create a hard link or a symbolic link named @var{new} referring to
+@var{old}.
+@end deftypefun
+
+@deftypefun ssize_t readlink (const char *@var{path}, char *@var{buf}, size_t @var{n})
+Read the target of the symbolic link @var{path} into @var{buf} without
+NUL-terminating it; the return value is the number of bytes placed in
+@var{buf}.
+@end deftypefun
+
+@deftypefun int access (const char *@var{path}, int @var{mode})
+Check the caller's access to @var{path} for @code{F_OK}, @code{R_OK},
+@code{W_OK} or @code{X_OK}; returns @code{0} when the access is
+permitted.
+@end deftypefun
+
+@deftypefun int chown (const char *@var{path}, uid_t @var{u}, gid_t @var{g})
+@deftypefunx int fchown (int @var{fd}, uid_t @var{u}, gid_t @var{g})
+@deftypefunx int lchown (const char *@var{path}, uid_t @var{u}, gid_t @var{g})
+Change the owner of a file; @code{lchown} does not follow symbolic
+links.
+@end deftypefun
+
+@deftypefun int truncate (const char *@var{path}, off_t @var{len})
+@deftypefunx int ftruncate (int @var{fd}, off_t @var{len})
+Shorten (or extend) a file to @var{len} bytes.
+@end deftypefun
+
+@deftypefun char *getcwd (char *@var{buf}, size_t @var{n})
+Copy the absolute path of the current working directory into
+@var{buf} (at least @var{n} bytes) and return @var{buf}, or
+@code{NULL} on error.
+@end deftypefun
+
+@deftypefun int chdir (const char *@var{path})
+@deftypefunx int fchdir (int @var{fd})
+Change the current working directory.
+@end deftypefun
+
+@node Process Creation and Execution
+@section Process Creation and Execution
+@cindex @code{fork}
+@cindex @code{exec}
+@cindex @code{execvp}
+
+@deftypefun pid_t fork (void)
+Create a new process that is a copy of the caller.  In the parent the
+function returns the child's process ID, in the child @code{0}, and
+@code{-1} on failure.
+@end deftypefun
+
+@deftypefun pid_t vfork (void)
+Create a child that shares the parent's address space until it calls
+@code{exec} or @code{_exit}; the parent is suspended until then.
+@end deftypefun
+
+@deftypefun void _exit (int @var{status})
+Terminate the calling process immediately without flushing or running
+@code{atexit} handlers.
+@end deftypefun
+
+@deftypefun int execve (const char *@var{path}, char *const @var{argv}[], char *const @var{envp}[])
+@deftypefunx int execv (const char *@var{path}, char *const @var{argv}[])
+@deftypefunx int execle (const char *@var{path}, char *const @var{arg}, ...)
+@deftypefunx int execl (const char *@var{path}, char *const @var{arg}, ...)
+@deftypefunx int execlp (const char *@var{file}, char *const @var{arg}, ...)
+@deftypefunx int execvp (const char *@var{file}, char *const @var{argv}[])
+@deftypefunx int execvpe (const char *@var{file}, char *const @var{argv}[], char *const @var{envp}[])
+Replace the current process image.  The @code{v} forms pass the
+argument vector as an array, the @code{l} forms as a NULL-terminated
+argument list; the @code{e} forms pass an explicit environment, the
+others inherit @code{environ}.  The @code{p} forms search the
+directories listed in the @code{PATH} environment variable for
+@var{file} (using the current environment's @code{PATH} for
+@code{execvp} and the passed environment's for @code{execvpe}) and fall
+back to interpreting a file whose header is @code{#!} with
+@code{/bin/sh}.  On success none of these functions returns; on
+failure they return @code{-1}.
+@end deftypefun
+
+@node Sleeping and Alarms
+@section Sleeping, Alarms and Terminal Queries
+@cindex @code{sleep}
+@cindex @code{pause}
+
+@deftypefun unsigned int sleep (unsigned int @var{s})
+@deftypefunx int usleep (useconds_t @var{us})
+Suspend the caller for (at least) @var{s} seconds or @var{us}
+microseconds; @code{sleep} returns the number of seconds left if
+interrupted, @code{usleep} returns @code{0} on success.
+@end deftypefun
+
+@deftypefun int pause (void)
+Suspend the caller until a signal is delivered; it always returns
+@code{-1} with @code{errno} set to @code{EINTR}.
+@end deftypefun
+
+@deftypefun unsigned int alarm (unsigned int @var{s})
+Arrange for @code{SIGALRM} to be delivered after @var{s} seconds and
+return the number of seconds remaining on any previously set alarm.
+@end deftypefun
+
+@deftypefun int isatty (int @var{fd})
+Return @code{1} when @var{fd} refers to a terminal, @code{0}
+otherwise.
+@end deftypefun
+
+@deftypefun char *ttyname (int @var{fd})
+Return the name of the terminal attached to @var{fd}, or @code{NULL}.
+@end deftypefun
+
+@deftypefun int gethostname (char *@var{buf}, size_t @var{n})
+Copy the host name (NUL-terminated, truncated to @var{n} bytes) into
+@var{buf}.
+@end deftypefun
+
+@deftypefun int getpagesize (void)
+Return the number of bytes in a page (typically 4096).
+@end deftypefun
+
+@node sysconf and System Limits
+@section sysconf and System Limits
+@cindex @code{sysconf}
+@cindex @code{PATH_MAX}
+
+@deftypefun long sysconf (int @var{name})
+Return the value of the configurable system variable @var{name}, or
+@code{-1} when the value is unknown.  The supported queries include
+@code{_SC_PAGESIZE}, @code{_SC_CLK_TCK}, @code{_SC_OPEN_MAX},
+@code{_SC_NPROCESSORS_ONLN}, @code{_SC_NPROCESSORS_CONF},
+@code{_SC_NGROUPS_MAX}, @code{_SC_JOB_CONTROL}, @code{_SC_SAVED_IDS},
+@code{_SC_VERSION} and @code{_SC_ARG_MAX}.  @code{_SC_VERSION} returns
+@code{_POSIX_VERSION}, which this implementation defines as
+@code{200809L}.
+@end deftypefun
+
+The header @file{include/bits/posix_limits.h} defines the fixed
+path-name and pipe limits: @code{PATH_MAX} (4096), @code{NAME_MAX}
+(255), @code{PIPE_BUF} (4096), @code{IOV_MAX} (1024),
+@code{HOST_NAME_MAX} (64), @code{LINE_MAX} (2048),
+@code{NGROUPS_MAX} and @code{SSIZE_MAX}.
+
+@node The syscall Interface
+@section The syscall Interface
+@cindex @code{syscall}
+@cindex raw system calls
+
+@deftypefun long syscall (long @var{number}, ...)
+Invoke the kernel system call @var{number} with up to six integer or
+pointer arguments and return the kernel's return value; on error the
+kernel's negative error code is translated to @code{-1} with
+@code{errno} set.  @file{<sys/syscall.h>} defines the @code{SYS_*}
+constants for every system call the kernel headers expose, so a
+facility the library does not wrap can still be reached directly, for
+example:
+
+@example
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/syscall.h>
+
+int fd = (int) syscall (SYS_openat, AT_FDCWD, "/tmp/f", 0x41L, 0644L);
+@end example
+@end deftypefun
+
+@node getopt and getopt_long
+@section getopt and getopt_long
+@cindex @code{getopt}
+@cindex @code{getopt.h}
+@cindex command line options
+
+@deftypefun int getopt (int @var{argc}, char *const @var{argv}[], const char *@var{optstring})
+Parse command-line options as described by POSIX.  Each call returns
+the next option character from @var{argv}, or @code{-1} when the
+option list is exhausted.  An option that takes an argument (followed
+by @code{:} in @var{optstring}) has its argument in the global
+@code{optarg}; unknown options produce @code{?} with the offending
+character in @code{optopt}.  The global @code{optind} indexes the next
+@var{argv} element to examine and @code{opterr} suppresses the
+diagnostic when set to @code{0}.  Non-option arguments are permuted to
+the end of @var{argv}, so when @code{getopt} returns @code{-1},
+@code{optind} points at the first operand and the operands keep their
+relative order.
+@end deftypefun
+
+@deftypefun int getopt_long (int @var{argc}, char *const @var{argv}[], const char *@var{optstring}, const struct option *@var{longopts}, int *@var{longindex})
+@deftypefunx int getopt_long_only (int @var{argc}, char *const @var{argv}[], const char *@var{optstring}, const struct option *@var{longopts}, int *@var{longindex})
+GNU extensions declared in @code{<getopt.h>}.  They recognize long
+options of the form @code{--name} or @code{--name=@var{value}} listed
+in @var{longopts}; @code{getopt_long_only} also accepts @code{-name}.
+A long option returns its @code{val} (or @code{0} with
+@code{flag}/@code{val} set), sets @code{optarg} to the value part, and
+stores the matched entry's index in @var{longindex} when that pointer
+is not @code{NULL}.  Abbreviations are accepted as long as they are
+unambiguous.  The @code{struct option} has fields @code{name},
+@code{has_arg} (@code{no_argument}, @code{required_argument} or
+@code{optional_argument}), @code{flag} and @code{val}.
+@end deftypefun

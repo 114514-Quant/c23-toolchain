@@ -1,0 +1,236 @@
+@c doc/invoke-link.texi -- DOC-INV-LINK
+@node Link Options
+@section Link Options
+@cindex link options
+@cindex linking
+@cindex static linking
+
+When none of @option{-E}, @option{-S} or @option{-c} is given,
+@command{c23cc} links all inputs into a single statically linked executable.
+Link inputs may be C sources (@code{.c}, compiled first), assembly files
+(@code{.s}, assembled in-process), relocatable objects (@code{.o}) and static
+archives (@code{.a}); archive members take part in the link only on demand
+(@pxref{Archive Member Extraction}).  The toolchain is self-contained: the
+driver never starts an external linker, it runs the internal one
+(@file{C23/Link/Main.lean}).
+
+The order of the input files does not affect which archive members are
+extracted: during symbol resolution @file{C23/Link/Resolve.lean} repeatedly
+sweeps all archives until a full pass extracts nothing new, so unlike a
+traditional Unix linker an archive may be named before the objects that
+reference its members.  (When two members define the same symbol, the first
+one that is pulled into the link defines it; a member pulled later that also
+defines the name is a @samp{multiple definition} error,
+@pxref{Duplicate Definitions}.)
+
+@menu
+* Archive Member Extraction::
+* Duplicate Definitions::
+* Built-in Startup Code::
+* Shared Libraries::
+@end menu
+
+@table @code
+@item -l@var{library}
+@opindex l
+Link with the static library @file{lib@var{library}.a}.  Only the joined form
+@option{-l@var{library}} is recognized.  The separate form
+@option{-l @var{library}} is not: @option{-l} becomes a library with the
+empty name and @var{library} becomes an input file.  An input file without a
+recognized suffix is rejected with @samp{c23cc: error: unsupported input file
+'@var{library}'}; otherwise the empty library name fails its lookup with
+@samp{c23cc: error: cannot find -l}.
+
+Each @option{-l} is searched for in the @option{-L} directories, in
+command-line order, and then in the @code{lib} directory of the sysroot
+(@pxref{Directory Options}); the first directory that contains
+@file{lib@var{library}.a} wins, and the whole archive comes from that
+directory.  Only static archives are supported by @option{-l}: shared
+objects are built with @option{-shared} (@pxref{Shared Libraries}) but are
+never searched for or read as link inputs.  A library named by an
+explicit @option{-l} that cannot be found is an error:
+@samp{c23cc: error: cannot find -l@var{library}}.
+
+@item -nostartfiles
+@opindex nostartfiles
+Do not link the C startup object @file{crt1.o}.  The startup object is
+normally linked first and provides the @code{_start} entry symbol
+(@pxref{Program Startup and Termination}); without it, the link fails with
+@samp{:0:0: error: undefined entry symbol `_start'} unless one of the inputs
+defines @code{_start} itself.  @option{-nostartfiles} does not affect
+libraries: @file{libc.a} is still linked.
+
+@item -nostdlib
+@opindex nostdlib
+Do not link @file{crt1.o} or any default library.  It implies
+@option{-nostartfiles}, and the default @option{-lc} is not appended; only
+the files and libraries named on the command line take part in the link.
+Use it to supply your own @code{_start} and your own library code.
+
+@item -static
+@opindex static
+Accepted and ignored.  @command{c23cc} always produces a statically linked
+executable, so this option has no effect.
+
+@item -Wl,@var{option}
+@opindex Wl
+Not supported.  The driver reports @samp{c23cc: warning: pass-through option
+'-Wl,@var{option}' is not supported and was ignored} and continues: there is
+nothing to pass anything on to, because the internal linker has no
+configurable behavior.  The @option{-Wa,} and @option{-Wp,} prefixes behave
+the same way; for the rules that govern the remaining @option{-W} options
+see @ref{Warning Options}.
+@end table
+
+@cindex default libraries
+@cindex @code{libc.a}
+Unless @option{-nostdlib} is given, the default library @code{c} is appended
+to the list of @option{-l} libraries, so @file{libc.a} is linked last, after
+every library named explicitly with @option{-l}.  If @code{c} is already
+named on the command line, no default is added.  The implicit
+@file{libc.a} is optional: a sysroot without a built C library is tolerated,
+so a fresh checkout can still link freestanding programs, while an explicit
+@option{-lc} that cannot be found is an error
+(@samp{c23cc: error: cannot find -lc}).
+
+@cindex compatibility archives
+@cindex @code{-lm}
+@cindex @code{-lpthread}
+The sysroot also ships the empty compatibility archives
+@file{libm.a}, @file{libpthread.a}, @file{librt.a}, @file{libdl.a},
+@file{libutil.a}, @file{libresolv.a}, @file{libcrypt.a} and
+@file{libxnet.a}.  Everything these libraries provide on other systems
+is part of @file{libc.a} here --- the math, thread, and other
+interfaces live in the C library itself --- so the archives contain no
+members.  They exist so that build lines that name them, such as
+@option{-lm} or @option{-lpthread}, link successfully, as with musl:
+the linker reads each empty archive, takes no members from it, and the
+required definitions come from the implicit @file{libc.a} that is
+linked last.  An @option{-l} naming any other archive that is not
+present remains an error.
+
+@cindex unsupported link options
+@cindex dynamic linking
+Executables are always linked as static, non-PIE binaries.  Of the GCC
+options that request something else, @option{-pie}, @option{-fPIE} and
+@option{-fpie} are accepted with a warning, @samp{c23cc: warning: option
+'@var{option}' is not supported and was ignored (executables are linked as
+static, non-PIE binaries)}; @option{-fPIC} and @option{-fpic} are supported
+and produce position-independent object code (@pxref{Code Gen Options});
+@option{-rdynamic} is simply an unknown option.  @option{-shared} builds a
+shared library instead of an executable (@pxref{Shared Libraries}).
+@option{-L@var{dir}} extends the library search path; it is described with
+the other directory options (@pxref{Directory Options}).
+
+@cindex output file name
+@cindex @code{a.out}
+The output file is named by @option{-o @var{file}}; without it the executable
+is written to @file{a.out} in the current directory, with read, write and
+execute permission for the owner and read and execute permission for the
+group and others (@file{C23/Driver/Main.lean}).  Linking is skipped in the
+@option{-E}, @option{-S}, @option{-c} and @option{-fsyntax-only} modes.  In
+the @option{-E}, @option{-S} and @option{-c} modes a @code{.o} or @code{.a}
+input is an error: @samp{c23cc: error: linker input file '@var{file}' unused
+because linking not done}.  In the @option{-fsyntax-only} mode the object is
+read as in a link, but no executable is written.
+
+@node Archive Member Extraction
+@subsection Archive Member Extraction
+@cindex archives, member extraction
+@cindex @code{.a} files
+
+A static archive is read by @file{C23/Link/Ar.lean}: the GNU archive format
+(the @code{!<arch>} magic, 60-byte member headers, the @code{/} symbol index
+and the @code{//} long-name table) is parsed, and every member is read as a
+relocatable object when the archive is loaded.  Which members take part in
+the link is decided during symbol resolution
+(@file{C23/Link/Resolve.lean}): the linker first loads all plain object
+files, then repeatedly sweeps the archives left to right, selecting every
+member that defines a symbol that is still undefined, until a full sweep
+selects nothing new.
+
+A member is therefore extracted only when it defines a symbol that no
+already-loaded object or member defines.  A member whose definitions are all
+provided elsewhere is never loaded, so a duplicate definition inside an
+archive does not cause a @samp{multiple definition} error.  A weak undefined
+reference (a symbol reference marked weak in the input object) never pulls
+archive members and resolves to address zero.  When
+strong undefined references remain after the last sweep, the first one is
+reported: @samp{:0:0: error: undefined reference to `@var{name}'}.
+
+@node Duplicate Definitions
+@subsection Duplicate Definitions
+@cindex multiple definition
+@cindex weak symbols
+
+Two strong definitions of one symbol name are an error,
+@samp{:0:0: error: multiple definition of `@var{name}'}
+(@file{C23/Link/Layout.lean}).  A weak definition is overridden by a strong
+one regardless of order; if only weak definitions of a name exist, the first
+one loaded wins.
+
+@node Built-in Startup Code
+@subsection Built-in Startup Code
+@cindex startup code
+@cindex @code{_start}
+@cindex @code{crt1.o}
+
+When the sysroot has no @file{crt1.o} (or no sysroot is configured at all),
+the driver links a minimal startup routine built into the compiler itself
+(@file{C23/Driver/Main.lean}) instead.  It zeroes the frame pointer, loads
+@code{argc} from the top of the initial stack, computes @code{argv} and
+@code{envp} from the stack layout, aligns the stack, calls @code{main} with
+@code{argc}, @code{argv} and @code{envp}, and finally passes @code{main}'s
+return value to the @code{exit_group} system call (number 231).  Unlike the
+full @file{crt1.o}, it does not initialize any C library state
+(@pxref{Program Startup and Termination}).
+
+@node Shared Libraries
+@subsection Shared Libraries
+@cindex shared libraries
+@cindex @option{-shared}
+@cindex @code{ET_DYN}
+@cindex dynamic linking
+
+@option{-shared} builds a shared object instead of an executable: the
+linker writes an @code{ET_DYN} image (@file{C23/Elf/Dyn.lean}) that the
+host dynamic loader can map, rather than the static @code{ET_EXEC}
+executable of a normal link.  The link differs from an executable link in
+three ways:
+
+@itemize @bullet
+@item
+No startup code and no C library are linked: @file{crt1.o} and the
+implicit @option{-lc} are skipped, so undefined symbols are expected and
+allowed.  Every symbol that stays undefined after resolution becomes a
+dynamic import, resolved by the loader when the shared object is loaded
+(or when a program linked against it runs).  @option{-l} options are
+accepted and ignored.
+
+@item
+@option{-shared} implies @option{-fPIC}: the inputs must be
+position-independent, because the shared-object linker cannot apply text
+relocations to code that was not compiled as position-independent.
+
+@item
+The output is named by @option{-o @var{file}} (@file{a.out} without it)
+and gets the usual shared-object permissions.
+@end itemize
+
+The @option{-Wl,-soname,@var{name}} option (also spelled
+@option{-Wl,-soname=@var{name}}) records @var{name} as the
+@code{DT_SONAME} of the shared object; without it no @code{DT_SONAME} is
+written.  @option{-shared} cannot be combined with @option{-static}:
+@samp{c23cc: error: cannot mix '-shared' with '-static' (a shared object
+cannot be statically linked)}.
+
+The produced shared object carries the dynamic section the loader needs
+(@code{DT_HASH}, @code{DT_STRTAB}, @code{DT_SYMTAB}, @code{DT_RELA},
+@code{DT_JMPREL} with @code{DT_PLTREL} and @code{DT_PLTRELSZ},
+@code{DT_SONAME} when requested) and is linked with
+@code{DT_FLAGS}@code{ BIND_NOW}: all relocations are resolved at load
+time and there is no lazy binding.  Function calls to imported symbols go
+through a procedure linkage table (@code{.plt}, @code{.rela.plt} with
+@code{R_X86_64_JUMP_SLOT} entries); data references to imported symbols
+use @code{R_X86_64_GLOB_DAT} entries in @code{.rela.got}.  Thread-local
+variables use the initial-exec model (@code{R_X86_64_TPOFF64}).

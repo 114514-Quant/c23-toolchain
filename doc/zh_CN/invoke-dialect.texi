@@ -1,0 +1,68 @@
+@c doc/zh_CN/invoke-dialect.texi —— 中文版，译自 doc/invoke-dialect.texi
+@node C Dialect Options
+@section C 方言选项
+@cindex C 方言
+@cindex 方言选项
+@cindex 语言标准
+
+@command{c23cc} 实现 C23（ISO/IEC 9899:2024），这是默认值，也实现较早的修订版 C17（ISO/IEC 9899:2018）和 C11（ISO/IEC 9899:2011），每种都有 ISO 和 GNU 两种风味。方言选项选择修订版、其应用的严格程度，以及预处理器安装哪些预定义宏；@ref{Standards} 总结了各修订版的差异。各方言的实现定义性质收集在 @ref{C Implementation-Defined Behavior} 中。
+
+@table @code
+@item -std=@var{standard}
+@opindex std
+选择语言标准。ISO 拼写（@option{-std=c@var{nn}}）有 @option{-std=c11}（@option{-std=c1x}、@option{-std=iso9899:2011}）、@option{-std=c17}（@option{-std=c18}、@option{-std=iso9899:2017}、@option{-std=iso9899:2018}）和 @option{-std=c23}（@option{-std=c2x}、@option{-std=iso9899:2024}）；GNU 拼写有 @option{-std=gnu11}（@option{-std=gnu1x}）、@option{-std=gnu17}（@option{-std=gnu18}）和 @option{-std=gnu23}（@option{-std=gnu2x}）（@file{C23/Driver/Options.lean}，@code{stdOf?}）。
+
+默认是 @option{-std=gnu23}。预定义宏 @code{__STDC_VERSION__} 在 C11 拼写下为 @code{201112L}，在 C17 拼写下为 @code{201710L}，在 C23 拼写下为 @code{202311L}（@file{C23/Core/LangOpts.lean}，@code{CStd.stdcVersion}）。
+
+修订版还选择语言规则——在 C23 与其前代不同的地方，与 GCC 相同：在 C11 和 C17 模式下，声明 @code{int f();} 没有原型，接受旧式函数定义，@code{bool}、@code{true}、@code{false}、@code{nullptr}、@code{constexpr}、@code{static_assert}、@code{alignas}、@code{alignof} 和 @code{thread_local} 不是关键字，数字分隔符、@code{u8} 字符常量和 @code{auto} 类型推断不可用。GCC 在较旧模式下作为扩展接受的 C23 构造（二进制常量、@code{[[@dots{}]]} 属性、@code{typeof}、@code{_BitInt}）同样被接受，并由 @option{-pedantic} 报告。完整列表见 @ref{Standards}。
+
+ISO 拼写（@option{-std=c@var{nn}}）额外定义 @code{__STRICT_ANSI__}（@file{C23/PP/Types.lean}，@code{predefinedMacrosFor}），它隐藏库头文件中的 POSIX 和 BSD 声明，除非定义了诸如 @code{_DEFAULT_SOURCE} 之类的特性测试宏；它们也不识别普通关键字 @code{asm}（@code{__asm__} 在每种模式下都可用）。GNU 拼写和默认值没有这两个限制。
+
+任何其他值都会被拒绝，报错并以退出状态 1 结束；错误消息列出所有接受的拼写：
+
+@smallexample
+c23cc: error: unsupported -std value 'c99' (supported: c11, c1x, @dots{})
+@end smallexample
+
+@noindent
+特别地，@option{-std=c89}、@option{-std=c90}、@option{-std=c99}、@option{-std=c99x} 和 @option{-std=gnu9@var{x}} 拼写都被拒绝：没有 C11 之前的模式。
+
+@item -ansi
+@opindex ansi
+不受支持。@option{-ansi} 会选择 C90 方言，而本实现没有 C90 方言；它会被拒绝，报错列出接受的 @option{-std=} 拼写，与不受支持的 @option{-std=} 值相同。
+
+@item -fno-builtin
+@opindex fno-builtin
+禁用把标准库函数隐式识别为内建函数。接受但带警告并被忽略：@command{c23cc} 从不特殊对待对标准库函数的调用。唯一的内建函数是拼写中带有显式 @code{__builtin_} 前缀的那些（@file{C23/Sema/Expr.lean}，@file{docs/DESIGN.md}），因此该选项没有可禁用的东西。
+
+@item -funsigned-char
+@itemx -fsigned-char
+@opindex funsigned-char
+@opindex fsigned-char
+选择普通 @code{char} 类型的符号性。接受但带警告并被忽略：普通 @code{char} 总是有符号的，宽度为 8 位（@file{C23/Core/Types.lean}，@file{docs/DESIGN.md}）。其后果见 @ref{Characters implementation}。
+
+@item -ffreestanding
+@opindex ffreestanding
+断言程序运行在独立环境中。接受但带警告并被忽略。本实现总是把 @code{__STDC_HOSTED__} 定义为 @code{1}（@file{C23/PP/Types.lean}），并且总是链接启动代码和 C 库，除非给出 @option{-nostdlib} 或 @option{-nostartfiles}（@ref{Link Options}）；没有选项能关闭内建函数或改变这一点。
+
+@item -fhosted
+@opindex fhosted
+断言宿主环境。接受但带警告并被忽略；这是默认且唯一的行为（见上文 @option{-ffreestanding}）。
+
+@item -pedantic
+@itemx -Wpedantic
+@opindex pedantic
+@opindex Wpedantic
+对不属于标准 C 的构造发出 ISO 一致性警告（@file{C23/Core/LangOpts.lean}，@code{WarnOpts.pedantic}）。诊断使用警告标志 @code{pedantic}；在 @option{-pedantic} 下它们是警告，在 @option{-pedantic-errors} 下它们是错误（@ref{Warning Options}）。
+
+@item -pedantic-errors
+@opindex pedantic-errors
+与 @option{-pedantic} 相同，但 ISO 一致性诊断是错误（@file{C23/Core/LangOpts.lean}，@code{WarnOpts.pedanticErrors}）。
+
+@item -traditional
+@itemx -trigraphs
+@opindex trigraphs
+不被识别，作为未知选项被拒绝，与本手册未列出的每个选项一样。三合字符序列从不翻译：C23 已将其移除，词法分析器不支持它们。
+@end table
+
+本实现不认识的 @option{-f} 和 @option{-m} 选项族（例如 @option{-ffast-math} 或 @option{-msse2}）不会被静默忽略：每一个都会在标准错误上产生一条 @code{c23cc: warning: unrecognized command-line option} 警告，编译继续进行（@ref{Overall Options}）。@emph{被}接受的目标选项是 @option{-m64} 和 @option{-march=x86-64}（带 @option{-v2}、@option{-v3} 和 @option{-v4} 后缀），它们是默认值且不做任何事情；@option{-m32} 和任何其他 @option{-march=} 目标都是错误，因为唯一的目标是 64 位 x86-64。@option{-shared} 是错误（不支持共享库）；@option{-static} 和 @option{-pthread} 被接受，但与 @option{-m64} 一样，不做任何事情。

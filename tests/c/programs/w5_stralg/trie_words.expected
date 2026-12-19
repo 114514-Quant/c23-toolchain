@@ -1,0 +1,8 @@
+words=16 nodes=30
+sorted:a an ant ante antelope car care cart cat do dog door dorm zinc zone zoo 
+prefix car=3 do=4 ant=3 z=3 x=0
+with_do:do dog door dorm 
+member: cat=1 car=1 cart=1 care=1 dog=1 do=1 door=1 dorm=1 a=1 an=1 ant=1 ante=1 antelope=1 zoo=1 zone=1 zinc=1
+absent: ca=0 cars=0 zoos=0 d=0 antelopes=0 doormat=0
+lcp_all=0 direct=0
+verify=1

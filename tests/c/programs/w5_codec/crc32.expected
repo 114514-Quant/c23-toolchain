@@ -1,0 +1,20 @@
+crc32 table prefix
+  [0] 00000000
+  [1] 77073096
+  [2] EE0E612C
+  [3] 990951BA
+  [4] 076DC419
+  [5] 706AF48F
+  [6] E963A535
+  [7] 9E6495A3
+crc32 check values
+  (empty)                                        00000000  ok
+  a                                              E8B7BE43  ok
+  abc                                            352441C2  ok
+  123456789                                      CBF43926  ok
+  The quick brown fox jumps over the lazy dog    414FA339  ok
+  message digest                                 20159D7F  ok
+crc32: 6/6 check values correct
+incremental: whole 18CBFA28, first half E35DF703, second half 5D8C3F02
+crc16-ccitt-false of "123456789": 29B1  ok
+crc32: all checks passed

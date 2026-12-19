@@ -1,0 +1,31 @@
+arena offsets: 0 104 208 544
+arena alignment: ok
+arena spare: ok
+arena unaligned run: ok
+arena zero-size rejected: ok
+arena zero-size counted: ok
+arena edges: used=8
+arena exhausted: chunks=8 used=4096 fails=1
+arena exhaustion: ok
+arena reuse after reset: ok
+watermark: mark=64 reused=64
+watermark rollback: ok
+watermark preserved: ok
+pool filled: ok
+pool exhausted: ok
+pool halved: ok
+pool survivors: ok
+pool lifo order: ok
+pool refilled: ok
+pool drained: ok
+pool fails: 1
+pool first block: ok
+pool null free ignored: ok
+pool cycle order: ok
+pool cycle order: ok
+pool cycle order: ok
+pool small exhaust: ok
+stress: allocs=253 frees=253 verifies=253
+stress tags: ok
+stress drained: ok
+mem_pool: all checks passed
