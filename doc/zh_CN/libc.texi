@@ -1,0 +1,406 @@
+@c doc/libc.texi 中文版 -- ZH-LIBC1（译自 doc/libc.texi）
+@node C Library
+@chapter C 库
+
+@cindex C library
+@cindex hosted implementation
+@cindex static library
+
+本章记录 lean-c23 工具链的 C 库：@file{include/} 中的标准头文件以及
+@file{libc/} 下的库源码。该库是一个@dfn{宿主}实现：
+@code{__STDC_HOSTED__} 为 @code{1}（@file{C23/PP/Types.lean}）。它以
+单个静态归档 @file{libc.a} 连同启动目标文件 @file{crt1.o} 一起交付；
+没有共享库，也没有动态加载器，因为可执行文件是静态非 PIE 的
+@code{ET_EXEC} 镜像（@pxref{Data Model and Type Layout}）。
+
+线程与原子操作@emph{确实}提供：@code{<threads.h>}（构建在本 libc 的
+POSIX 线程之上）与 @code{<stdatomic.h>} 均为真实实现，编译器既不预定义
+@code{__STDC_NO_THREADS__} 也不预定义 @code{__STDC_NO_ATOMICS__}
+（@pxref{Threads}、@pxref{Atomic Operations}）。复数算术同样提供：
+@code{<complex.h>} 与各复数函数均已实现（@pxref{Complex Arithmetic
+Header}）。库恰好支持一个区域设置 @samp{"C"}，其多字节字符编码为
+UTF-8；@code{setlocale} 只接受 @samp{"C"} 与空字符串，两者都选择
+@samp{"C"}（@file{libc/src/locale/locale.c}）。所有操作系统服务都通过
+原始系统调用直接取自 Linux 内核（@file{libc/arch/x86_64/syscall.s}）；
+本库从不与宿主 libc 链接。@xref{System Call Interface}。
+
+@menu
+* Library Organization:: 库的组织
+* Library Status Summary:: 库状态摘要
+* Differences from the System C Library:: 与系统 C 库的差异
+* Basic Library Headers:: 基础库头文件
+* Floating-Point Environment Signals and Nonlocal Jumps:: 浮点环境、信号与非局部跳转
+* Character Handling and Localization:: 字符处理与本地化
+* Mathematics Exact Functions:: 数学：精确函数
+* Mathematics Exponential and Power Functions:: 数学：指数与幂函数
+* Mathematics Trigonometric Hyperbolic and Special Functions:: 数学：三角、双曲与特殊函数
+* Decimal Floating Library:: 十进制浮点库
+* Type-Generic Bit and Checked Arithmetic Headers:: 泛型位与检查算术头文件
+* Streams and Files:: 流与文件
+* Formatted Output:: 格式化输出
+* Formatted Input:: 格式化输入
+* Numeric Conversion Functions:: 数值转换函数
+* General Utilities:: 通用工具
+* String Handling:: 字符串处理
+* Date and Time:: 日期与时间
+* Wide Character and Unicode Utilities:: 宽字符与 Unicode 工具
+@end menu
+
+@node Library Organization
+@section 库的组织
+
+@cindex library organization
+@cindex sysroot
+@cindex building the library
+
+库由公共头文件、编译产物归档以及少量汇编支持文件组成。本节描述构建产出的
+sysroot 布局、构建库的两种方式，以及 @command{c23cc} 驱动如何将程序与库
+链接。
+
+@menu
+* Library Sysroot Layout:: 库的 sysroot 布局
+* Building the C Library:: 构建 C 库
+* Library Source Areas:: 库源码区域
+* Library Assembly Files:: 库汇编文件
+* Internal Contract Headers:: 内部契约头文件
+* Startup and Termination Sequence:: 启动与终止序列
+* Linking the C Library:: 链接 C 库
+@end menu
+
+@node Library Sysroot Layout
+@subsection 库的 sysroot 布局
+
+@cindex sysroot layout
+@cindex header files, location of
+@cindex library archive
+
+公共头文件是 @file{include/} 中的 42 个文件，每个文件对应实现提供的一个
+标准头文件。它们是库的@dfn{规范}：每个头文件恰好声明其标准对应物的 C23
+接口，以 C23 加编译器内建函数书写，并带有包含保护
+（@file{docs/DESIGN.md}）。这些头文件是锁定的规范工件：
+@file{specs.lock.json} 记录每个头文件的哈希值，头文件注释将其标记为评审
+后哈希锁定的 Wave-1 头文件。
+
+两个头文件 @code{<stddef.h>} 与 @code{<stdint.h>} 可用于完全不链接库代
+码的独立程序；其余编译器提供的头文件（@code{<stdarg.h>}、
+@code{<stdbool.h>}、@code{<stdalign.h>}、@code{<iso646.h>}、
+@code{<stdnoreturn.h>}）也不需要库支持。@file{tests/c/libc/freestanding}
+与 @file{tests/c/libc/w5_freestanding} 下的独立测试检查这一子集。
+
+库的构建会产出一个@dfn{sysroot} 目录：@command{c23cc} 构建为
+@file{build/sysroot}，宿主参考构建为 @file{build/hostroot}
+（@pxref{Building the C Library}）。sysroot 包含：
+
+@smallexample
+@group
+build/sysroot/
+|-- include/          42 个公共头文件
+`-- lib/
+    |-- crt1.o        启动目标文件（来自 libc/arch/x86_64/crt1.s）
+    |-- libc.a        库归档
+    `-- lib<name>.a   空占位归档（libm.a、libpthread.a、...）
+@end group
+@end smallexample
+
+@file{lib/lib@var{name}.a} 各项是空归档（@file{libm.a}、
+@file{libpthread.a}、@file{librt.a}、@file{libdl.a}、@file{libutil.a}、
+@file{libresolv.a}、@file{libcrypt.a}、@file{libxnet.a}）：glibc 构建命
+令行在 @option{-lc} 之外要求的一切都由 @file{libc.a} 本身提供，而这些空
+归档让 @option{-lm} 或 @option{-lpthread} 能够链接，与 musl 相同。
+
+驱动按以下顺序定位 sysroot：@option{--sysroot=@var{dir}} 选项，其次
+@env{C23_SYSROOT} 环境变量，再其次是 @command{c23cc} 二进制文件上三层的
+@file{build/sysroot} 目录（若存在）（@file{C23/Driver/Main.lean}）。
+
+@node Building the C Library
+@subsection 构建 C 库
+
+@cindex building the library
+@cindex host reference build
+@cindex build_libc.py
+
+库由 @file{scripts/build_libc.py} 构建，它把 @file{libc/src/} 下的每个
+C 源文件和 @file{libc/arch/x86_64/} 中的每个汇编文件编译进一个
+sysroot。它支持两种模式：
+
+@itemize @bullet
+@item
+@option{--cc c23cc} --- 真正的自包含构建。每个 C 源文件由
+@command{c23cc} 以 @option{-O1} 编译，汇编文件由 @command{c23cc} 汇编器
+汇编，产物目标文件用 @command{c23ar} 归档进 @file{lib/libc.a}。输出为
+@file{build/sysroot}。
+
+@item
+@option{--cc host} --- 宿主参考构建。源文件用 Lean 工具链自带的 clang
+编译（@option{-std=c2x} @option{-nostdinc} @option{-ffreestanding}
+@option{-fno-builtin} @option{-fno-stack-protector}
+@option{-fno-pic}），归档用 @command{llvm-ar} 创建。输出为
+@file{build/hostroot}。这一模式用于在 @command{c23cc} 能编译库之前开发
+和测试库。
+@end itemize
+
+脚本会尝试每个源文件，打印 JSON 摘要（源文件数、编译成功数与失败项），
+并在任一源文件失败时以状态 1 退出。
+
+@node Library Source Areas
+@subsection 库源码区域
+
+@cindex source areas
+@cindex library sources
+
+源码位于 @file{libc/src/<area>/}，每个功能区域一个目录：
+
+@multitable @columnfractions .20 .80
+@headitem 区域 @tab 内容
+@item @file{conv} @tab 数值转换：@code{strtol} 及其同类、@code{strtod} 及其同类、@code{strfrom} 及其同类，以及 @code{<stdlib.h>} 的多字节转换函数
+@item @file{ctype} @tab 字符分类与大小写映射
+@item @file{errno} @tab @code{errno} 对象
+@item @file{locale} @tab @code{setlocale} 与 @code{localeconv}
+@item @file{malloc} @tab 内存管理
+@item @file{math/exact} @tab @code{<math.h>} 的精确与操作函数：@code{fma}、@code{fmod}、@code{frexp}、@code{ldexp}、@code{nextafter}、舍入与排序
+@item @file{math/trans} @tab @code{<math.h>} 的超越函数：@code{exp}、@code{log}、@code{pow}、@code{sin}、@code{cos}、@code{tan} 及其同类
+@item @file{printf} @tab 所有 @code{printf} 变体共享的格式化输出核心
+@item @file{scanf} @tab 所有 @code{scanf} 变体共享的格式化输入核心
+@item @file{signal} @tab 信号处理
+@item @file{stdio} @tab 流操作
+@item @file{stdlib} @tab 整数算术、@code{rand}、@code{qsort}
+@item @file{string} @tab 字符串与内存函数、@code{strerror}
+@item @file{wchar} @tab 宽字符工具
+@item @file{wctype} @tab 宽字符分类
+@end multitable
+
+@node Library Assembly Files
+@subsection 库汇编文件
+
+@cindex assembly support files
+@cindex system call wrappers
+
+目录 @file{libc/arch/x86_64/} 包含库的汇编支持文件：
+
+@table @file
+@item crt1.s
+进程入口点 @code{_start}。它从初始进程栈加载 @code{argc}、@code{argv}
+与 @code{envp}，并调用 @code{__libc_start_main}
+（@file{libc/src/process/start.c}）。
+
+@item syscall.s
+声明于 @file{libc/src/internal/syscall.h} 的原始系统调用包装
+@code{__syscall0} 至 @code{__syscall6}。
+
+@item setjmp.s
+@code{setjmp} 与 @code{longjmp}，把被调用者保存的寄存器存入由
+@file{include/setjmp.h} 固定的 @code{jmp_buf} 布局。它还实现 POSIX 扩展：
+@code{__sigsetjmp}（@code{sigsetjmp} 宏的展开）、@code{siglongjmp}、
+@code{_setjmp} 与 @code{_longjmp}，它们共享同一寄存器保存核心，并在其
+外层加上信号掩码的保存与恢复。
+
+@item sigrestorer.s
+信号返回蹦床 @code{__c23_sigrestorer}：内核从信号处理函数返回到该蹦床，
+由它发出 @code{SYS_rt_sigreturn}。
+@end table
+
+@node Internal Contract Headers
+@subsection 内部契约头文件
+
+@cindex internal contract headers
+@cindex locked headers
+
+两个内部头文件是库内各任务之间锁定的契约，不属于公共接口：
+
+@table @file
+@item libc/src/internal/syscall.h
+声明 @code{__syscall0} 至 @code{__syscall6} 与 @code{__syscall_ret}
+（由 @file{libc/arch/x86_64/syscall.s} 实现），并定义库使用的
+@code{SYS_*} 系统调用号（例如 @code{SYS_read} 0、@code{SYS_write} 1、
+@code{SYS_open} 2、@code{SYS_close} 3、@code{SYS_mmap} 9、
+@code{SYS_gettimeofday} 96、@code{SYS_exit_group} 231 与
+@code{SYS_openat} 257）。原始调用返回内核结果，或在 @code{[-4095, -1]}
+范围内返回 @code{-errno}；@code{__syscall_ret} 将其转换为设置
+@code{errno} 并返回 @code{-1} 的 C 约定。
+
+@item libc/src/internal/stdio_impl.h
+定义 @code{struct _c23_FILE} --- 即 @file{include/stdio.h} 中不透明
+@code{FILE} 背后的完整类型 --- 以及 @code{_C23_F_*} 流标志，和由
+stdio、printf 与 scanf 实现共享的内部接口：
+@code{__c23_fwrite_bytes}、@code{__c23_fgetc}、@code{__c23_fungetc}、
+@code{__c23_fflushall}、@code{__c23_vformat} 与 @code{__c23_vscan}。
+@end table
+
+@node Startup and Termination Sequence
+@subsection 启动与终止序列
+
+@cindex program startup
+@cindex _start
+
+@file{crt1.o} 提供 ELF 入口点 @code{_start}。它从初始进程栈加载
+@code{argc}、@code{argv} 与 @code{envp}，并调用
+@code{__libc_start_main}（@file{libc/src/process/start.c}），后者保存
+@code{environ}，调用 @code{main} 并把其返回值传给 @code{exit}。
+@code{exit} 以逆注册顺序运行 @code{atexit} 处理函数，刷新所有打开的流并
+终止；@code{quick_exit} 运行 @code{at_quick_exit} 处理函数而不刷新；
+@code{_Exit} 立即终止；@code{abort} 引发 @code{SIGABRT} 并以状态
+@code{128 + SIGABRT = 134} 终止（@file{libc/src/process/exit.c}）。
+@xref{Program Startup and Termination}。
+
+@node Linking the C Library
+@subsection 链接 C 库
+
+@cindex linking the library
+@cindex default libraries
+
+默认情况下驱动按以下顺序链接：启动目标文件 @file{crt1.o}（来自
+sysroot，若 sysroot 中没有则用内建的最小 @code{_start}）、用户目标文
+件，然后是库。除非给定 @option{-nostdlib} 或已显式请求 @option{-lc}，
+否则会隐式添加 @option{-lc}；@file{libc.a} 先在 @option{-L} 目录中查
+找，再到 sysroot 的 @file{lib/} 目录查找，最后链接
+（@file{C23/Driver/Main.lean}）。@option{-nostdlib} 同时省去
+@file{crt1.o} 与 @file{libc.a}；@option{-nostartfiles} 只省去
+@file{crt1.o}。若 sysroot 中没有 @file{libc.a}，隐式 @option{-lc} 会被
+静默跳过；找不到的显式 @option{-l} 则是错误。
+
+@node Library Status Summary
+@section 库状态摘要
+
+@cindex library status
+@cindex header status
+@cindex implementation status
+
+下表列出全部 42 个公共头文件及各自的实现状态。状态的确定方式是：将头文件中的每个函数声明与 @command{scripts/build_libc.py --cc host} 产出的归档中定义的符号（@command{nm build/hostroot/lib/libc.a}）进行比对；对于仅头文件的接口（宏与类型），状态即头文件本身的内容。
+
+
+@menu
+* Function Coverage:: 函数覆盖
+@end menu
+@table @asis
+@item 完整
+头文件声明的每个函数都在 @file{libc.a} 中有定义，且头文件提供了它所记录的完整 C23 接口。
+
+@item 部分
+头文件声明的某些函数未在 @file{libc.a} 中定义。
+@end table
+@multitable @columnfractions .30 .20 .50
+@headitem 头文件 @tab 状态 @tab 详见
+@item @code{<assert.h>} @tab 完整 @tab @ref{Basic Library Headers}
+@item @code{<complex.h>} @tab 完整 @tab @ref{Complex Arithmetic Header}
+@item @code{<ctype.h>} @tab 完整 @tab @ref{Character Handling and Localization}
+@item @code{<dirent.h>} @tab 完整 @tab @ref{POSIX File Status and Directories}
+@item @code{<errno.h>} @tab 完整 @tab @ref{Basic Library Headers}
+@item @code{<fcntl.h>} @tab 完整 @tab @ref{POSIX File Status and Directories}
+@item @code{<fenv.h>} @tab 完整 @tab @ref{Floating-Point Environment Signals and Nonlocal Jumps}
+@item @code{<float.h>} @tab 完整 @tab @ref{Basic Library Headers}
+@item @code{<getopt.h>} @tab 完整 @tab @ref{POSIX Unistd}
+@item @code{<inttypes.h>} @tab 完整 @tab @ref{Basic Library Headers}
+@item @code{<iso646.h>} @tab 完整 @tab @ref{Basic Library Headers}
+@item @code{<limits.h>} @tab 完整 @tab @ref{Basic Library Headers}
+@item @code{<locale.h>} @tab 完整 @tab @ref{Character Handling and Localization}
+@item @code{<math.h>} @tab 完整 @tab @ref{Mathematics Exact Functions}
+@item @code{<poll.h>} @tab 完整 @tab @ref{POSIX Time Extensions}
+@item @code{<pthread.h>} @tab 完整 @tab @ref{Threads}
+@item @code{<pwd.h>} @tab 完整 @tab @ref{POSIX Supplementary Interfaces}
+@item @code{<sched.h>} @tab 完整 @tab @ref{Scheduling Yield}
+@item @code{<semaphore.h>} @tab 完整 @tab @ref{Semaphores}
+@item @code{<setjmp.h>} @tab 完整 @tab @ref{Floating-Point Environment Signals and Nonlocal Jumps}
+@item @code{<signal.h>} @tab 完整 @tab @ref{Floating-Point Environment Signals and Nonlocal Jumps}
+@item @code{<stdalign.h>} @tab 完整 @tab @ref{Basic Library Headers}
+@item @code{<stdarg.h>} @tab 完整 @tab @ref{Basic Library Headers}
+@item @code{<stdatomic.h>} @tab 完整 @tab @ref{Atomic Operations}
+@item @code{<stdbool.h>} @tab 完整 @tab @ref{Basic Library Headers}
+@item @code{<stdbit.h>} @tab 完整 @tab @ref{Type-Generic Bit and Checked Arithmetic Headers}
+@item @code{<stdckdint.h>} @tab 完整 @tab @ref{Type-Generic Bit and Checked Arithmetic Headers}
+@item @code{<stddef.h>} @tab 完整 @tab @ref{Basic Library Headers}
+@item @code{<stdint.h>} @tab 完整 @tab @ref{Basic Library Headers}
+@item @code{<stdio.h>} @tab 完整 @tab @ref{Streams and Files}
+@item @code{<stdlib.h>} @tab 完整 @tab @ref{General Utilities}
+@item @code{<stdnoreturn.h>} @tab 完整 @tab @ref{Basic Library Headers}
+@item @code{<string.h>} @tab 完整 @tab @ref{String Handling}
+@item @code{<strings.h>} @tab 完整 @tab @ref{POSIX Extensions}
+@item @code{<tgmath.h>} @tab 完整 @tab @ref{Type-Generic Bit and Checked Arithmetic Headers}
+@item @code{<threads.h>} @tab 完整 @tab @ref{Threads}
+@item @code{<termios.h>} @tab 完整 @tab @ref{POSIX Supplementary Interfaces}
+@item @code{<time.h>} @tab 完整 @tab @ref{Date and Time}
+@item @code{<uchar.h>} @tab 完整 @tab @ref{Wide Character and Unicode Utilities}
+@item @code{<unistd.h>} @tab 完整 @tab @ref{POSIX Unistd}
+@item @code{<wchar.h>} @tab 完整 @tab @ref{Wide Character and Unicode Utilities}
+@item @code{<wctype.h>} @tab 完整 @tab @ref{Wide Character and Unicode Utilities}
+@end multitable
+
+除 C23 接口之外，@code{<setjmp.h>} 还在 POSIX 可见性下提供扩展：
+@code{sigjmp_buf}、@code{sigsetjmp} 与 @code{siglongjmp} 宏，以及
+@code{_setjmp} 与 @code{_longjmp} 函数，声明于
+@file{include/bits/posix_setjmp.h}，实现于
+@file{libc/src/setjmp/setjmp.s}。
+
+@node Function Coverage
+@subsection 函数覆盖
+
+@cindex function coverage
+@cindex narrowing operations
+
+公共头文件声明的每个函数都在 @file{libc.a} 中有定义，包括 C23 收窄运算
+（7.12.14）：@code{daddl}、@code{ddivl}、@code{dfmal}、@code{dmull}、
+@code{dsqrtl}、@code{dsubl}、@code{fadd}、@code{faddl}、@code{fdiv}、
+@code{fdivl}、@code{ffma}、@code{ffmal}、@code{fmul}、@code{fmull}、
+@code{fsqrt}、@code{fsqrtl}、@code{fsub} 与 @code{fsubl} 全部在归档中有
+定义。
+
+在 @code{_XOPEN_SOURCE} 下声明的 POSIX 非局部跳转扩展也已覆盖：
+@code{sigsetjmp}、@code{siglongjmp}、@code{sigjmp_buf}、@code{_setjmp}
+与 @code{_longjmp}（@pxref{Floating-Point Environment Signals and
+Nonlocal Jumps}）。
+
+@node Differences from the System C Library
+@section 与系统 C 库的差异
+
+@cindex glibc, differences from
+@cindex system C library, differences from
+
+本库针对 C23 标准与 Linux @code{x86-64} 系统调用 ABI 从零编写；它不是
+系统 C 库（glibc）的移植，也不是架在其上的层。凡行为与典型的 glibc 安
+装不同之处，本手册都在覆盖该接口的章节中记录这一差异。从 glibc 移植过
+来的程序最可能遇到的差异是：
+
+@itemize @bullet
+@item
+@emph{交付与链接。}库是单个静态归档 @file{libc.a} 加上启动目标文件
+@file{crt1.o}；可执行文件是静态链接的非 PIE @code{ET_EXEC} 镜像。没有
+共享的 @file{libc.so}，没有动态加载器，也没有 @code{dlopen}；glibc 拆
+分出的库（@file{libm}、@file{libpthread}、@file{librt}、@file{libdl}、
+@file{libutil}、@file{libresolv}、@file{libcrypt}、@file{libxnet}）仅以
+空占位归档的形式存在，使得要求 @option{-lm} 或 @option{-lpthread} 的构
+建命令行可以原样链接。
+
+@item
+@emph{区域设置支持。}只存在一个区域设置 @samp{"C"}；其多字节字符编码为
+UTF-8。@code{setlocale} 只接受 @samp{"C"} 与空字符串，两者都选择
+@samp{"C"}；glibc 则从其区域设置归档加载区域设置，并支持任意的
+@var{language}[_@var{territory}][.@var{codeset}] 名称。
+
+@item
+@emph{错误与信号消息。}@code{strerror} 返回与 glibc 相同的消息文本，因
+此诊断字符串一致；其背后没有 @code{NLSPATH} 目录或翻译层。
+
+@item
+@emph{伪随机数序列。}@code{rand}/@code{srand}、
+@code{random}/@code{srandom} 与 @code{rand_r} 逐位复现 glibc 的生成器
+（TYPE_3 加法反馈生成器与三步可重入 LCG），因此同一随机种子产生与
+glibc 相同的序列。
+
+@item
+@emph{@code{<stdatomic.h>} 初始化。}C11 写法
+@code{ATOMIC_VAR_INIT(@var{e})} 在所有语言模式下都被接受，而 glibc 的
+@code{stdatomic.h} 只在 C17 及更早模式下定义它；与 glibc 构建共享的代
+码应使用普通初始化器（@pxref{Atomic Initialization}）。
+
+@item
+@emph{Stdio 流的分配。}@code{FILE} 对象及其缓冲区是动态分配的：每次
+@code{fopen}、@code{fdopen}、@code{fmemopen} 或 @code{popen} 调用分配
+一次，@code{fclose} 把两者一并释放。程序能同时保持打开的流数量只受进
+程的文件描述符上限和可用内存的限制；@code{FOPEN_MAX}（16）是保证的最
+小值，而不是上限（@pxref{Streams and Files}）。
+
+@item
+@emph{没有加载器或动态链接器的 GNU 扩展。}glibc 通过其动态加载器实现
+的接口（@code{dlopen}、@code{dlsym}）不存在，ELF 辅助向量与
+@code{vDSO} 快速路径也未使用：每个系统调用都是原始的 @code{syscall}
+指令（@pxref{System Call Interface}）。
+@end itemize

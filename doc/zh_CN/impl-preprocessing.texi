@@ -1,0 +1,70 @@
+@c doc/impl-preprocessing.texi -- DOC-IMPL-PP
+@node Preprocessing directives implementation
+@section 预处理指令
+
+@cindex 实现定义行为，预处理指令
+@cindex 预处理指令，实现定义行为
+@cindex @code{#pragma} 的实现定义行为
+@cindex pragma once
+@cindex 包含嵌套限制
+@cindex 头文件名，到文件名的映射
+@cindex @code{__DATE__} 与 @code{__TIME__}，固定值
+
+C 标准把预处理的若干方面留作实现定义（C23 附录 J.3.12）。本节记录 @command{c23cc} 在每一方面的做法。指令本身在 @ref{Preprocessing Directives} 中描述。搜索哪些位置以及如何指定搜索路径，见 @xref{Header Search}。
+
+@itemize @bullet
+@item
+@cite{#pragma 指令中识别头文件名预处理记号的位置（6.4、6.4.7）。}
+
+任何位置都不识别。@code{#pragma} 行像其他任何行一样被分解为普通预处理记号（@file{C23/Lex/PPTok.lean}）；词法分析器从不产生头文件名记号，而 @code{#pragma} 的指令处理器只检查指令名和第一个操作数记号，以测试该操作数是否为标识符 @code{once}（@file{C23/PP/Directive.lean}）。pragma 行内部的 @code{<...>} 或 @code{"..."} 序列从不被当作头文件名，并且 @code{_Pragma} 运算符的操作数完全不被解析：整个 @code{_Pragma ("@var{string}")} 序列从记号流中移除。
+
+@item
+@cite{头文件名两种形式的序列如何映射到头文件或外部源文件名（6.4.7）。}
+
+头文件名不经过任何改写地用作文件名：@code{"..."} 或 @code{<...>} 定界符之间的字符就是文件名，不添加或删除任何后缀，也不应用其他映射。名字依次与每个搜索目录拼接（@code{joinDir}，@file{C23/PP/Directive.lean}）：以 @code{/} 开头的名字不加改变地用作绝对路径；否则目录与名字用单个 @code{/} 拼接（空目录或 @code{.} 目录不贡献任何内容）。第一个拼接路径指向可读文件的目录胜出。路径拼写不做规范化，因此 @code{sub/x.h} 和 @code{./sub/x.h} 指向操作系统眼中的同一个文件，但对 @code{#pragma once} 而言是不同的名字。
+
+@item
+@cite{控制条件包含的常量表达式中字符常量的值是否与执行字符集中同一字符常量的值匹配（6.10.2）。}
+
+匹配。执行字符集是 UTF-8，与源字符集相同（@file{C23/Lex/Literal.lean}），并且普通 @code{char} 是有符号的。在控制表达式中，字符常量按与执行时相同的转义序列解码：@code{\n \t \v \b \r \f \a \? \' \" \\}、八进制转义、十六进制转义和通用字符名（@file{C23/PP/IfExpr.lean}）。字符常量的值就是该字符的 Unicode 标量值，当值落在 128--255 时符号扩展为负值，与执行时完全一致。仍存在两处分歧：GNU 转义 @code{\e}（值为 27）在 @code{#if} 中被接受，但在执行期字符常量中被拒绝；多字符常量在两处都按从左到右、基数为 256 的方式折叠其元素，但预处理器使用每个元素的完整标量值，而执行期把每个元素对 256 取模、把结果对 2^32 取模。
+
+@item
+@cite{控制条件包含的常量表达式中单字符字符常量的值是否可以为负（6.10.2）。}
+
+可以。普通（无前缀）单字符常量的值就是有符号 @code{char} 的值：Unicode 标量值落在 128--255 的字符为负，因此 @code{#if '\xff' < 0} 成立。带前缀的常量（@code{u8}、@code{u}、@code{U}、@code{L}）永远不会为负。
+
+@item
+@cite{为尖括号形式包含的头文件搜索哪些位置，这些位置如何指定，或头文件如何被识别（6.10.3）。}
+
+对 @code{<@var{file}>}，搜索列表依次为：用 @option{-I} 给出的目录（按命令行顺序）；用 @option{-isystem} 给出的目录（按命令行顺序）；sysroot 的 @code{include/} 目录；以及用 @option{-idirafter} 给出的目录（按命令行顺序）（@file{C23/Driver/Main.lean}、@file{C23/PP/Directive.lean}）。尖括号形式@emph{不}搜索 @command{c23cc} 命令行上指名的源文件所在目录，也不搜索包含该指令的文件所在目录（@ref{Header Search}）。sysroot 用 @option{--sysroot=@var{dir}} 选择，否则取环境变量 @env{C23_SYSROOT}，否则取编译器的默认 sysroot；除非给出 @option{-nostdinc}，否则选用它的 @code{include/} 目录。第一个拼接路径指向可读文件的目录被采用；如果没有，则发出诊断 @samp{'@var{file}' file not found}。
+
+@item
+@cite{对引号形式包含的头文件如何搜索被指名的源文件（6.10.3）。}
+
+对 @code{"@var{file}"}，先搜索包含该指令的文件所在目录，然后是用 @option{-iquote} 给出的目录（按命令行顺序），再然后是 @command{c23cc} 命令行上指名的源文件所在目录，最后是与上面尖括号形式相同的系统列表：@option{-I} 目录、@option{-isystem} 目录、sysroot 的 @code{include/} 目录，以及 @option{-idirafter} 目录（@file{C23/PP/Directive.lean}）。
+
+@item
+@cite{#include 指令中的预处理记号（可能来自宏展开）组合成头文件名的方法（6.10.3）。}
+
+如果 @code{#include} 之后的第一个记号是 @code{"..."} 字符串字面量，该记号就是头文件名（引号形式）。否则，如果它是 @code{<}，则把直到第一个 @code{>} 的所有记号的拼写不加空白地拼接起来构成名字（尖括号形式），因此 @code{< stdio . h >} 指名 @code{stdio.h}。如果指令操作数不以任何一种定界符开始，则把 @code{#include} 之后的记号做宏展开，并对展开结果应用同样的测试，因此计算包含可以工作（@file{C23/PP/Directive.lean}）；若名字仍不取任何一种形式，则是错误 @samp{#include expects "FILENAME" or <FILENAME>}。头文件名之后的任何记号都被忽略。
+
+@item
+@cite{#include 处理的嵌套限制（6.10.3）。}
+
+二百。主源文件位于深度 0，每个 @code{#include} 把被指名的文件在更深一层打开；文件会在深度 201 处被打开，因此至多处理 200 层嵌套的 @code{#include}，更深的嵌套是错误 @samp{include nested too deeply}（@file{C23/PP/Directive.lean}）。
+
+@item
+@cite{# 运算符是否在字符常量或字符串字面量中，于通用字符名开头的 \ 字符之前插入一个 \ 字符（6.10.5.2）。}
+
+会——在每个反斜杠之前。字符串化会对字符常量或字符串字面量实参记号中的每个 @code{\} 和 @code{"} 进行转义，因此通用字符名像任何其他反斜杠序列一样被加倍（@code{stringize}，@file{C23/PP/Macro.lean}）：对于 @code{#define S(x) #x}，@code{S("x")} 产生 @code{"\"x\""}。
+
+@item
+@cite{每个被识别的非 STDC #pragma 指令的行为（6.10.8）。}
+
+@command{c23cc} 识别的唯一非 STDC 编译指示是 @code{#pragma once}：它标记出现该指令的文件，使得在翻译单元的其余部分中，后续对同一文件的 @code{#include} 被跳过（@file{C23/PP/Directive.lean}）。所有其他编译指示——@code{#pragma STDC ...}、@code{#pragma GCC ...}、未知的编译指示，以及完全没有操作数的裸 @code{#pragma}——都被静默忽略：该指令被消费，不发出诊断，也不留下任何效果。@code{_Pragma ("@var{string}")} 运算符也按同样方式处理，因此包装它的宏（经典的 @code{DO_PRAGMA} 惯用法）可以干净地展开但没有效果。被跳过的条件组内部的编译指示不被处理。
+
+@item
+@cite{翻译的日期和时间分别不可用时 @code{__DATE__} 和 @code{__TIME__} 的定义（6.10.10.2）。}
+
+翻译的日期和时间从不取自宿主：驱动总是向预处理器传递固定值（@file{C23/PP/Types.lean}），因此在每次翻译中 @code{__DATE__} 都展开为字符串字面量 @code{"Jan@ @ 1 2025"}，@code{__TIME__} 展开为 @code{"00:00:00"}。两种拼写都符合标准格式（@code{"Mmm dd yyyy"}，日期用空格填充，共 11 个字符；@code{"hh:mm:ss"}，8 个字符），因此可以照常解析；它们只是恒定不变，这使得翻译可复现。
+@end itemize

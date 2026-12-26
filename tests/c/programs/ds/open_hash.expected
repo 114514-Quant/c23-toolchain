@@ -1,0 +1,26 @@
+insert 22 -> slot 0
+insert 1 -> slot 1
+insert 13 -> slot 2
+insert 5 -> slot 5
+insert 24 -> slot 3
+insert 36 -> slot 4
+lookup 24 probes=2
+lookup 5 probes=1
+lookup 7 found=0
+remove 13 -> 1
+remove 13 again -> 0
+lookup 24 after tombstone probes=2
+insert 47 -> slot 6
+insert 35 -> slot 2 (reuses tombstone)
+lookup 35 probes=1
+tab[0]=22
+tab[1]=1
+tab[2]=35
+tab[3]=24
+tab[4]=36
+tab[5]=5
+tab[6]=47
+tab[7]=.
+tab[8]=.
+tab[9]=.
+tab[10]=.

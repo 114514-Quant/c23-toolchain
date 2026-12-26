@@ -1,0 +1,7 @@
+n=114 text=abracadabra abracadabra shazam abracadabracadabraaefafabrafdbebabrafeddcabrabcbddabradfcfeabraadbffabraaadbcabracf
+abra     count=14 first=0
+cad      count=4 first=4
+shazam   count=1 first=24
+zz       count=0 first=-1
+collisions=0
+verify=1

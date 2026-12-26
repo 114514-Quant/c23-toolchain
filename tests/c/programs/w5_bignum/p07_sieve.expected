@@ -1,0 +1,13 @@
+pi(10^1) = 4
+pi(10^2) = 25
+pi(10^3) = 168
+pi(10^4) = 1229
+pi(10^5) = 9592
+pi(10^6) = 78498
+twins below 10^6: 8169
+largest prime below 10^6: 999983
+sum of primes below 10^6: 37550402023
+goldbach 98 = 37 + 61 (3 representations)
+goldbach 1000 = 491 + 509 (28 representations)
+goldbach 10000 = 4919 + 5081 (127 representations)
+goldbach 99998 = 49999 + 49999 (605 representations)

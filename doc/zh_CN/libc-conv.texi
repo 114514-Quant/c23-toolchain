@@ -1,0 +1,284 @@
+@c doc/libc-conv.texi 中文版 -- ZH-LIBC1（译自 doc/libc-conv.texi）
+@node Numeric Conversion Functions
+@section 数值转换函数
+@cindex numeric conversion functions
+@cindex string conversion, numeric
+@cindex multibyte conversion
+
+本节记录 @code{<stdlib.h>}（@file{include/stdlib.h}）声明的数值字符串转
+换函数与基本的多字节/宽字符转换函数。它们实现于 @file{libc/src/conv/}：
+@file{libc/src/conv/strtol.c}（strtol 系列）、@file{libc/src/conv/strtod.c}
+（浮点转换）、@file{libc/src/conv/strfrom.c}（浮点格式化）与
+@file{libc/src/conv/mbyte.c}（多字节转换）。浮点转换共享
+@file{libc/src/conv/bignum.c} 与 @file{libc/src/conv/bignum.h} 的精确大整
+数算术。
+
+只有区域设置 @code{"C"} 存在，其多字节编码为 UTF-8
+（@file{libc/src/conv/mbyte.c}）；@code{MB_CUR_MAX} 为 @code{((size_t)4)}
+（@file{include/stdlib.h}）。所有函数都可重入：它们都不使用隐藏的静态状
+态。
+
+@menu
+* Integer String Conversion Functions:: 整数字符串转换函数
+* Floating Point String Conversion Functions:: 浮点字符串转换函数
+* Floating Point to String Conversion Functions:: 浮点数到字符串的转换函数
+* Multibyte Conversion Functions:: 多字节转换函数
+@end menu
+
+@node Integer String Conversion Functions
+@subsection 整数字符串转换函数
+@cindex strtol
+@cindex strtoll
+@cindex strtoul
+@cindex strtoull
+@cindex integer conversion from string
+@cindex binary prefix, strtol
+
+@deftypefun long strtol (const char *restrict @var{nptr}, char **restrict @var{endptr}, int @var{base})
+@deftypefunx long long strtoll (const char *restrict @var{nptr}, char **restrict @var{endptr}, int @var{base})
+@deftypefunx unsigned long strtoul (const char *restrict @var{nptr}, char **restrict @var{endptr}, int @var{base})
+@deftypefunx unsigned long long strtoull (const char *restrict @var{nptr}, char **restrict @var{endptr}, int @var{base})
+把字符串 @var{nptr} 的起始部分转换为 @code{long}、@code{long long}、
+@code{unsigned long} 或 @code{unsigned long long}
+（@file{libc/src/conv/strtol.c}）。四个函数共享同一个工作函数并遵循 C23
+7.24.1.7：
+
+@itemize @bullet
+@item
+主序列可以以空白（空格、制表符、换行、垂直制表符、换页与回车六个字符）
+和一个可选的 @code{+} 或 @code{-} 符号开头。
+
+@item
+@var{base} 为 16 时接受 @code{0x} 或 @code{0X} 前缀；@var{base} 为 2 时接
+受 @code{0b} 或 @code{0B} 前缀（C23 二进制常量，6.4.4.1）；@var{base} 为
+0 时两个前缀都会被识别，否则前导 @code{0} 选择八进制，其余选择十进制。
+只有当前缀之后存在有效数字时才会消费前缀，因此 @code{"0b"} 转换为
+@code{0} 且 @var{endptr} 指向 @code{b}，而 @code{"0b1010"} 在基 16 下是
+@code{0x0b1010}，因为 @code{b} 是十六进制数字。
+
+@item
+数字是 @code{0}--@code{9}、@code{a}--@code{z} 与 @code{A}--@code{Z} 中值小
+于 @var{base} 的字符；因此 @code{9} 以上的字母可用于基 11 到 36。
+
+@item
+范围溢出时所有数字仍被消费，结果被钳制到类型的极值（@code{LONG_MAX}、
+@code{LONG_MIN}、@code{ULONG_MAX} 或 @code{ULLONG_MAX}），并把
+@code{errno} 置为 @code{ERANGE}。
+
+@item
+对有符号函数，负号对数值取负；对 @code{strtoul} 与 @code{strtoull}，取负
+在无符号算术中进行，因此 @code{"-1"} 产生 @code{ULONG_MAX}（C23
+7.24.1.7）。
+
+@item
+若未执行转换，返回 @code{0} 且 @code{*endptr} 置为 @var{nptr}；否则
+@code{*endptr} 指向最后消费的数字之后。@var{endptr} 可为空指针。
+@end itemize
+
+实现特定行为：@var{base} 既非 0 也不在 2@dots{}36 范围内时，把
+@code{errno} 置为 @code{EINVAL} 并返回 0，同时把 @code{*endptr} 置为
+@var{nptr}（@file{libc/src/conv/strtol.c}）；C23 对此未定义。成功时
+@code{errno} 从不重置为 0，因此需要区分溢出的调用者必须在调用前清零它。
+@end deftypefun
+
+@deftypefun int atoi (const char *@var{nptr})
+@deftypefunx long atol (const char *@var{nptr})
+@deftypefunx long long atoll (const char *@var{nptr})
+把 @var{nptr} 的起始部分转换为 @code{int}、@code{long} 或 @code{long
+long}（@file{libc/src/conv/strtol.c}）。它们恰好是
+@code{(int)strtol(@var{nptr}, (char **)0, 10)}、
+@code{strtol(@var{nptr}, (char **)0, 10)} 与
+@code{strtoll(@var{nptr}, (char **)0, 10)}：基 10、无 @var{endptr}、无错
+误指示。对 @code{atoi}，超出 @code{int} 范围的值在 C23 中未定义；本实现
+把 @code{long} 结果转换为 @code{int}，即截断。
+@end deftypefun
+
+@node Floating Point String Conversion Functions
+@subsection Floating Point String Conversion Functions
+@cindex strtod
+@cindex correctly rounded conversion
+@cindex hexadecimal floating, strtod
+
+@deftypefun double strtod (const char *restrict @var{nptr}, char **restrict @var{endptr})
+@deftypefunx float strtof (const char *restrict @var{nptr}, char **restrict @var{endptr})
+@deftypefunx long double strtold (const char *restrict @var{nptr}, char **restrict @var{endptr})
+@deftypefunx double atof (const char *@var{nptr})
+把 @var{nptr} 的起始部分转换为 @code{double}、@code{float}、
+@code{long double} 或 @code{double}（@file{libc/src/conv/strtod.c}）。
+@code{atof} 恰好是 @code{strtod(@var{nptr}, (char **)0)}。
+
+转换对全部三种格式都是@emph{正确舍入}的。解析出的值被构造为两个大整数的
+精确分数（@file{libc/src/conv/bignum.c}，1280 个 32 位 limb）：十进制输入
+@code{@var{D}e@var{E}} 变成分数 @code{@var{D} * 10^@var{E}}（@var{E}
+@geq{} 0 时为 @code{@var{D} * 5^@var{E} << @var{E}} 比 1，否则为
+@code{@var{D}} 比 @code{10^-@var{E}}），十六进制输入
+@code{0x@var{M}p@var{P}} 变成 @code{@var{M} * 2^@var{P}}。随后商在当前
+浮点舍入模式下向目标格式恰好舍入一次（见下文）；舍入由精确余数决定，因此
+结果总是输入的正确舍入值。目标格式是 @code{double}（53 位有效数，指数
+@minus{}1022 到 1023）、@code{float}（24 位，@minus{}126 到 127）以及
+@code{long double} 的 x87 80 位扩展格式（64 位有效数、15 位带偏指数、
+偏置 16383，存储在 16 字节中）。
+
+输入序列（subject sequence）可以以空白和符号开头，随后是以下之一：
+
+@itemize @bullet
+@item
+@code{inf} 或 @code{infinity}，大小写不敏感，产生给定符号的无穷大；
+
+@item
+@code{nan} 或 @code{nan(@var{n-char-sequence})}，大小写不敏感，产生安静
+NaN；@var{n-char-sequence} 会被消费但不改变返回的 payload，符号会被遵守
+（@code{"-nan"} 的符号位置位）；
+
+@item
+十进制形式：非空数字序列，可带一个 @code{.} 和可选的 @code{e} 或
+@code{E} 指数；
+
+@item
+十六进制形式：@code{0x} 或 @code{0X}，非空十六进制数字序列，可带一个
+@code{.} 和可选的 @code{p} 或 @code{P} 二进制指数。
+@end itemize
+
+指数字母后面没有数字时不会被消费：@code{"1e"} 按 @code{1.0} 转换且
+@var{endptr} 停在 @code{e} 上，@code{"0x1p"} 按 @code{1.0} 转换且
+@var{endptr} 停在 @code{p} 上。若没有进行任何转换，则返回 @code{0.0}
+并把 @code{*endptr} 设为 @var{nptr}；否则 @code{*endptr} 指向最后一个
+被消费字符之后的位置，若它是空指针则保持不动。
+
+范围处理（@code{errno} 从不清零，调用前请先自行清零）：
+
+@itemize @bullet
+@item
+溢出（数值超出该格式的最大有限值，或十六进制数值超出内部钳位）时把
+@code{errno} 置为 @code{ERANGE}；结果按当前舍入方向确定（C23 7.24.1.5p10
+与附录 F.5）：当模式把数值的绝对值向远离零的方向舍入时——向最近舍入总是
+如此，向上舍入对正溢出、向下舍入对负溢出如此——结果为与精确值同号的无穷
+大；否则结果为该符号的最大有限值（正溢出在向下舍入或向零舍入时，负溢出
+在向上舍入或向零舍入时）。
+
+@item
+非零值发生不精确下溢——变为次正规数或零——时把 @code{errno} 置为
+@code{ERANGE}，并返回次正规或零的结果。
+
+@item
+精确的次正规或零结果，以及字面 @code{inf}/@code{nan} 形式，不会触碰
+@code{errno}。
+@end itemize
+
+舍入方向是当前浮点舍入模式，即由 @code{fesetround} 设置的模式
+（@file{libc/src/conv/strtod.c} 用 @code{fegetround} 读取它）：向最近舍
+入、平局取偶是默认值；在定向模式下，数值按该模式对其符号规定的方向舍入
+（向上舍入使正结果变大、负结果变小，向零舍入则总是朝零方向）。C23
+7.24.1.5 要求结果的十六进制形式正确舍入，并建议十进制形式也如此；在默认
+模式下两者都成立。超长输入设有上限——5000 位有效十进制数字、500 位十六
+进制数字，以及数值钳位 |log10| @leq{} 6200（十进制）与 |log2| @leq{}
+16500（十六进制）——超出上限的值对全部三种受支持格式都可证明是无穷大或
+零；上限之外的数字只贡献一个粘性舍入位。
+@end deftypefun
+
+@node Floating Point to String Conversion Functions
+@subsection Floating Point to String Conversion Functions
+@cindex strfromd
+@cindex strfromf
+@cindex strfroml
+@cindex floating point to string
+
+@deftypefun int strfromd (char *restrict @var{s}, size_t @var{n}, const char *restrict @var{format}, double @var{fp})
+@deftypefunx int strfromf (char *restrict @var{s}, size_t @var{n}, const char *restrict @var{format}, float @var{fp})
+@deftypefunx int strfroml (char *restrict @var{s}, size_t @var{n}, const char *restrict @var{format}, long double @var{fp})
+把 @var{fp} 转换为 @var{s} 中的十进制字符串
+（@file{libc/src/conv/strfrom.c}），遵循 @code{snprintf} 的截断规则：最多
+写入 @var{n}-1 个字符外加一个终止空字符，返回值是字符串@emph{本应具有}
+的长度。当 @var{n} 为 0 时什么都不写，连终止符也不写，@var{s} 保持不动。
+
+@var{format} 必须是单个转换说明符：一个可选的 @code{#} 标志、一个可选的
+精度（@code{.@var{P}}），以及 @code{%f}、@code{%e}、@code{%E}、@code{%g}、
+@code{%G}、@code{%a}、@code{%A} 之一。其他标志字符（@code{0}、@code{-}、
+@code{+}、空格）会被接受但忽略，宽度会被跳过；@code{%f}、@code{%e} 与
+@code{%g} 的默认精度为 6。无法解析的格式按 @code{%f} 处理（实现定义
+行为）。
+
+数值被精确转换：二进制浮点数 @code{@var{m} * 2^@var{e}} 要么是整数乘以
+2 的幂，要么是 @code{@var{m} * 5^@var{k} * 10^-@var{k}}（取
+@code{@var{k} = -@var{e}}），因此其完整十进制展开用
+@file{libc/src/conv/bignum.c} 的大整数算术计算，所有舍入（默认舍入模式
+下与 @code{printf} 一致的四舍六入五成双）都发生在那个精确的数字串上；
+因此 @code{%f}、@code{%e} 与 @code{%g} 的输出是正确舍入的，平局舍入到偶
+（2.5 的 @code{"%.0f"} 给出 @code{"2"}）。@code{%a} 与 @code{%A}
+是位级的：数值被规范化为 @code{0x1.@var{hhh}p@var{e}} 且整数部分恒为
+1；无精度时输出最少的小数位；有显式精度时小数部分被舍入到指定的半字节
+数，按半到偶舍入，与 @code{printf %a} 完全一致（C23 7.24.1.3 定义
+@code{strfrom} 函数等价于
+@code{snprintf(@var{s}, @var{n}, @var{format}, @var{fp})}）。
+
+无穷大或 NaN 格式化为 @code{inf} 或 @code{nan}（@code{%E}、@code{%G} 与
+@code{%A} 用大写 @code{INF}/@code{NAN}），负值（包括 @code{-0.0}）带负
+号。
+@end deftypefun
+
+@deftypefun int strfromd32 (char *restrict @var{s}, size_t @var{n}, const char *restrict @var{format}, _Decimal32 @var{fp})
+@deftypefunx int strfromd64 (char *restrict @var{s}, size_t @var{n}, const char *restrict @var{format}, _Decimal64 @var{fp})
+@deftypefunx int strfromd128 (char *restrict @var{s}, size_t @var{n}, const char *restrict @var{format}, _Decimal128 @var{fp})
+把十进制浮点值转换为字符串，截断与返回值约定与 @code{strfromd} 相同
+（@file{libc/src/dfp/stdio/strfrom_dfp.c}）。C23 对 @var{format} 的文法
+是 @code{%} 后跟一个可选精度，以及 @code{%a}、@code{%A}、@code{%e}、
+@code{%E}、@code{%f}、@code{%F}、@code{%g}、@code{%G} 之一；标志与宽度
+为兼容而解析但不应用，无法解析的格式按 @code{%g} 处理。无精度时
+@code{%f} 转换保留数值的 quantum。
+@end deftypefun
+
+@node Multibyte Conversion Functions
+@subsection Multibyte Conversion Functions
+@cindex UTF-8, multibyte functions
+@cindex MB_CUR_MAX
+@cindex wchar_t
+
+@deftypefun int mblen (const char *@var{s}, size_t @var{n})
+@deftypefunx int mbtowc (wchar_t *restrict @var{pwc}, const char *restrict @var{s}, size_t @var{n})
+@deftypefunx int wctomb (char *@var{s}, wchar_t @var{wchar})
+在多字节（UTF-8）字符与宽字符之间转换
+（@file{libc/src/conv/mbyte.c}）。@code{wchar_t} 是 @code{int} 并保存一个
+UTF-32 码点；唯一的区域设置是 @code{"C"}，多字节编码是 UTF-8，因此
+@code{MB_CUR_MAX} 为 4（@file{include/stdlib.h}）。编码是无状态的：以空
+@var{s} 调用（或对 @code{wctomb} 风格的查询传入空源）时，三个函数都返回
+0，表示``非状态依赖''。
+
+@code{mblen} 与 @code{mbtowc} 至多解码从 @var{s} 开始的 @var{n} 个字节。
+它们返回该字符的字节数（1 到 4），字符为空字符时返回 0，序列无效或不完
+整时（包括 @var{n} 小于字符长度以及 @var{n} 等于 0）返回 @minus{}1。
+@var{n} 为 0 时返回 @minus{}1 符合 C23：7.24.7.2 将函数限制为至多检查
+@var{n} 个字节，而零个字节无法构成完整有效的多字节字符。@code{mbtowc}
+在 @var{pwc} 非空时把解码出的码点存入 @code{*@var{pwc}}，空字符则存入
+0。
+
+@code{wctomb} 把 @var{wchar} 编码为 UTF-8 写入 @var{s}，@var{s} 必须有
+容纳 @code{MB_CUR_MAX} 字节的空间，并返回写入的字节数（1 到 4）。当
+@var{wchar} 没有 UTF-8 编码，即它是代理项（@code{U+D800} 到
+@code{U+DFFF}）或大于 @code{U+10FFFF} 时，返回 @minus{}1。编码
+@code{L'\0'} 存入单个空字节并返回 1。
+
+UTF-8 校验是严格的：超长编码、代理项码点、大于 @code{U+10FFFF} 的码点、
+超过四字节的字节序列都会被拒绝，前导字节 @code{0xC0} 与 @code{0xC1} 以
+及 @code{0xF5} 及以上的字节同样被拒绝。
+@end deftypefun
+
+@deftypefun size_t mbstowcs (wchar_t *restrict @var{pwcs}, const char *restrict @var{s}, size_t @var{n})
+@deftypefunx size_t wcstombs (char *restrict @var{s}, const wchar_t *restrict @var{pwcs}, size_t @var{n})
+把以空字符结尾的多字节字符串转换为宽字符串，或反向转换
+（@file{libc/src/conv/mbyte.c}）。
+
+@code{mbstowcs} 至多转换 @var{n} 个宽字符（该限制按字符计数而非字节；
+每个字符最多用 4 字节解码），返回写入的字符数，不计终止空宽字符——只要
+还有空间就会存入它。遇到无效或不完整序列时返回 @minus{}1 转换为
+@code{size_t} 的值；在无效序列之前解码出的宽字符可能已经存入。以空源字
+符串 @var{s} 调用同样返回 @minus{}1 转换为 @code{size_t} 的值；C23 未定
+义该调用。
+
+@code{wcstombs} 编码宽字符直到终止空宽字符，返回写入的字节数，不计终止
+空字节——只要还有空间就会存入它。当下一个字符放不进剩余的 @var{n} 字节
+时，转换停止并返回目前已写入的字节数，不留下半个字符。没有 UTF-8 编码
+的宽字符（代理项或大于 @code{U+10FFFF} 的值）使其返回 @minus{}1 转换为
+@code{size_t} 的值。
+
+所有多字节函数都不设置 @code{errno}。
+@end deftypefun

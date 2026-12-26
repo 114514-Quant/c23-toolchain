@@ -1,0 +1,68 @@
+@c doc/impl.texi -- DOC-IMPL-CORE
+@node C Implementation-Defined Behavior
+@chapter C Implementation-Defined Behavior
+@cindex implementation-defined behavior
+@cindex portability
+
+@c N3220 = ISO/IEC 9899:2024 working draft
+@cindex ISO/IEC 9899:2024
+@cindex N3220
+
+@cindex Annex J
+A @emph{conforming implementation} of C is required to document its choice
+of behavior in each of the areas listed in Annex J.3 of ISO/IEC 9899:2024
+(the C23 standard, published here in the form of the N3220 working draft).
+This chapter documents those choices for the lean-c23 toolchain, in the
+order in which they appear in Annex J.3.  Each item quotes the requirement
+from the standard verbatim, including the clause numbers the standard gives
+in parentheses, and then states what this implementation does.
+
+The toolchain is self-contained: the compiler @command{c23cc}, the
+assembler, and the linker all target the same single platform, so the
+choices documented here are consistent across the whole toolchain.  The
+target is x86-64 Linux using the System V AMD64 ABI; the C data model is
+described in @ref{Data Model and Type Layout}, and the platform as a whole
+in @ref{x86-64 Linux Target}.
+
+Where a behavior follows directly from the System V AMD64 ABI, from the
+target, or from the C23 standard itself, this chapter says so and points at
+the source file or test that implements or checks it.  Where the
+implementation currently falls short of what the standard permits or
+requires, the chapter says that too: the descriptions here are meant to be
+an accurate account of the toolchain as it is, not an aspiration.  The behaviors are implemented across the compiler front
+end (@file{C23/Sema/}), the layout and lowering passes
+(@file{C23/Sema/Layout.lean}, @file{C23/IR/}), and the driver
+(@file{C23/Driver/}).
+
+The sections of this chapter follow the subclauses of Annex J.3:
+translation (@ref{Translation implementation}); the environment
+(@ref{Environment implementation}); identifiers
+(@ref{Identifiers implementation}); characters
+(@ref{Characters implementation}); integers
+(@ref{Integers implementation}); floating point
+(@ref{Floating point implementation}); arrays and pointers
+(@ref{Arrays and pointers implementation}); hints
+(@ref{Hints implementation}); structures, unions, enumerations, and
+bit-fields (@ref{Structures unions enumerations and bit-fields
+implementation}); qualifiers (@ref{Qualifiers implementation});
+preprocessing directives (@ref{Preprocessing directives implementation});
+library functions (@ref{Library functions implementation}); architecture
+(@ref{Architecture implementation}); and locale-specific behavior
+(@ref{Locale-specific behavior implementation}).
+
+@menu
+* Translation implementation::
+* Environment implementation::
+* Identifiers implementation::
+* Characters implementation::
+* Integers implementation::
+* Floating point implementation::
+* Arrays and pointers implementation::
+* Hints implementation::
+* Structures unions enumerations and bit-fields implementation::
+* Qualifiers implementation::
+* Preprocessing directives implementation::
+* Library functions implementation::
+* Architecture implementation::
+* Locale-specific behavior implementation::
+@end menu

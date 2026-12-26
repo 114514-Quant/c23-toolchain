@@ -1,0 +1,5 @@
+main
+atexit-main
+dtorB
+dtorA
+atexit-from-dtor

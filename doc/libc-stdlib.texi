@@ -1,0 +1,484 @@
+@c doc/libc-stdlib.texi -- General Utilities (stdlib.h)
+@node General Utilities
+@section General Utilities
+@cindex general utilities
+@cindex memory management
+@cindex program termination
+@cindex environment access
+@cindex integer arithmetic
+@cindex searching and sorting
+@cindex pseudo-random numbers
+
+This section documents the general utilities declared by the header
+@file{include/stdlib.h}: memory management, program termination,
+communication with the environment, integer arithmetic, searching and
+sorting, and pseudo-random sequence generation.  The numeric string
+conversion functions declared by the same header (@code{atof},
+@code{atoi}, @code{strtol} and friends) are documented in
+@ref{Numeric Conversion Functions}; the multibyte and wide-character
+conversion utilities are documented in @ref{Wide Character and
+Unicode Utilities}.
+
+All functions documented here are implemented in the library: the
+memory management functions in @file{libc/src/malloc/malloc.c}, the
+termination functions in @file{libc/src/process/exit.c},
+@code{getenv} in @file{libc/src/process/env.c} and @code{system} in
+@file{libc/src/posix/proc/system.c}, the
+searching and sorting functions in @file{libc/src/stdlib/sort.c}, the
+pseudo-random number functions in @file{libc/src/stdlib/rand.c} and
+the integer arithmetic functions in @file{libc/src/stdlib/intmath.c}.
+None of the functions documented in this section sets @code{errno};
+on failure they report the condition through their return value.
+
+@menu
+* Declared Types and Macros::    Types and macros from <stdlib.h>.
+* Memory Management::            malloc, calloc, realloc, free.
+* Aligned Allocation::           aligned_alloc and memalignment.
+* Sized Deallocation::           free_sized and free_aligned_sized.
+* Exit Handlers and Termination:: atexit, at_quick_exit, exit, _Exit, quick_exit, abort.
+* Environment Access::           environ, getenv and system.
+* Integer Arithmetic::           abs, labs, llabs, div, ldiv, lldiv.
+* Searching and Sorting Utilities:: qsort and bsearch.
+* Pseudo-Random Sequence Generation:: rand and srand.
+@end menu
+
+@node Declared Types and Macros
+@subsection Declared Types and Macros
+@cindex stdlib.h types and macros
+
+The header @file{include/stdlib.h} defines the following types and
+macros in addition to the functions documented in this section.
+
+@table @code
+@item div_t
+Structure type with members @code{int quot} and @code{int rem},
+returned by @code{div}.
+
+@item ldiv_t
+Structure type with members @code{long quot} and @code{long rem},
+returned by @code{ldiv}.
+
+@item lldiv_t
+Structure type with members @code{long long quot} and
+@code{long long rem}, returned by @code{lldiv}.
+
+@item EXIT_SUCCESS
+Expands to the constant @code{0}.  A status value that requests
+successful termination when passed to @code{exit} or @code{_Exit},
+or returned from @code{main}.
+
+@item EXIT_FAILURE
+Expands to the constant @code{1}.  A status value that requests
+unsuccessful termination when passed to @code{exit} or @code{_Exit}.
+
+@item RAND_MAX
+Expands to the constant expression @code{0x7fffffff} (2147483647,
+that is, 2^31 - 1), the upper bound of the values returned by
+@code{rand}.
+
+@item NULL
+Expands to @code{((void *)0)}, the null pointer constant.  Per C23
+7.19p1 the header also defines @code{size_t} as @code{unsigned long}
+and @code{wchar_t} as @code{int}, so it is self-contained and can be
+included before or after @file{include/stddef.h}.
+
+@item MB_CUR_MAX
+Expands to @code{((size_t)4)}: the maximum number of bytes in a
+multibyte character.  The library supports the @code{"C"} locale with
+UTF-8 as the multibyte encoding only; the conversion functions that
+use it are documented in @ref{Wide Character and Unicode Utilities}.
+@end table
+
+@node Memory Management
+@subsection Memory Management
+@cindex heap allocation
+@cindex allocator design
+@cindex slab allocator
+
+The allocator in @file{libc/src/malloc/malloc.c} serves small and
+large blocks differently.  Small blocks (user size at most 4080
+bytes) are carved out of 64 KiB @dfn{slabs} obtained from the kernel
+with the anonymous @code{mmap} system call, with a @code{brk}
+fallback when @code{mmap} fails (@file{libc/src/malloc/malloc.c}).
+Each slab is divided into fixed-size slots of one size class in
+16-byte granularity, and the free slots of a class form a singly
+linked free list whose link lives in the first 8 bytes of the slot.
+Large blocks are obtained with one dedicated mapping each and are
+returned to the kernel with @code{munmap} when freed.  Every block
+carries a 16-byte header immediately before the user pointer that
+records the user size and the block kind.  The allocator is
+single-threaded and performs no locking.
+
+@cindex malloc
+@deftypefn Function {void *} malloc (size_t @var{size})
+Allocates a block of at least @var{size} bytes of uninitialized
+storage and returns a pointer to it, or @code{NULL} if the request
+cannot be satisfied.  The returned pointer is 16-byte aligned, which
+is suitable for any object of type @code{max_align_t} (greatest
+fundamental alignment, 16 on x86_64 System V, per
+@file{include/stddef.h}) and therefore for any fundamental type.  A
+request of size zero is treated as a request of one byte, so an empty
+request still returns a unique pointer that can be passed to
+@code{free}.  @code{errno} is not set on failure.
+@end deftypefn
+
+@cindex calloc
+@deftypefn Function {void *} calloc (size_t @var{nmemb}, size_t @var{size})
+Allocates a block of @var{nmemb} times @var{size} bytes and
+initializes every byte of it to zero.  If the product
+@var{nmemb} times @var{size} would overflow @code{size_t}, the
+function returns @code{NULL} without attempting the allocation; the
+overflow is detected with @code{__builtin_mul_overflow}
+(@file{libc/src/malloc/malloc.c}).
+@end deftypefn
+
+@cindex realloc
+@deftypefn Function {void *} realloc (void *@var{ptr}, size_t @var{size})
+Changes the size of the block at @var{ptr} to @var{size} bytes and
+returns a pointer to the (possibly moved) block.  The contents are
+preserved up to the lesser of the old and new sizes.  If @var{ptr}
+is @code{NULL}, @code{realloc} behaves like @code{malloc}; if
+@var{size} is zero, the block is freed and @code{NULL} is returned.
+When the new size fits in the existing block the block is shrunk in
+place and the same pointer is returned; otherwise a new block is
+allocated, the old contents are copied, and the old block is freed.
+On failure @code{NULL} is returned and the original block is left
+untouched.
+@end deftypefn
+
+@cindex free
+@deftypefn Function void free (void *@var{ptr})
+Releases the block at @var{ptr}.  If @var{ptr} is @code{NULL}, the
+call has no effect.  A small block is recycled onto its size class
+free list; a large block is returned to the kernel with
+@code{munmap}.  The behavior is undefined if @var{ptr} was not
+returned by @code{malloc}, @code{calloc}, @code{realloc} or
+@code{aligned_alloc}, or if the block has already been freed.
+@end deftypefn
+
+After @code{free} returns, the released block must not be used again;
+this implementation recycles the first bytes of a freed small slot as
+the free list link, so even reading the block after freeing it is not
+guaranteed to observe the old contents.
+
+@node Aligned Allocation
+@subsection Aligned Allocation
+@cindex aligned allocation
+@cindex alignment
+
+@cindex aligned_alloc
+@deftypefn Function {void *} aligned_alloc (size_t @var{alignment}, size_t @var{size})
+Allocates a block of at least @var{size} bytes whose address is a
+multiple of @var{alignment}, or returns @code{NULL} on failure.
+@var{alignment} must be a nonzero power of two; other values are
+undefined behavior in C23, and this implementation returns
+@code{NULL} for them instead.  Unlike some other implementations,
+@var{size} is not required to be a multiple of @var{alignment}.
+Requests with @var{alignment} of at most 16 bytes and @var{size} of
+at most 4080 bytes are served by the ordinary @code{malloc} path;
+larger alignments or sizes get a dedicated mapping whose base is
+page aligned and whose user pointer is rounded up to a multiple of
+@var{alignment} (@file{libc/src/malloc/malloc.c}).
+@end deftypefn
+
+@cindex memalignment
+@deftypefn Function size_t memalignment (const void *@var{ptr})
+Returns the alignment of the pointer value @var{ptr} itself: the
+largest power of two that divides the address.  For @code{NULL} the
+function returns zero.  For every block this allocator hands out the
+reported value is at least 16 for blocks from @code{malloc},
+@code{calloc} and @code{realloc}, and at least the requested
+@var{alignment} for blocks from @code{aligned_alloc}; it can be
+larger when the block's address happens to be more aligned than
+requested (@file{libc/src/malloc/malloc.c}).
+@end deftypefn
+
+@node Sized Deallocation
+@subsection Sized Deallocation
+@cindex sized deallocation
+
+C23 provides two variants of @code{free} that take the block size
+(or size and alignment) as a hint.  This implementation does not need
+the hint, because every block records its size in its own header, so
+both functions behave exactly like @code{free}
+(@file{libc/src/malloc/malloc.c}).
+
+@cindex free_sized
+@deftypefn Function void free_sized (void *@var{ptr}, size_t @var{size})
+Releases the block at @var{ptr}, which must have been allocated with
+@code{malloc}, @code{calloc} or @code{realloc} and have size
+@var{size}.  The @var{size} argument is accepted for C23
+compatibility and is not otherwise used; the call is equivalent to
+@code{free (@var{ptr})}.  If @var{ptr} is @code{NULL}, the call has
+no effect.
+@end deftypefn
+
+@cindex free_aligned_sized
+@deftypefn Function void free_aligned_sized (void *@var{ptr}, size_t @var{alignment}, size_t @var{size})
+Releases the block at @var{ptr}, which must have been allocated with
+@code{aligned_alloc} with alignment @var{alignment} and size
+@var{size}.  Both arguments are accepted for C23 compatibility and
+are not otherwise used; the call is equivalent to
+@code{free (@var{ptr})}.  If @var{ptr} is @code{NULL}, the call has
+no effect.
+@end deftypefn
+
+@node Exit Handlers and Termination
+@subsection Exit Handlers and Termination
+@cindex exit handlers
+@cindex program termination
+@cindex termination status
+@cindex exit status
+
+The termination functions are implemented in
+@file{libc/src/process/exit.c}.  A program terminates normally by
+returning from @code{main} or by calling @code{exit}; it terminates
+abnormally by calling @code{abort}.  Returning from @code{main} is
+equivalent to calling @code{exit} with the returned value: the
+startup code in @file{libc/src/process/start.c} calls
+@code{exit (main (argc, argv, envp))} after setting up
+@code{environ} from the process environment block.
+
+@cindex exit handlers, registering
+@deftypefn Function int atexit (void (*@var{func}) (void))
+Registers @var{func} as a handler to run at normal termination, that
+is, when the program terminates through @code{exit} or a return from
+@code{main}.  Handlers run in reverse registration order: the last
+registered handler runs first.  A handler registered by another
+handler during termination is also run.  The implementation keeps at
+most 32 handlers; the function returns @code{0} on success and
+@code{-1} if the table is full.  Handlers are not run when the
+program terminates through @code{quick_exit}, @code{_Exit} or
+@code{abort}.
+@end deftypefn
+
+@cindex quick exit handlers, registering
+@deftypefn Function int at_quick_exit (void (*@var{func}) (void))
+Registers @var{func} as a handler to run when the program terminates
+through @code{quick_exit}.  The handler table is separate from the
+@code{atexit} table and also holds at most 32 entries; the function
+returns @code{0} on success and @code{-1} if the table is full.
+Handlers run in reverse registration order.
+@end deftypefn
+
+@deftypefn Function void exit (int @var{status})
+Terminates the program normally with status @var{status}.  All
+@code{atexit} handlers run in reverse registration order, then every
+open output stream is flushed (via @code{__c23_flush_all}, defined in
+@file{libc/src/stdio/stdio.c}), and finally the process terminates as
+if by @code{_Exit}.  If a handler itself calls @code{exit}, the
+remaining handlers run first and the program terminates with the new
+status value.
+@end deftypefn
+
+@deftypefn Function void _Exit (int @var{status})
+Terminates the program immediately with status @var{status}: the
+@code{exit_group} system call is issued and the kernel destroys the
+process.  No handlers run and no streams are flushed.  The status
+value is passed to the kernel unchanged; as is conventional on
+Linux, the parent observes the low eight bits of the value as the
+exit status.
+@end deftypefn
+
+@deftypefn Function void quick_exit (int @var{status})
+Terminates the program without flushing streams and without running
+@code{atexit} handlers: the @code{at_quick_exit} handlers run in
+reverse registration order, then the process terminates as if by
+@code{_Exit (@var{status})}.
+@end deftypefn
+
+@deftypefn Function void abort (void)
+Terminates the program abnormally.  All open output streams are flushed
+first (whether @code{abort} flushes streams is implementation-defined in
+C23; this implementation does), @code{SIGABRT} is unblocked and raised so
+that a user handler installed for it runs; if the handler returns, the
+disposition is reset to @code{SIG_DFL} and the signal is raised again, so
+the process dies by @code{SIGABRT} and is observed with exit status
+128 + @code{SIGABRT} = 134 and a core dump.  @code{atexit} and
+@code{at_quick_exit} handlers are not run.
+@end deftypefn
+
+@node Environment Access
+@subsection Environment Access
+@cindex environment variables
+@cindex getenv
+@cindex system command
+
+The functions in this section operate on the @code{environ}
+array; @code{getenv} is implemented in @file{libc/src/process/env.c} and
+@code{system} in @file{libc/src/posix/proc/system.c}.
+
+@cindex environ
+@deftypevr Variable {char **} environ
+The process environment: a @code{NULL}-terminated array of strings of
+the form @code{"name=value"}.  It is initialized by
+@code{__libc_start_main} from the process environment block and is
+never modified afterwards, because the library provides no functions
+that change the environment.  @code{environ} is defined by the
+library but is not declared in @file{include/stdlib.h}; a program
+that uses it must declare @code{extern char **environ;} itself.
+@end deftypevr
+
+@deftypefn Function {char *} getenv (const char *@var{name})
+Searches the environment for a string of the form
+@code{"@var{name}=@var{value}"} and returns a pointer to the
+@var{value} part (the characters after the @code{=}).  The match on
+@var{name} is exact and case sensitive.  The function returns
+@code{NULL} if @var{name} is @code{NULL} or an empty string, if the
+environment is empty, or if no matching entry exists; @code{errno}
+is not set.  The returned pointer refers into the environment block
+and remains valid for the rest of the program, because the
+environment is never modified; the program must not modify the
+string through it.
+@end deftypefn
+
+@deftypefn Function int system (const char *@var{string})
+Runs @var{string} as a shell command: the implementation forks a child
+process that executes @code{/bin/sh -c @var{string}} and waits for it to
+finish (@file{libc/src/posix/proc/system.c}).  While the child runs, the
+parent ignores @code{SIGINT} and @code{SIGQUIT}, restoring the previous
+dispositions afterwards; a child whose parent had a handler for one of
+those signals resets it to @code{SIG_DFL} before executing the shell, and
+an inherited @code{SIG_IGN} stays ignored.  The return value is the raw
+wait status of the child, to be decoded with the @code{W*} macros of
+@code{<sys/wait.h>}: for example a command that exits with status 42
+yields @code{42 << 8 = 10752}.  The function returns @code{-1} when the
+child could not be created.  @code{system (NULL)} reports whether a
+command processor is available: it returns a nonzero value when
+@code{/bin/sh} exists and is executable, and 0 otherwise.
+@end deftypefn
+
+@node Integer Arithmetic
+@subsection Integer Arithmetic
+@cindex integer arithmetic
+@cindex absolute value
+@cindex division with remainder
+
+The functions in this section are implemented in
+@file{libc/src/stdlib/intmath.c}.
+
+@cindex abs
+@deftypefn Function int abs (int @var{j})
+@deftypefnx Function long labs (long @var{j})
+@deftypefnx Function {long long} llabs (long long @var{j})
+Return the absolute value of @var{j}.  The behavior is undefined if
+the result cannot be represented, which happens exactly when @var{j}
+is the most negative value of the corresponding type.
+@end deftypefn
+
+@cindex div
+@deftypefn Function div_t div (int @var{numer}, int @var{denom})
+@deftypefnx Function ldiv_t ldiv (long @var{numer}, long @var{denom})
+@deftypefnx Function {lldiv_t} lldiv (long long @var{numer}, long long @var{denom})
+Compute @var{numer} / @var{denom} and @var{numer} % @var{denom} in a
+single operation and return both in the @code{quot} and @code{rem}
+members of the result structure.  The quotient is truncated toward
+zero, so the remainder has the same sign as the dividend and the
+identity @code{@var{numer} == quot * @var{denom} + rem} holds in
+every representable case.  Division by zero is undefined, as it is
+for the @code{/} operator.
+
+As an implementation-specific behavior, the overflow case where
+@var{numer} is the most negative value of the type and @var{denom}
+is @code{-1} does not fault: instead of executing the trapping
+hardware division, the functions return @code{quot = @var{numer}}
+and @code{rem = 0} (@file{libc/src/stdlib/intmath.c}).
+@end deftypefn
+
+@node Searching and Sorting Utilities
+@subsection Searching and Sorting Utilities
+@cindex sorting
+@cindex searching
+@cindex binary search
+
+@deftypefn Function void qsort (void *@var{base}, size_t @var{nmemb}, size_t @var{size}, int (*@var{compar}) (const void *, const void *))
+Sorts @var{nmemb} elements of @var{size} bytes each, starting at
+@var{base}, into ascending order as determined by @var{compar}.  The
+comparison function receives two pointers to the elements and must
+return a negative value if the first element sorts before the second,
+zero if the elements compare equal, and a positive value if the first
+element sorts after the second.
+
+The implementation in @file{libc/src/stdlib/sort.c} is an
+@dfn{introsort}: a non-recursive quicksort with a median-of-three
+pivot on an explicit stack, with a depth limit of twice the base-two
+logarithm of the element count.  Partitions that exhaust the limit
+fall back to heapsort, which bounds the worst case at
+O(@var{n} log @var{n}), and ranges of at most 16 elements are finished
+with insertion sort.  Elements are moved byte by byte, so any element
+size works.  The sort is not stable: the relative order of elements
+that compare equal is unspecified.  Calls with @var{nmemb} of zero or
+one, a zero @var{size}, or a @code{NULL} @var{base} do nothing.
+@end deftypefn
+
+@deftypefn Function {void *} bsearch (const void *@var{key}, const void *@var{base}, size_t @var{nmemb}, size_t @var{size}, int (*@var{compar}) (const void *, const void *))
+Searches the array at @var{base} for an element that compares equal
+to @code{*@var{key}}.  The array must already be sorted with respect
+to @var{compar}, in the same order that @code{qsort} would produce.
+The comparison function is called as
+@code{@var{compar} (@var{key}, @var{element})}.  The function returns
+a pointer to a matching element, or @code{NULL} if no element
+matches.  When several elements compare equal, which of them is
+returned is unspecified; the implementation in
+@file{libc/src/stdlib/sort.c} is a plain binary search that returns
+the middle element of the remaining range.  An empty array
+(@var{nmemb} of zero) always yields @code{NULL}.
+@end deftypefn
+
+For example, to sort an array of @code{int} ascending:
+
+@smallexample
+static int cmp_int(const void *a, const void *b)
+@{
+    int x = *(const int *)a;
+    int y = *(const int *)b;
+    return (x > y) - (x < y);
+@}
+
+qsort(values, n, sizeof(values[0]), cmp_int);
+@end smallexample
+
+@node Pseudo-Random Sequence Generation
+@subsection Pseudo-Random Sequence Generation
+@cindex pseudo-random numbers
+@cindex random numbers
+
+@cindex rand
+@deftypefn Function int rand (void)
+Returns the next pseudo-random integer in the closed interval
+[0, @code{RAND_MAX}].  The sequence is a 64-bit linear congruential
+generator that this libc pins as its exact @code{rand} contract: the
+locked test @file{tests/c/libc/stdlib_mem/t_rand_lcg.c} verifies it
+value by value.  (It is not the example generator of C23 7.24.2.2,
+which multiplies by @code{1103515245} and adds @code{12345}.)  The
+generator state is a 64-bit unsigned integer @code{state}, updated as
+
+@smallexample
+state = state * 6364136223846793005 + 1442695040888963407
+@end smallexample
+
+@noindent
+with wraparound modulo 2^64 (which unsigned arithmetic in C performs
+by definition), and each @code{rand} call returns
+@code{(int)((state >> 32) & 0x7fffffff)}, the high 31 bits of the new
+state.  The multiplier is congruent to 1 modulo 4 and the increment
+is odd, so the state has full period 2^64: every one of the 2^64
+possible states is visited before the sequence repeats, and the
+values are uniformly distributed over the high bits.
+@end deftypefn
+
+@cindex srand
+@deftypefn Function void srand (unsigned int @var{seed})
+Initializes the generator state to @var{seed}, so that the sequence
+of values returned by subsequent @code{rand} calls is the same for
+the same seed: calling @code{srand} with the same seed twice
+reproduces the same sequence.
+
+As C23 7.24.2.2 requires, calling @code{rand} before any @code{srand}
+call produces the same sequence as @code{srand (1)}: the generator
+state is initialized to 1, exactly as if the program had called
+@code{srand (1)} at startup (@file{libc/src/stdlib/rand.c}).  The
+@code{srand (0)}, @code{srand (1)}, @code{srand (2)} and
+@code{srand (42)} sequences are pinned by
+@file{tests/c/libc/stdlib_mem/t_rand_lcg.c}.
+@end deftypefn

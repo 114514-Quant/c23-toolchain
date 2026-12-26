@@ -1,0 +1,177 @@
+[
+ {
+  "id": "pie-default-exec",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){FILE*f=fopen(\"/proc/self/exe\",\"rb\");unsigned char b[64]={0};if(!f||fread(b,1,64,f)!=64)return 1;int et=b[16]|(b[17]<<8);int pes=b[54]|(b[55]<<8);int phn=b[56]|(b[57]<<8);unsigned long long pho=0;for(int i=7;i>=0;i--)pho=(pho<<8)|b[32+i];int it=0;for(int i=0;i<phn;i++){unsigned int p=0;if(fseek(f,(long)(pho+(unsigned long long)i*(unsigned long long)pes),SEEK_SET)!=0||fread(&p,1,4,f)!=4)break;if(p==3)it=1;}printf(\"type=%d interp=%d\\n\",et,it);return 0;}\n",
+   "cflags": [],
+   "run": true
+  },
+  "expect": "type=2 interp=0",
+  "docs": [
+   {
+    "files": [
+     "doc/target.texi",
+     "doc/zh_CN/target.texi"
+    ],
+    "require": [
+     "ET_EXEC"
+    ],
+    "forbid": [
+     "not supported and was ignored \\(executables"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "pie-alone-etdyn",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){FILE*f=fopen(\"/proc/self/exe\",\"rb\");unsigned char b[64]={0};if(!f||fread(b,1,64,f)!=64)return 1;int et=b[16]|(b[17]<<8);int pes=b[54]|(b[55]<<8);int phn=b[56]|(b[57]<<8);unsigned long long pho=0;for(int i=7;i>=0;i--)pho=(pho<<8)|b[32+i];int it=0;for(int i=0;i<phn;i++){unsigned int p=0;if(fseek(f,(long)(pho+(unsigned long long)i*(unsigned long long)pes),SEEK_SET)!=0||fread(&p,1,4,f)!=4)break;if(p==3)it=1;}printf(\"type=%d interp=%d\\n\",et,it);return 0;}\n",
+   "cflags": [
+    "-pie"
+   ],
+   "run": true
+  },
+  "expect": "type=3 interp=0",
+  "docs": [
+   {
+    "files": [
+     "doc/invoke-link.texi",
+     "doc/zh_CN/invoke-link.texi"
+    ],
+    "require": [
+     "-pie"
+    ],
+    "forbid": [
+     "not supported and was ignored \\(executables"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "pie-fpie-pie-etdyn",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){FILE*f=fopen(\"/proc/self/exe\",\"rb\");unsigned char b[64]={0};if(!f||fread(b,1,64,f)!=64)return 1;int et=b[16]|(b[17]<<8);int pes=b[54]|(b[55]<<8);int phn=b[56]|(b[57]<<8);unsigned long long pho=0;for(int i=7;i>=0;i--)pho=(pho<<8)|b[32+i];int it=0;for(int i=0;i<phn;i++){unsigned int p=0;if(fseek(f,(long)(pho+(unsigned long long)i*(unsigned long long)pes),SEEK_SET)!=0||fread(&p,1,4,f)!=4)break;if(p==3)it=1;}printf(\"type=%d interp=%d\\n\",et,it);return 0;}\n",
+   "cflags": [
+    "-fPIE",
+    "-pie"
+   ],
+   "run": true
+  },
+  "expect": "type=3 interp=0",
+  "docs": [
+   {
+    "files": [
+     "doc/target.texi",
+     "doc/zh_CN/target.texi"
+    ],
+    "require": [
+     "ET_DYN"
+    ],
+    "forbid": [
+     "not supported and was ignored \\(executables"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "pie-static-pie-etdyn",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){FILE*f=fopen(\"/proc/self/exe\",\"rb\");unsigned char b[64]={0};if(!f||fread(b,1,64,f)!=64)return 1;int et=b[16]|(b[17]<<8);int pes=b[54]|(b[55]<<8);int phn=b[56]|(b[57]<<8);unsigned long long pho=0;for(int i=7;i>=0;i--)pho=(pho<<8)|b[32+i];int it=0;for(int i=0;i<phn;i++){unsigned int p=0;if(fseek(f,(long)(pho+(unsigned long long)i*(unsigned long long)pes),SEEK_SET)!=0||fread(&p,1,4,f)!=4)break;if(p==3)it=1;}printf(\"type=%d interp=%d\\n\",et,it);return 0;}\n",
+   "cflags": [
+    "-static-pie"
+   ],
+   "run": true
+  },
+  "expect": "type=3 interp=0",
+  "docs": [
+   {
+    "files": [
+     "doc/invoke-link.texi",
+     "doc/zh_CN/invoke-link.texi"
+    ],
+    "require": [
+     "-static-pie"
+    ],
+    "forbid": [
+     "not supported and was ignored \\(executables"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "pie-fpie-nolink-exec",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){FILE*f=fopen(\"/proc/self/exe\",\"rb\");unsigned char b[64]={0};if(!f||fread(b,1,64,f)!=64)return 1;int et=b[16]|(b[17]<<8);int pes=b[54]|(b[55]<<8);int phn=b[56]|(b[57]<<8);unsigned long long pho=0;for(int i=7;i>=0;i--)pho=(pho<<8)|b[32+i];int it=0;for(int i=0;i<phn;i++){unsigned int p=0;if(fseek(f,(long)(pho+(unsigned long long)i*(unsigned long long)pes),SEEK_SET)!=0||fread(&p,1,4,f)!=4)break;if(p==3)it=1;}printf(\"type=%d interp=%d\\n\",et,it);return 0;}\n",
+   "cflags": [
+    "-fPIE"
+   ],
+   "run": true
+  },
+  "expect": "type=2 interp=0",
+  "docs": [
+   {
+    "files": [
+     "doc/invoke-codegen.texi",
+     "doc/zh_CN/invoke-codegen.texi"
+    ],
+    "require": [
+     "-fPIE"
+    ],
+    "forbid": [
+     "not supported and was ignored \\(executables"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "pie-macros-fpie",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){printf(\"%d %d\\n\",__PIE__,__PIC__);return 0;}\n",
+   "cflags": [
+    "-fPIE"
+   ],
+   "run": true
+  },
+  "expect": "2 2",
+  "docs": [
+   {
+    "files": [
+     "doc/invoke-codegen.texi",
+     "doc/zh_CN/invoke-codegen.texi"
+    ],
+    "require": [
+     "__PIE__"
+    ],
+    "forbid": [
+     "not supported and was ignored \\(executables"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "pie-syntax-only-warn",
+  "probe": {
+   "src": "int x;\n",
+   "cflags": [
+    "-fsyntax-only",
+    "-fpie"
+   ],
+   "run": false
+  },
+  "expect": ".*option '-fpie' is not used in this compilation mode and was ignored.*",
+  "docs": []
+ },
+ {
+  "id": "pie-nopie-undone",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){FILE*f=fopen(\"/proc/self/exe\",\"rb\");unsigned char b[64]={0};if(!f||fread(b,1,64,f)!=64)return 1;printf(\"type=%d\\n\",(int)(b[16]|(b[17]<<8)));return 0;}\n",
+   "cflags": [
+    "-pie",
+    "-no-pie"
+   ],
+   "run": true
+  },
+  "expect": "type=2",
+  "docs": []
+ }
+]

@@ -1,0 +1,458 @@
+@c doc/libc-printf.texi -- DOC-LIBC-PRINTF
+@node Formatted Output
+@section Formatted Output
+@cindex formatted output
+@cindex printf family
+@cindex formatted output functions
+
+The header @code{<stdio.h>} (@file{include/stdio.h}) declares the eight
+formatted-output functions of C23: @code{fprintf}, @code{printf}, @code{snprintf},
+@code{sprintf}, @code{vfprintf}, @code{vprintf}, @code{vsnprintf} and
+@code{vsprintf}.  All eight are implemented: the stream front ends live in
+@file{libc/src/printf/stream.c} and the buffer front ends in
+@file{libc/src/printf/buf.c}.  They share a single conversion engine,
+@code{__c23_vformat}, declared in @file{libc/src/internal/stdio_impl.h} and
+implemented in @file{libc/src/printf/core.c}; the wide-character functions of
+@code{<wchar.h>} run on the same engine
+(@pxref{Wide Character and Unicode Utilities}).
+
+Only the @samp{C} locale exists (@pxref{Library Organization}); in particular
+@code{%s} and @code{%c} are byte conversions, while @code{%ls} and @code{%lc}
+convert UTF-32 to UTF-8.  Stream output goes through the buffered-write entry
+point of the stdio module, so all buffering and flushing is owned by stdio
+(@pxref{Streams and Files}).
+
+@menu
+* printf Family Functions::                   The eight functions and their return values.
+* printf Conversion Specifications::          Syntax of a conversion specification.
+* printf Flag Characters::                    The @code{-}, @code{+}, space, @code{#} and @code{0} flags.
+* printf Field Width and Precision::          Minimum field width and precision.
+* printf Length Modifiers::                   @code{hh} through @code{L}, and the C23 @code{wN} forms.
+* printf Integer Conversions::                @code{d i u o x X b B}.
+* printf Character and String Conversions::   @code{c s lc ls}.
+* printf Pointer and Count Conversions::      @code{p n}.
+* printf Decimal Floating Conversions::       @code{f F e E g G}.
+* printf Hexadecimal Floating Conversions::   @code{a A}.
+* printf Decimal Floating Type Conversions::  @code{H D DD} modifiers for the decimal types.
+@end menu
+
+@node printf Family Functions
+@subsection printf Family Functions
+@cindex fprintf
+@cindex printf
+@cindex snprintf
+@cindex sprintf
+@cindex vfprintf
+@cindex vprintf
+@cindex vsnprintf
+@cindex vsprintf
+
+All eight functions are declared in @code{<stdio.h>} (@file{include/stdio.h})
+and defined in @file{libc/src/printf/stream.c} (stream output) and
+@file{libc/src/printf/buf.c} (buffer output):
+
+@table @code
+@item int fprintf(FILE *restrict stream, const char *restrict format, ...)
+Write the output to @var{stream}.
+
+@item int printf(const char *restrict format, ...)
+Equivalent to @code{fprintf(stdout, @var{format}, ...)}.
+
+@item int vfprintf(FILE *restrict stream, const char *restrict format, va_list arg)
+@itemx int vprintf(const char *restrict format, va_list arg)
+The @code{va_list} forms of @code{fprintf} and @code{printf}; the variable
+arguments are taken from @var{arg}.
+
+@item int sprintf(char *restrict s, const char *restrict format, ...)
+Write the output to the buffer @var{s} and terminate it with a NUL.  The caller
+must supply a buffer large enough; the implementation imposes no bound
+(@code{vsprintf} is implemented as @code{vsnprintf} with a size of
+@code{SIZE_MAX}, @file{libc/src/printf/buf.c}).
+
+@item int snprintf(char *restrict s, size_t n, const char *restrict format, ...)
+@itemx int vsnprintf(char *restrict s, size_t n, const char *restrict format, va_list arg)
+Like @code{sprintf}, but at most @var{n}-1 bytes are written, always followed
+by a NUL when @var{n} is greater than zero.  When @var{n} is zero nothing is
+written, not even a NUL, and @var{s} may be a null pointer.
+@end table
+
+The functions return the number of characters transmitted, not counting the
+terminating NUL of the buffer functions, or a negative value on error.  For
+@code{snprintf} and @code{vsnprintf} the return value is the length the output
+would have had without truncation, which is the C23 behavior; this is verified
+by @file{tests/c/libc/printf/t0401_snprintf_ret.c} and
+@file{tests/c/libc/w5_printf/t5701_sn_trunc.c}.  When the total output would
+exceed @code{INT_MAX} characters the functions return @code{-1}; unlike glibc,
+@code{errno} is not set to @code{EOVERFLOW} in this case
+(@file{libc/src/printf/core.c} returns @code{-1} without touching
+@code{errno}).
+
+On an output error the stream functions return @code{-1}; the error flag of the
+stream is set by the stdio layer and can be tested with @code{ferror}
+(@file{libc/src/printf/stream.c} is the front end, the write path is
+@code{__c23_fwrite_bytes} in @file{libc/src/stdio/stdio.c}).  The formatting
+core itself never modifies @code{errno}; after a failed @code{fprintf},
+@code{errno} reflects the underlying write failure as recorded by the stdio
+syscall wrappers (@file{libc/src/errno/errno.c}).
+
+The header also defines the C23 macro @code{_PRINTF_NAN_LEN_MAX} as @code{32}
+(@file{include/stdio.h}), an upper bound on the length of the string a
+floating-point conversion can produce for a NaN.
+
+@node printf Conversion Specifications
+@subsection printf Conversion Specifications
+@cindex conversion specification
+@cindex format string
+
+The format string is copied to the output character by character.  Each
+@code{%} introduces a conversion specification, which consumes zero or more
+arguments and writes the converted result in its place.  A conversion
+specification has the form
+
+@smallexample
+%@var{flags}@var{width}.@var{precision}@var{length}@var{conversion}
+@end smallexample
+
+@noindent
+where @var{flags}, @var{width}, @var{precision} and @var{length} are all
+optional.  @var{flags} is a sequence of the flag characters described in
+@ref{printf Flag Characters}, in any order and with repetitions allowed.
+@var{width} is a field width (@ref{printf Field Width and Precision}),
+@var{precision} is a precision introduced by a dot, and @var{length} is a
+length modifier (@ref{printf Length Modifiers}).  @var{conversion} is one of
+@code{%d}, @code{%i}, @code{%u}, @code{%o}, @code{%x}, @code{%X}, @code{%b},
+@code{%B}, @code{%c}, @code{%s}, @code{%p}, @code{%n}, @code{%a}, @code{%A},
+@code{%e}, @code{%E}, @code{%f}, @code{%F}, @code{%g}, @code{%G}, and
+@code{%%}.
+
+A conversion specification that is not one of the above---for example
+@code{%y}---consumes no argument and is written out as @code{%} followed by
+the conversion character; any flags, width, precision and length modifier
+before it are dropped, so @code{%5.3y} prints @code{%y} and @code{%-10q}
+prints @code{%q}.  Scanning then resumes after the conversion character, so
+the rest of the specification is copied literally: @code{%w8hh?} prints
+@code{%hh?} (the @code{w8} length modifier is dropped, @code{h} is taken as
+the conversion character, and @code{h?} is copied as ordinary text).  A lone
+@code{%} at the very end of the format string is dropped.  These behaviors
+are implementation-specific; standard C leaves such format strings
+undefined.
+
+@node printf Flag Characters
+@subsection printf Flag Characters
+@cindex flags, printf
+@cindex zero padding
+@cindex left justification
+
+The characters @code{-}, @code{+}, space, @code{#} and @code{0} may appear in
+any order and may be repeated; repetition has no effect.  The flags have the
+following meaning:
+
+@table @asis
+@item @code{-}
+Left-justify the conversion within the given field width.  The default is
+right-justification.  For @code{%n} the flag has no effect.
+
+@item @code{+}
+For signed conversions (@code{d}, @code{i} and the floating conversions),
+prefix the result with @code{+} when the value is nonnegative.  It is ignored
+by the unsigned conversions.
+
+@item @code{space}
+For signed conversions, prefix the result with a space when the value is
+nonnegative.  If both @code{+} and space are given, @code{+} wins.  Negative
+values always get a leading @code{-}.
+
+@item @code{#}
+For @code{o}, increase the precision so that the result starts with a zero
+digit.  For @code{x} and @code{X}, prefix a nonzero result with @code{0x} or
+@code{0X}.  For @code{b} and @code{B}, prefix a nonzero result with @code{0b}
+or @code{0B}.  For the floating conversions, force a decimal point
+(@code{f}, @code{e}) or keep trailing zeros (@code{g}); for @code{a} it keeps
+the point, though trailing zero nibbles are still stripped.  For zero values of @code{x},
+@code{X}, @code{b} and @code{B} no prefix is written.
+
+@item @code{0}
+Pad with zeros instead of spaces, after any sign or prefix.  It is ignored
+when @code{-} is given, and for the integer conversions also when a precision
+is given.  For the floating conversions it applies even when a precision is
+given; for @code{a} the @code{0x} prefix is written before the padding.
+@end table
+
+@node printf Field Width and Precision
+@subsection printf Field Width and Precision
+@cindex field width
+@cindex precision
+
+The @dfn{field width} is a nonzero decimal integer, or @code{*}.  The
+conversion is padded with spaces (or with zeros when the @code{0} flag is
+given) to at least that many characters.  A width of @code{*} takes an
+@code{int} argument; a negative value means left-justification with the
+absolute value as the width.
+
+The @dfn{precision} is a dot followed by an optional decimal integer, or a dot
+followed by @code{*}.  A bare dot means a precision of zero.  A @code{*}
+takes an @code{int} argument; a negative value is treated as if the precision
+were omitted.  The meaning of the precision depends on the conversion:
+
+@table @asis
+@item @code{d i u o x X b B}
+Minimum number of digits; the value is padded with leading zeros.  A zero
+value with a zero precision produces no characters (a sign requested with
+@code{+} or space is still written).
+
+@item @code{s}
+Maximum number of bytes written; the string is truncated without a NUL.
+
+@item @code{a A e E f F g G}
+Number of digits after the decimal point for @code{f} and @code{e}; number of
+significant digits for @code{g}; number of fraction nibbles for @code{a}.
+The default precision is 6 for @code{f}, @code{e} and @code{g}; for @code{a}
+the default is the full exact representation.
+@end table
+
+@node printf Length Modifiers
+@subsection printf Length Modifiers
+@cindex length modifiers
+
+The length modifier selects the argument type.  The modifiers @code{hh}, @code{h},
+@code{l}, @code{ll}, @code{j}, @code{z}, @code{t} and @code{L} are standard C;
+@code{w8}, @code{w16}, @code{w32}, @code{w64}, @code{wf8}, @code{wf16},
+@code{wf32} and @code{wf64} are the C23 additions.  The implementation reads
+the argument as follows (@file{libc/src/printf/core.c}):
+
+@multitable @columnfractions .18 .82
+@item @code{(none)} @tab @code{int} for @code{d i c n}; @code{unsigned int} for
+@code{u o x X b B}; @code{double} for @code{a A e E f F g G}; @code{char *} for
+@code{s}; @code{void *} for @code{p}.
+@item @code{hh} @tab @code{signed char} / @code{unsigned char}, promoted through
+@code{int} in the argument list.
+@item @code{h} @tab @code{short} / @code{unsigned short}, promoted through
+@code{int}.
+@item @code{l} @tab @code{long} / @code{unsigned long}; @code{wint_t} for
+@code{lc}; @code{wchar_t *} for @code{ls}.
+@item @code{ll} @tab @code{long long} / @code{unsigned long long}.
+@item @code{j} @tab @code{intmax_t} / @code{uintmax_t}.
+@item @code{z} @tab @code{size_t} / @code{size_t}.
+@item @code{t} @tab @code{ptrdiff_t} / @code{ptrdiff_t}.
+@item @code{w8} @tab @code{int8_t} / @code{uint8_t}, promoted through
+@code{int} / @code{unsigned int}.
+@item @code{w16} @tab @code{int16_t} / @code{uint16_t}, promoted through
+@code{int} / @code{unsigned int}.
+@item @code{w32} @tab @code{int32_t} / @code{uint32_t}, promoted through
+@code{int} / @code{unsigned int}.
+@item @code{w64} @tab @code{int64_t} / @code{uint64_t}.
+@item @code{wf8} @tab @code{int_fast8_t} / @code{uint_fast8_t}; on this target
+they are @code{signed char} / @code{unsigned char} and promote to
+@code{int} / @code{unsigned int}.
+@item @code{wf16} @tab @code{int_fast16_t} / @code{uint_fast16_t}; on this
+target they are 64 bits wide and are read as @code{long} /
+@code{unsigned long}.
+@item @code{wf32} @tab @code{int_fast32_t} / @code{uint_fast32_t}; read as
+@code{long} / @code{unsigned long} on this target.
+@item @code{wf64} @tab @code{int_fast64_t} / @code{uint_fast64_t}.
+@item @code{L} @tab @code{long double} for @code{a A e E f F g G}.
+@item @code{H} @tab @code{_Decimal32} for @code{a A e E f F g G}.
+@item @code{D} @tab @code{_Decimal64} for @code{a A e E f F g G}.
+@item @code{DD} @tab @code{_Decimal128} for @code{a A e E f F g G}.
+@end multitable
+
+The @code{wN} modifiers take an argument of exactly @var{N} bits
+(@code{int@var{N}_t} / @code{uint@var{N}_t}); the @code{wfN} modifiers take
+the corresponding @dfn{fastest} type.  The implementation reads
+@code{wf16} and @code{wf32} as @code{long} when the type is 64 bits wide and
+as @code{int} otherwise, so the behavior follows the header
+@code{<stdint.h>} of the target (@file{include/stdint.h}).
+
+@node printf Integer Conversions
+@subsection printf Integer Conversions
+@cindex integer conversions, printf
+@cindex binary output, printf
+
+@table @code
+@item %d, %i
+The signed argument is written in decimal.  The precision gives the minimum
+number of digits; a zero value with a zero precision produces no characters.
+With the @code{0} flag and no precision the field is zero-padded after the
+sign.
+
+@item %u
+The unsigned argument is written in decimal.
+
+@item %o
+The unsigned argument is written in octal.  With @code{#} the result always
+starts with a zero digit; for a zero value with a precision below one the
+precision is raised to one.
+
+@item %x, %X
+The unsigned argument is written in hexadecimal, lowercase for @code{%x} and
+uppercase for @code{%X}.  With @code{#} a nonzero value is prefixed with
+@code{0x} or @code{0X}.
+
+@item %b, %B
+The unsigned argument is written in binary, the C23 base-2 conversion.
+Digits are @code{0} and @code{1}; with @code{#} a nonzero value is prefixed
+with @code{0b} or @code{0B}.  All integer length modifiers apply, including
+the C23 @code{w8} through @code{w64} forms
+(@file{tests/c/libc/printf/t0301_bB.c},
+@file{tests/c/libc/w5_printf/t5401_bB.c}).
+@end table
+
+@node printf Character and String Conversions
+@subsection printf Character and String Conversions
+@cindex string conversions, printf
+@cindex UTF-8 output, printf
+
+@table @code
+@item %c
+The @code{int} argument is converted to @code{unsigned char} and written as
+one byte.
+
+@item %lc
+The @code{wint_t} argument is converted from UTF-32 to UTF-8 and written as
+one to four bytes; a value of 0x110000 or above, which has no UTF-8
+encoding, is written as a single @code{?}.  A UTF-16 surrogate value in
+@code{[0xD800, 0xDFFF]} has no UTF-8 encoding either; it is encoded
+leniently as its three-byte sequence (for example @code{0xD800} produces
+the bytes @code{ED A0 80}).
+
+@item %s
+Bytes from the NUL-terminated string are written up to (but not including)
+its NUL.  A null pointer is written as @code{(null)}.  The precision limits
+the number of bytes.
+
+@item %ls
+The wide string (@code{wchar_t *}, UTF-32) is converted to UTF-8 and written;
+a null pointer is written as @code{(null)}.  The precision limits the number
+of output bytes; whole characters are emitted while the cumulative byte count
+fits.
+@end table
+
+@node printf Pointer and Count Conversions
+@subsection printf Pointer and Count Conversions
+@cindex pointer conversion, printf
+
+@table @code
+@item %p
+A null pointer is written as @code{(nil)}; any other pointer is written as
+@code{0x} followed by the lowercase hexadecimal value of the address, with no
+leading zeros.  Only the field width and the @code{-} flag are honored;
+precision and the @code{0} flag are ignored.
+
+@item %n
+The number of characters written so far is stored into the argument, which
+must be a pointer.  The length modifier selects the pointee type: @code{int}
+by default, @code{signed char} with @code{hh}, @code{short} with @code{h},
+@code{long} with @code{l}, @code{long long} with @code{ll},
+@code{intmax_t} with @code{j}, @code{size_t} with @code{z} and
+@code{ptrdiff_t} with @code{t}.
+@end table
+
+@node printf Decimal Floating Conversions
+@subsection printf Decimal Floating Conversions
+@cindex floating-point output, printf
+@cindex exact decimal output
+
+The conversions @code{%f}, @code{%F}, @code{%e}, @code{%E}, @code{%g} and
+@code{%G} take a @code{double} argument, or a @code{long double} argument when
+the @code{L} modifier is given.  The decimal expansions are exact: the binary
+value is decomposed into a significand times a power of two and expanded into
+its full decimal digit string with arbitrary-precision arithmetic
+(@file{libc/src/printf/core.c}), then rounded half-to-even at the requested
+digit.  The results match glibc for every input, including subnormals, values
+near @code{1e300} and @code{long double}; the expected outputs in
+@file{tests/c/libc/printf/} and @file{tests/c/libc/w5_printf/} were verified
+against glibc.
+
+@itemize @bullet
+@item
+@code{%f} and @code{%F} write the value in fixed notation with the given
+number of digits after the point (default 6).  Large values are written in
+full: @code{%f} of @code{1e300} produces the complete 308-digit expansion,
+and @code{%.60f} produces 60 exact fraction digits.  A precision above 16000
+is clamped to 16000.
+
+@item
+@code{%e} and @code{%E} write one digit before the point, the given number of
+digits after it (default 6), and an exponent of the form @code{e+XX}
+with at least two digits; three digits are used when the exponent needs them
+(@code{e+300}).
+
+@item
+@code{%g} and @code{%G} use the given number of significant digits (default 6;
+a precision of 0 is treated as 1).  Scientific style is used when the decimal
+exponent is below -4 or not smaller than the precision, with
+@code{precision}-1 digits after the point; otherwise fixed style is used with
+@code{precision}-1-exponent digits after the point.  Trailing zeros are
+stripped unless @code{#} is given, which also forces the decimal point.
+@end itemize
+
+Infinities and NaNs are written as @code{inf} and @code{nan} by the lowercase
+conversions and as @code{INF} and @code{NAN} by the uppercase conversions;
+the sign is written for negative values, and @code{+} or a space is written
+for nonnegative values when the corresponding flag is given.  The precision
+is ignored for these values.  Negative zero keeps its sign
+(@code{-0.000000}, @code{-0x0p+0}).
+
+@node printf Hexadecimal Floating Conversions
+@subsection printf Hexadecimal Floating Conversions
+@cindex hexadecimal floating output
+
+The conversions @code{%a} and @code{%A} write the exact hexadecimal
+representation of the value in the form @code{0x1.8p+3}.  For
+@code{double} the leading digit is 1 for normal values and 0 for subnormal
+values (for example @code{0x0.0000000000001p-1022} for the smallest positive
+subnormal); the fraction has at most 13 nibbles and trailing zero nibbles are
+stripped unless a precision is given.  For @code{long double}
+(x87 80-bit) the leading digit carries the top nibble of the 64-bit
+significand, the fraction has at most 15 nibbles, and the exponent is
+@code{p+}@var{e} with @var{e} derived from the biased exponent field
+(@code{0xcp-3} for @code{1.5L}, @code{0xc.ccccccccccccccdp-7} for
+@code{0.1L}).
+
+A precision gives the number of fraction nibbles, rounded half-to-even; it is
+clamped to 24.  A zero precision omits the point unless @code{#} is given.
+The exponent is written without zero
+padding (@code{p-4}, @code{p+16}, @code{p+996}).  Zero is written as
+@code{0x0p+0}, with a sign for negative zero.
+
+@node printf Decimal Floating Type Conversions
+@subsection printf Decimal Floating Type Conversions
+@cindex decimal floating-point output, printf
+@cindex @code{_Decimal64} output
+
+The length modifiers @code{H}, @code{D} and @code{DD} select the decimal
+floating types: @code{H} consumes a @code{_Decimal32} argument, @code{D} a
+@code{_Decimal64} argument and @code{DD} a @code{_Decimal128} argument
+(@pxref{Decimal Floating Library}).  They combine with the conversions
+@code{e E f F g G a A}, as in @code{%Df}, @code{%He} or @code{%DDg}.
+Decimal arguments undergo no default argument promotion, so the modifier
+must match the argument type exactly; @option{-Wformat} diagnoses a
+mismatch at compile time (@pxref{Format Diagnostics}).
+
+The conversions follow the IEEE 754 decimal-to-scientific-string rules
+with the quantum of the value preserved where the conversion allows it:
+
+@itemize @bullet
+@item
+@code{%f} and @code{%F} with no precision render the value with its own
+quantum: @code{printf("%Df", 1.50DD)} prints @samp{1.50} and
+@code{printf("%Df", 0.00DD)} prints @samp{0.00}.  With a precision the
+value is rounded to that many digits after the point using the current
+decimal rounding mode (@pxref{Decimal Rounding Mode}).
+@item
+@code{%e} and @code{%E} with no precision print all significant digits of
+the quantum; with a precision they round to that many digits after the
+point.
+@item
+@code{%g} and @code{%G} with no precision use a default precision of 6
+and switch to scientific style when the exponent is below @minus{}4 or at
+least the precision, stripping trailing zeros unless @code{#} is given
+(@code{printf("%Dg", 1234567.5DD)} prints @samp{1.23457e+06} and
+@code{printf("%Dg", 0.000123DD)} prints @samp{0.000123}).
+@item
+@code{%a} and @code{%A} render the value in the scientific form
+prescribed by IEEE 754 for decimal-to-scientific-string conversion.
+@end itemize
+
+Infinities and NaNs are written as @samp{inf} and @samp{nan} (uppercase
+for the uppercase conversions), as for the binary conversions.

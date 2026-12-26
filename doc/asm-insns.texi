@@ -1,0 +1,661 @@
+@c doc/asm-insns.texi -- DOC-ASM-INSN
+@node Assembler Instruction Set
+@section Assembler Instruction Set
+
+This chapter documents every instruction mnemonic that the c23cc
+assembler accepts, together with the operand forms and size suffixes
+each mnemonic allows.  The instruction set is deliberately small: it
+covers exactly the instructions that the compiler's own code
+generators emit (@pxref{The Assembler}) plus a margin of
+hand-assembly convenience, and nothing more.  The set of accepted
+mnemonics is defined by the parser in @file{C23/Asm/Parse.lean}; the
+instruction datatypes it constructs are declared in
+@file{C23/Core/X86.lean}; and the byte encodings are produced by the
+integer encoder in @file{C23/Asm/EncodeInt.lean} and the SSE and x87
+encoder in @file{C23/Asm/EncodeSSE.lean}.
+
+The assembler uses AT&T syntax: the source operand is written first
+and the destination second, memory operands are written
+@code{displacement(base, index, scale)}, and register names carry a
+leading @code{%}.  Most integer mnemonics accept a size suffix
+@code{b} (8-bit), @code{w} (16-bit), @code{l} (32-bit) or @code{q}
+(64-bit); a bare mnemonic without a suffix defaults to 64-bit
+operation.  A line the parser cannot map to an instruction is
+rejected with the diagnostic @code{error: invalid assembly}
+(@pxref{Assembler Input Syntax}).
+
+@menu
+* Instruction Operand Syntax::
+* Integer Data Movement Instructions::
+* Integer Arithmetic Instructions::
+* Shift and Rotate Instructions::
+* Multiply and Divide Instructions::
+* Control Transfer Instructions::
+* Conditional Set and Move Instructions::
+* Exchange and Bit Instructions::
+* Integer Floating-Point Conversion Instructions::
+* Scalar SSE Instructions::
+* x87 Floating-Point Instructions::
+* Assembler Encoding Verification Against GNU as::
+* Unsupported Assembler Instructions::
+@end menu
+
+@node Instruction Operand Syntax
+@subsection Instruction Operand Syntax
+
+@cindex assembler operands
+@cindex register names
+@cindex memory operands
+@cindex immediates
+
+An instruction operand is one of the following.
+
+@table @asis
+@item Registers
+The parser's register table (@code{regByName} in
+@file{C23/Asm/Parse.lean}) accepts the 64-bit registers
+@code{%rax}@dots{}@code{%r15}, the 32-bit registers
+@code{%eax}@dots{}@code{%r15d}, the 16-bit registers
+@code{%ax}@dots{}@code{%r15w}, and the 8-bit registers
+@code{%al}, @code{%bl}, @code{%cl}, @code{%dl},
+@code{%sil}, @code{%dil}, @code{%bpl}, @code{%spl} and
+@code{%r8b}@dots{}@code{%r15b}, as well as the high-byte registers
+@code{%ah}, @code{%ch}, @code{%dh} and @code{%bh}.  The high-byte
+registers are encoded without a REX prefix (register numbers 4--7 in
+the byte-register slot), so they can only appear in instructions whose
+encoding has no REX requirement; for new code the low-byte registers
+@code{%dil}, @code{%sil}, @code{%bpl} or @code{%spl}, which the encoder
+places behind a REX prefix, are the more general choice
+(@file{C23/Asm/EncodeInt.lean}).  The XMM registers
+@code{%xmm0}@dots{}@code{%xmm15} are accepted; there is no YMM or ZMM
+support, and XMM numbers above 15 are rejected.  The stack-pointer
+register @code{%rsp} may be a base register but never an index
+register.
+
+@item Memory operands
+@code{displacement(base, index, scale)} with a scale of 1, 2, 4 or 8,
+any component of which may be omitted, as well as the absolute forms
+@code{symbol}, @code{symbol+displacement} and
+@code{symbol-displacement}.  A base of @code{%rip} selects
+RIP-relative addressing and requires a symbol displacement, as in
+@code{sym(%rip)}.  Displacements are decimal integers, optionally
+signed.
+
+@item Immediates
+Integer constants, optionally signed, written with a leading @code{$}:
+decimal (@code{$10}) or hexadecimal with a @code{0x} prefix
+(@code{$0x10}, @code{$-0x10}).  A leading zero digit does not select
+octal, so @code{$010} is the decimal value 10.  Character and symbol
+immediates are not accepted.
+@end table
+
+@node Integer Data Movement Instructions
+@subsection Integer Data Movement Instructions
+
+@cindex @code{mov}
+@cindex @code{movabs}
+@cindex @code{movzx}
+@cindex @code{movsx}
+@cindex @code{lea}
+@cindex @code{push}
+@cindex @code{pop}
+
+@table @code
+@item mov
+@itemx movb
+@itemx movw
+@itemx movl
+@itemx movq
+Copies the source operand to the destination.  Accepted forms:
+register to register, memory to register, register to memory,
+immediate to register and immediate to memory.  An immediate to a
+64-bit register is encoded with the sign-extended immediate form
+(opcode C7) when the constant fits in 32 bits, and with the
+@code{movabs} form (opcode B8 + register) otherwise
+(@file{C23/Asm/EncodeInt.lean}).
+
+@item movabs
+@itemx movabsq
+Loads a full 64-bit immediate into a 64-bit register.  The only
+accepted form is @code{movabsq $imm64, %reg64}.
+
+@item movzbw
+@itemx movzbl
+@itemx movzbq
+@itemx movzwb
+@itemx movzwl
+@itemx movzwq
+@itemx movzlb
+@itemx movzlw
+@itemx movzlq
+Zero-extends the byte or word source (register or memory) into the
+destination register.  The two letters after @code{movz} give the
+source and destination widths.  The destination must be a register.
+Note that the canonical way to zero-extend a 32-bit value to 64 bits
+is a plain 32-bit @code{movl}, which leaves the upper 32 bits zero;
+@code{movzlq} is accepted for symmetry with @code{movslq}.
+
+@item movsbw
+@itemx movsbl
+@itemx movsbq
+@itemx movswb
+@itemx movswl
+@itemx movswq
+@itemx movslb
+@itemx movslw
+@itemx movslq
+Sign-extends the byte or word source (register or memory) into the
+destination register, with the same source/destination width spelling
+as @code{movz}.
+
+@item lea
+@itemx leab
+@itemx leaw
+@itemx leal
+@itemx leaq
+Computes the effective address of the memory operand and places it in
+the destination register.  The source must be a memory operand and
+the destination a register.
+
+@item push
+@itemx pop
+Pushes the source operand onto the stack, or pops the top of the
+stack into the destination operand.  The operand may be a register or
+a memory operand; @code{push} also accepts an immediate.  The size
+suffix is accepted but does not change
+the encoding: in 64-bit mode every @code{push}/@code{pop} form
+operates on the full stack width.
+@end table
+
+@cindex @code{rep movsb}
+@cindex @code{rep stosb}
+The two string operations @code{rep movsb} and @code{rep stosb} take no
+operands: @code{rep movsb} copies @code{%rcx} bytes from
+@code{(%rsi)} to @code{(%rdi)} and @code{rep stosb} fills @code{%rcx}
+bytes at @code{(%rdi)} with @code{%al}, updating @code{%rsi},
+@code{%rdi} and @code{%rcx} as usual.  Both are encoded with the
+@code{F3} prefix.
+
+@node Integer Arithmetic Instructions
+@subsection Integer Arithmetic Instructions
+
+@cindex @code{add}
+@cindex @code{sub}
+@cindex @code{and}
+@cindex @code{or}
+@cindex @code{xor}
+@cindex @code{cmp}
+@cindex @code{test}
+@cindex @code{inc}
+@cindex @code{dec}
+@cindex @code{neg}
+@cindex @code{not}
+
+The eight two-operand arithmetic and logic instructions
+@code{add}, @code{or}, @code{adc}, @code{sbb}, @code{and}, @code{sub},
+@code{xor} and @code{cmp} all accept the same operand forms, each with
+the suffixes @code{b}, @code{w}, @code{l}, @code{q} or none (64-bit):
+register to register, memory to register, register to memory,
+immediate to register and immediate to memory.  The encoder selects
+the compact immediate form (opcode 83, sign-extended 8-bit
+immediate) whenever the constant fits in eight bits, the
+accumulator short form (opcode 04/05 family) when the destination is
+@code{%al}/@code{%ax}/@code{%eax}/@code{%rax}, and the general
+immediate form (opcode 80/81) otherwise.
+
+@code{test} accepts register-to-register, register-to-memory,
+immediate-to-register and immediate-to-memory forms with the same
+suffixes.  The reversed form with the memory operand first
+(@code{testq (%rsp), %rax}) is not supported; the register must come
+first (@code{testq %rax, (%rsp)}).
+
+The unary instructions @code{inc}, @code{dec}, @code{not} and
+@code{neg} take a single register or memory operand, with the
+suffixes @code{b}, @code{w}, @code{l}, @code{q} or none (64-bit).
+
+@node Shift and Rotate Instructions
+@subsection Shift and Rotate Instructions
+
+@cindex @code{shl}
+@cindex @code{shr}
+@cindex @code{sal}
+@cindex @code{sar}
+@cindex @code{rol}
+@cindex @code{ror}
+
+The shift and rotate group @code{rol}, @code{ror}, @code{shl},
+@code{shr}, @code{sal} and @code{sar} is
+written in AT&T two-operand form with the count first and the
+destination second:
+
+@smallexample
+shlq $3, %rax          @r{immediate count}
+shrq %cl, %rax         @r{count in @code{%cl}}
+sarb $1, (%rdi)        @r{memory destination}
+@end smallexample
+
+The destination may be a register or a memory operand, the count must
+be either an immediate or @code{%cl}, and the suffixes @code{b},
+@code{w}, @code{l}, @code{q} or none (64-bit) are accepted.
+@code{sal} is accepted as a spelling of @code{shl}.  The one-operand
+form (@code{shlq %rax}) is not accepted.  An immediate count of 1
+uses the short opcode form (D0/D1) rather than the C0/C1 form with an
+immediate byte.
+
+@node Multiply and Divide Instructions
+@subsection Multiply and Divide Instructions
+
+@cindex @code{mul}
+@cindex @code{imul}
+@cindex @code{div}
+@cindex @code{idiv}
+@cindex @code{cqo}
+@cindex @code{cdq}
+
+@code{mul}, @code{imul}, @code{div} and @code{idiv} in their
+one-operand form take a single register or memory operand with the
+suffixes @code{b}, @code{w}, @code{l}, @code{q} or none (64-bit);
+the other operand is implied (@code{%al}/@code{%rax} and
+@code{%rdx:%rax}).
+
+@code{imul} additionally accepts the two-operand form
+@code{imul src, dst} (register destination, register or memory
+source) and the three-operand form @code{imul imm, src, dst}
+(immediate source, register or memory source, register destination).
+A two-operand form with an immediate source, @code{imul $imm, %reg},
+is accepted as shorthand for @code{imul $imm, %reg, %reg}.  The
+three-operand immediate is encoded with the 8-bit form (opcode
+6B) when it fits in a signed byte and with the 32-bit form (opcode
+69) otherwise.
+
+The sign-extension helpers @code{cqo} (also spelled @code{cqto}),
+@code{cdq} (also spelled @code{cltd}) and @code{cwtd} take no
+operands and prepare @code{%rdx:%rax} for a following divide.
+@code{cdqe} (also spelled @code{cltq}) likewise takes no operands and
+sign-extends @code{%eax} into @code{%rax}.
+
+@node Control Transfer Instructions
+@subsection Control Transfer Instructions
+
+@cindex @code{jmp}
+@cindex @code{call}
+@cindex @code{ret}
+@cindex @code{leave}
+@cindex @code{syscall}
+@cindex branch relaxation
+
+@table @code
+@item jmp
+Unconditional jump.  The operand is a label, or an indirect target
+written with a leading @code{*}: @code{*%reg} or a memory operand
+such as @code{*table(,%rax,8)}.
+
+@item j@var{cc}
+Conditional jumps on the sixteen x86 conditions and their standard
+aliases: @code{e}/@code{z}, @code{ne}/@code{nz}, @code{b}/@code{c}/
+@code{nae}, @code{ae}/@code{nb}/@code{nc}, @code{be}/@code{na},
+@code{a}/@code{nbe}, @code{s}, @code{ns}, @code{p}/@code{pe},
+@code{np}/@code{po}, @code{o}, @code{no}, @code{l}/@code{nge},
+@code{ge}/@code{nl}, @code{le}/@code{ng} and
+@code{g}/@code{nle}.  The operand must be a label; indirect
+conditional jumps are not supported.
+
+@item call
+Calls a label or an indirect target written with @code{*}, like
+@code{jmp}.
+
+@item ret
+Returns from the current function.  No operand form is accepted.
+
+@item leave
+Releases the current stack frame.  No operand form is accepted.
+
+@item syscall
+Issues a Linux system call.  No operand form is accepted.
+
+@item nop
+@itemx ud2
+@itemx hlt
+@itemx int3
+@itemx mfence
+@itemx lfence
+@itemx sfence
+@itemx pause
+@itemx cpuid
+@itemx rdtsc
+No-operand instructions.  Encodings: @code{nop} is @code{90},
+@code{ud2} is @code{0F 0B}, @code{hlt} is @code{F4}, @code{int3} is
+@code{CC}, the three fences are @code{0F AE} with @code{F8}/@code{E8}/
+@code{F0} for @code{sfence}/@code{lfence}/@code{mfence},
+@code{pause} is @code{F3 90}, @code{cpuid} is @code{0F A2} and
+@code{rdtsc} is @code{0F 31}.
+@end table
+
+Numeric local labels in the style of GNU as are supported for branch
+targets: a definition such as @code{1:} may be referenced as
+@code{1f} (forward) or @code{1b} (backward).
+
+A @code{j@var{cc}} or @code{jmp} target may carry a @code{@@PLT}
+suffix; it is stripped from the symbol name and selects the PLT32
+relocation for @code{jmp} as well (@code{call} always carries one).
+
+Branches are initially encoded with the long rel32 form.  After the
+sizes of all fragments are known, the assembler rewrites jumps and
+conditional jumps whose target is a local label in the same section
+and within rel8 range to the short forms (opcode EB, or 70 + condition
+code), iterating to a fixed point (@file{C23/Asm/Assemble.lean}).
+Branches to undefined or external symbols keep the rel32 form and
+carry a PC32 relocation; @code{call} carries a PLT32 relocation so
+that the linker can route it through the PLT
+(@pxref{Assembler Output Format}).
+
+@node Conditional Set and Move Instructions
+@subsection Conditional Set and Move Instructions
+
+@cindex @code{setcc}
+@cindex @code{cmovcc}
+
+@code{set}@var{cc} stores the condition (the same sixteen conditions
+and aliases as @code{j}@var{cc}) as 0 or 1 into its operand, which
+should be a byte register or a byte memory operand; wider register
+names such as @code{%eax} are also accepted and encoded as their
+low-byte equivalents.  The mnemonic takes
+no size suffix.  When the operand is one of @code{%spl}, @code{%bpl},
+@code{%sil} or @code{%dil}, the encoder forces a REX prefix.
+
+@code{cmov}@var{cc} conditionally moves the source (register or
+memory) into the destination register.  It takes no size suffix: the
+operation width is taken from the destination register name, and
+defaults to 64-bit.  The destination must be a register.
+
+@node Exchange and Bit Instructions
+@subsection Exchange, Compare-Exchange and Bit Instructions
+
+@code{bsf} and @code{bsr} find the lowest (bsf) or highest (bsr) set
+bit of the source (register or memory) and store its index in the
+destination register.  @code{popcnt} counts set bits in the source.
+All three take a register destination and a register or memory source.
+@code{bswap} reverses the bytes of its 16-, 32- or 64-bit register
+operand; there is no 8-bit form.
+
+Any of @code{xadd}, @code{cmpxchg} and the read-modify-write
+arithmetic instructions may be prefixed with @code{lock}, written as a
+separate mnemonic (@code{lock addq $1, (%rsp)}), which adds the
+@code{F0} prefix to the encoding.
+
+@cindex @code{xchg}
+@cindex @code{xadd}
+@cindex @code{cmpxchg}
+@cindex @code{bsf}
+@cindex @code{bsr}
+@cindex @code{popcnt}
+@cindex @code{bswap}
+@cindex @code{lock}
+
+@node Integer Floating-Point Conversion Instructions
+@subsection Integer Floating-Point Conversion Instructions
+
+@cindex @code{cvtsi2ss}
+@cindex @code{cvtsi2sd}
+@cindex @code{cvttss2si}
+@cindex @code{cvttsd2si}
+
+The conversion instructions move values between the integer registers
+and the XMM scalar single- and double-precision registers.  The four
+mnemonics are @code{cvtsi2ss}, @code{cvtsi2sd}, @code{cvttss2si} and
+@code{cvttsd2si}; an optional size suffix (@code{l} for 32-bit,
+@code{q} for 64-bit) may be appended to any of them
+(@code{cvtsi2ssl}, @code{cvtsi2sdq}, @dots{}).
+
+@code{cvtsi2ss} and @code{cvtsi2sd} convert a signed integer (register
+or memory) to a scalar float or double in an XMM register.  The
+integer operand width is taken from the size suffix when one is
+present, or from the integer operand's register name otherwise (a
+64-bit register name selects the 64-bit form).
+
+@code{cvttsd2si} and @code{cvttss2si} truncate a scalar double or
+float in an XMM register (or memory) to a signed integer in a
+register.  The integer destination width again comes from the size
+suffix or the destination register name.
+
+@node Scalar SSE Instructions
+@subsection Scalar SSE Instructions
+
+@cindex @code{movss}
+@cindex @code{movsd}
+@cindex @code{movaps}
+@cindex @code{movapd}
+@cindex @code{movd}
+@cindex @code{addss}
+@cindex @code{ucomisd}
+@cindex @code{pxor}
+
+The supported SSE subset is scalar-only.  All arithmetic mnemonics
+take an XMM destination and an XMM or memory source.
+
+@table @code
+@item movss
+@itemx movsd
+Load a scalar single (@code{movss}, F3 prefix) or double
+(@code{movsd}, F2 prefix) from memory or an XMM register into an XMM
+register, or store an XMM register to memory.
+
+@item movaps
+@itemx movapd
+Load or store a full aligned XMM register (single or double form).
+
+@item movd
+@itemx movq
+Move a 32-bit (@code{movd}) or 64-bit (@code{movq}) value between an
+XMM register and a general register or memory.  The encoding depends
+on the direction: general-register or memory to XMM uses opcode 6E
+(with REX.W for @code{movq} to a 64-bit register), XMM to a general
+register uses opcode 7E, XMM to memory uses opcode D6 for
+@code{movq}, and XMM to XMM or a 64-bit memory load uses the F3-prefixed
+form of opcode 7E.
+
+@item addss
+@itemx addsd
+@itemx subss
+@itemx subsd
+@itemx mulss
+@itemx mulsd
+@itemx divss
+@itemx divsd
+Scalar add, subtract, multiply and divide in single (@code{ss}) and
+double (@code{sd}) precision.
+
+@item sqrtss
+@itemx sqrtsd
+@itemx minss
+@itemx minsd
+@itemx maxss
+@itemx maxsd
+Scalar square root, minimum and maximum.
+
+@item andps
+@itemx andpd
+@itemx andnps
+@itemx andnpd
+@itemx orps
+@itemx orpd
+@itemx xorps
+@itemx xorpd
+@itemx pxor
+Bitwise and, and-not, or and exclusive-or on XMM registers, in single
+(@code{ps}), double (@code{pd}) and integer (@code{pxor}) forms.
+
+@item ucomiss
+@itemx ucomisd
+@itemx comiss
+@itemx comisd
+Compare XMM scalars and set the integer flags; the unordered
+(@code{ucomis}) forms are the ones usable for all comparisons.
+
+@item cvtss2sd
+@itemx cvtsd2ss
+Convert a scalar single to double or a scalar double to single.
+@end table
+
+Packed moves such as @code{movups} and @code{movupd} are not
+supported; use @code{movaps}/@code{movapd}.
+
+@node x87 Floating-Point Instructions
+@subsection x87 Floating-Point Instructions
+
+@cindex @code{fld}
+@cindex @code{fstp}
+@cindex @code{fild}
+@cindex @code{fistp}
+@cindex @code{fxch}
+
+The x87 subset exists so that the compiler can implement long double
+(@code{long double} is the 80-bit x87 format on this target) and the
+remaining floating-point operations the SSE set does not cover.  Like
+every other memory-operand instruction, the x87 memory forms accept
+@code{%r8}@dots{}@code{%r15} as base or index registers; the encoder
+emits a REX prefix with the appropriate @code{REX.X}/@code{REX.B} bits
+when one is required.
+
+@table @code
+@item flds
+@itemx fldl
+@itemx fldt
+Load a 32-bit, 64-bit or 80-bit floating-point value from memory onto
+the register stack.
+
+@item fstps
+@itemx fstpl
+@itemx fstpt
+Store the top of stack to memory with a pop.
+
+@item filds
+@itemx fildl
+@itemx fildll
+Load a signed integer (16-bit, 32-bit or 64-bit) from memory onto the
+stack.
+
+@item fistps
+@itemx fistpl
+@itemx fistpq
+@itemx fistpll
+Store the top of stack as a signed integer with a pop.
+
+@item fisttps
+@itemx fisttpl
+@itemx fisttpq
+@itemx fisttpll
+Store the top of stack as a signed integer with truncation toward
+zero and a pop.
+
+@item fldcw
+Loads a 16-bit control word from memory.
+
+@item fnstcw
+Stores a 16-bit control word to memory.
+
+@item fld
+@itemx fstp
+@itemx fxch
+@itemx fucomip
+Stack-register forms: @code{fld %st(@var{i})} pushes a copy of
+@code{%st(@var{i})}, @code{fstp %st(@var{i})} stores and pops,
+@code{fxch %st(@var{i})} exchanges, and @code{fucomip %st(@var{i})}
+compares the top of stack against @code{%st(@var{i})} and pops, then
+sets the integer flags.
+
+@item fchs
+@itemx fabs
+@itemx fldz
+@itemx fld1
+Change sign, absolute value, load zero and load one; no operands.
+
+@item faddp
+@itemx fsubp
+@itemx fsubrp
+@itemx fmulp
+@itemx fdivp
+@itemx fdivrp
+Arithmetic with pop; no operands (the implied operands are the top
+two stack registers).
+@end table
+
+Not supported: @code{fnstsw}, @code{fcomip}, two-operand
+@code{%st} forms of the arithmetic instructions, @code{faddp} with
+operands, and @code{fxch} without an operand.
+
+@node Assembler Encoding Verification Against GNU as
+@subsection Assembler Encoding Verification Against GNU as
+
+@cindex GNU as, encoding reference
+@cindex encoding verification
+
+Every encoding in this chapter was verified byte-by-byte against GNU
+as.  The coverage suites under @file{tests/asm_cov} assemble each
+instruction with both GNU as (version 2.41) and @code{c23cc -c}, dump
+the @code{.text} bytes of both object files, and compare them; each
+suite directory contains a @file{REPORT.md} recording the outcome for
+every instruction tried, including the ones the assembler rejects.
+The locked encoding vectors in @file{Tests/Unit/X86.lean} are checked
+against GNU as by @file{scripts/validate_x86_vectors.py}.
+
+Wherever the assembler accepts an instruction, its encoding matches
+GNU as byte-for-byte.  Memory operands with 32-bit address registers are
+rejected outright (see below), so the 0x67 address-size prefix never
+needs to be emitted.
+
+@node Unsupported Assembler Instructions
+@subsection Unsupported Assembler Instructions
+
+@cindex unsupported instructions
+
+The following instructions and forms are @emph{not} part of the
+assembler's instruction set and are rejected by the parser:
+
+@itemize @bullet
+@item
+@code{bt}/@code{bts}/@code{btr}/@code{btc},
+@code{lzcnt}/@code{tzcnt}, @code{shld}/@code{shrd}.
+@item
+@code{cbtw}/@code{cwtl} and the other AT&T sign-extend spellings of
+the byte/word conversion group.
+@item
+One-operand shift and rotate forms.
+@item
+@code{int} @var{n} for @var{n} other than 3, and the multi-byte NOPs
+(@code{nopw}, @code{nopl}).
+@item
+@code{rep} with any string instruction other than @code{movsb} and
+@code{stosb} (@code{rep movsq} and friends).
+@item
+Packed SSE moves (@code{movups}, @code{movupd}) and every other
+non-scalar SSE instruction.
+@item
+x87 @code{fnstsw}, @code{fcomip}, two-operand @code{%st} arithmetic
+forms, @code{faddp} with operands, and operandless @code{fxch}.
+@item
+Segment-override operands other than @code{%fs:} and @code{%gs:}
+(@code{%cs:}, @code{%ds:}, @dots{}), XMM numbers above 15, and
+all YMM/ZMM registers.
+@item
+Character and symbol immediates (@code{$sym}).
+@item
+Memory operands with 32-bit address registers (@code{movl (%eax), %ecx},
+@code{movl (%esp,%esi,4), %edx}, @dots{}): the 64-bit registers must be
+used, and the diagnostic names the 64-bit spelling.
+@end itemize
+
+A line containing an unknown mnemonic or an operand form the parser
+does not recognize is rejected with:
+
+@smallexample
+@var{file}:@var{line}:0: error: invalid assembly
+@end smallexample
+
+@noindent
+and the assembler exits with status 1.  Operand combinations the
+parser accepts but the encoder cannot represent produce one of the
+encoder diagnostics instead, for example @code{error: encoder:
+unsupported instruction form}, @code{error: encoder: expected
+register or memory operand}, @code{error: encoder: %rsp cannot be an
+index}, or @code{error: encoder: displacement out of range}.

@@ -1,0 +1,143 @@
+@c doc/impl-integers.texi -- DOC-IMPL-INT
+@node Integers implementation
+@section Integers implementation
+@cindex integers, implementation-defined behavior
+@cindex extended integer types
+@cindex integer type rank
+@cindex signed integer conversion, overflow
+@cindex bitwise operations on signed integers
+@cindex right shift of negative values
+
+This section describes the behavior of @command{c23cc} in the areas that
+Annex J.3.6 of ISO/IEC 2024 marks as implementation-defined for
+integers.  Each item quotes the requirement of the standard and states
+what this implementation does, with the source file that defines the
+behavior and the tests that check it.
+
+@itemize @bullet
+@item
+@cite{Any extended integer types that exist in the implementation (6.2.5).}
+
+@command{c23cc} defines no extended integer types.  The integer types of
+the implementation are exactly the standard integer types of C23 ---
+@code{_Bool}, @code{char}, @code{signed char}, @code{unsigned char},
+@code{short}, @code{unsigned short}, @code{int}, @code{unsigned int},
+@code{long}, @code{unsigned long}, @code{long long} and
+@code{unsigned long long} (the @code{IntKind} enumeration in
+@file{C23/Core/Types.lean}) --- together with the bit-precise integer
+types @code{_BitInt(N)} of C23 section 6.7.2.2.  There is no
+@code{__int128} and no other extended type.
+
+@code{_BitInt(N)} is a standard type specified by C23, not an extended
+integer type, so its existence is not implementation-defined:
+@command{c23cc} supports @code{1 <= N <= 65535}.  The maximum width is
+reported as @code{BITINT_MAXWIDTH} 65535 in @code{<limits.h>} and the
+semantic check in @file{C23/Sema/Decl.lean} rejects wider declarations
+with the diagnostic @samp{_BitInt width exceeds BITINT_MAXWIDTH
+(65535)}.  A @code{_BitInt(N)} object with @code{N <= 64} occupies the
+smallest of 1, 2, 4 or 8 bytes that holds @code{N} bits, with that size
+as its alignment (@code{IntKind.size} in @file{C23/Core/Types.lean}).
+
+A @dfn{wide} @code{_BitInt(N)} with @code{N > 64} is stored as
+@code{ceil(N/64)} 8-byte limbs in little-endian order --- limb 0 holds
+bits 0--63, limb @code{ceil(N/64)-1} holds the most significant bits
+including the sign --- with size @code{ceil(N/64)*8} and alignment 8
+(@code{IntKind.limbs} and @code{IntKind.size} in
+@file{C23/Core/Types.lean}).  The bits of the top limb above bit
+@code{N-1} are padding: they are always read as a sign extension of bit
+@code{N-1}, and every value that crosses a call boundary, a comparison
+or a nonzero test is first normalized so that the padding bits hold
+that sign extension (@code{wideNormOf} in @file{C23/IR/LowerExpr.lean}),
+so a limb pattern with dirty padding and its normalized form denote the
+same value and no program can observe the difference.
+
+Wide @code{_BitInt} does not support every construct the narrow types
+do.  The semantic check rejects, with a diagnostic: a bit-field of wide
+@code{_BitInt} type (@samp{bit-field of wide _BitInt is not supported}),
+@code{_Atomic} applied to a wide @code{_BitInt} (@samp{'_Atomic' is not
+supported for wide _BitInt}), an inline-asm operand of wide @code{_BitInt}
+type (@samp{inline asm operand of wide _BitInt is not supported}) and
+@code{__builtin_va_arg} of wide @code{_BitInt} type (@samp{__builtin_va_arg
+of wide _BitInt is not supported}).  Arithmetic, comparison, conversion
+and call/return of wide @code{_BitInt} are supported and lower to calls
+into the runtime helpers of @file{libc/src/bitint/bitint.c}.
+
+@item
+@cite{The rank of any extended integer type relative to another extended integer type with the same precision (6.3.1.1).}
+
+The implementation has no extended integer types, so the relative rank
+of extended types with the same precision does not arise.  The ranks of
+the standard types follow C23 section 6.3.1.1: @code{_Bool} lowest, then
+@code{char}/@code{signed char}/@code{unsigned char},
+@code{short}/@code{unsigned short}, @code{int}/@code{unsigned int},
+@code{long}/@code{unsigned long}, and
+@code{long long}/@code{unsigned long long} highest.  @code{long} and
+@code{long long} have the same precision (8 bytes) on this target, but
+@code{long long} has the higher rank.
+
+The bit-precise types @code{_BitInt(N)} are standard types ranked by
+width: @code{_BitInt(N)} ranks below the standard type of the same
+width and above every narrower type (the @code{IntKind.rank} function
+in @file{C23/Core/Types.lean} encodes this as @code{10*N - 1}; for
+example @code{_BitInt(32)} ranks below @code{int} and above
+@code{short}).  The integer promotions and the usual arithmetic
+conversions in @file{C23/Sema/Types.lean} use these ranks; the proof
+obligations @code{Obl.promote_*} and @code{Obl.uac_*} in
+@file{C23/Spec/Obligations.lean} cover them.
+
+@item
+@cite{The result of, or the signal raised by, converting an integer to a signed integer type when the value cannot be represented in an object of that type (6.3.1.3).}
+
+No signal is raised and no diagnostic is produced.  When an integer
+value is converted to a signed integer type that cannot represent it,
+the result is the unique value of the target type congruent to the
+source value modulo @math{2^N}, where @code{N} is the width of the
+target type --- the two's complement wraparound, the same reduction
+that C23 section 6.3.1.3p2 mandates for unsigned target types.
+
+The rule is implemented once as @code{IntKind.wrap} in
+@file{C23/Core/Types.lean} and applied to every integer-to-integer
+conversion, implicit or explicit, by @code{convertInt} in
+@file{C23/Sema/ExprOps.lean}; integer constant expressions fold through
+the same rule (@code{evalInt?} in @file{C23/Sema/ConstEval.lean}).  The
+tests @file{tests/c/lang/types_int/conv_to_signed_static.c} and
+@file{tests/c/lang/types_int/wrap64_print.c} check, for example, that
+@code{(signed char)200} is @code{-56} and @code{(int)4294967295L} is
+@code{-1}.  The proof obligations @code{Obl.wrap_inRange} (the wrapped
+value is always in range of the target type) and @code{Obl.wrap_id}
+(the conversion is the identity when the value is representable) are
+proved in @file{C23/Proofs/SConst.lean}.
+
+Conversion to @code{_Bool} is not a modular reduction at all: any
+nonzero value converts to 1 (C23 section 6.3.1.2,
+@code{toBoolOf} in @file{C23/Sema/ExprOps.lean}).
+
+@item
+@cite{The results of some bitwise operations on signed integers (6.5.1).}
+
+Signed integers are two's complement, and the operators @code{&},
+@code{|} and @code{^} operate on the two's complement bit patterns of
+the operands after the usual arithmetic conversions
+(@code{arithBinary} in @file{C23/Sema/ExprOps.lean}); the result is the
+same bit pattern that the corresponding unsigned operation produces,
+interpreted in the common signed type.  For example @code{-1 & 255} is
+@code{255} and @code{-2 & 255} is @code{254}
+(@file{tests/c/lang/expr_arith/bit_03_signed.c}).
+
+Right shift of a negative signed value is an arithmetic shift with sign
+extension: the result is the operand divided by @code{2^E2} rounded
+toward negative infinity, the choice C23 section 6.5.7p5 permits for
+negative @code{E1} (@code{evalIntBinT} in
+@file{C23/Sema/ConstEval.lean}, @code{intBinOf} in
+@file{C23/IR/LowerExpr.lean}, IR op @code{ashr};
+@code{Spec.evalIntBin} in @file{C23/Spec/IRSem.lean}).  The test
+@file{tests/c/lang/w5_expr2/shift_02_promote.c} checks that
+@code{-8 >> 1} is @code{-4}, @code{-7 >> 1} is @code{-4} and
+@code{-1 >> 1} is @code{-1}.
+
+A left shift of a negative value, and any shift whose count is negative
+or not smaller than the width of the promoted left operand, is
+undefined behavior rather than implementation-defined: the reference
+semantics @code{Spec.evalIntBin} in @file{C23/Spec/IRSem.lean} yields
+no value for those cases.
+@end itemize

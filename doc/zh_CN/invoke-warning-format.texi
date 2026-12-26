@@ -1,0 +1,111 @@
+@c doc/zh_CN/invoke-warning-format.texi —— 中文版，译自 doc/invoke-warning-format.texi
+@node Warning Options for Format Strings
+@chapter 格式字符串的警告选项
+@cindex 格式字符串警告
+@cindex 格式警告
+@cindex printf，格式字符串检查
+@cindex scanf，格式字符串检查
+@cindex strftime，格式字符串检查
+
+
+@option{-Wformat} 选项族对传给格式化输入/输出函数的格式字符串启用编译期检查（@file{C23/Sema/LintFormat.lean}）。检查器遍历翻译单元中的每一个调用，解析格式字符串字面量，并把每个转换说明与对应的实参比较，精神上与 GCC 的 @option{-Wformat} 相同。
+
+@menu
+* Format Functions Recognized::   哪些调用被检查。
+* Format Diagnostics::            报告什么。
+* Format Warning Options::        该选项族的各个选项。
+@end menu
+
+@node Format Functions Recognized
+@section 被识别的格式函数
+@cindex 格式函数
+
+当被调用者是下列@emph{外部声明}的函数之一时，调用会被检查（在同一翻译单元中定义的函数不被检查，因为它自己的定义决定了其实参的含义）：
+
+@itemize @bullet
+@item
+@code{printf} 族：@code{printf}、@code{fprintf}、@code{dprintf}、@code{sprintf}、@code{snprintf}，以及它们的 @code{v} 版本 @code{vprintf}、@code{vfprintf}、@code{vdprintf}、@code{vsprintf}、@code{vsnprintf}；
+@item
+宽字符 @code{printf} 族：@code{wprintf}、@code{fwprintf}、@code{swprintf}，以及它们的 @code{v} 版本 @code{vwprintf}、@code{vfwprintf}、@code{vswprintf}；
+@item
+@code{scanf} 族：@code{scanf}、@code{fscanf}、@code{sscanf}，以及它们的 @code{v} 版本 @code{vscanf}、@code{vfscanf}、@code{vsscanf}；
+@item
+宽字符 @code{scanf} 族：@code{wscanf}、@code{fwscanf}、@code{swscanf}，以及它们的 @code{v} 版本 @code{vwscanf}、@code{vfwscanf}、@code{vswscanf}；
+@item
+@code{strftime} 和 @code{wcsftime}，只对它们的格式字符串检查转换说明符（它们不接受可变实参）；
+@item
+@code{strfmon}。
+@end itemize
+
+@noindent
+当被调用者是声明了 @code{format} 属性的函数时，调用同样被检查：@code{__attribute__((format(@var{arch}, @var{fmt-idx}, @var{first-vararg})))} 指明原型（@code{printf}、@code{scanf}、@code{strftime} 或 @code{strfmon}）、格式字符串形参的位置，以及第一个可变实参的位置（函数没有可变实参时为 0）。属性机制本身在 @ref{Attributes} 中描述；既不在上面的列表中、也没有声明该属性的函数不会被检查。
+
+@node Format Diagnostics
+@section 格式检查诊断
+@cindex 格式诊断
+
+对每个转换说明，检查器都知道它要求的（提升后的）实参类型，采用 C23 规则，包括 @code{w}@var{N} 和 @code{wf}@var{N} 扩展整数宽度修饰符（@code{%w32d}、@code{%wf64d} 等）。以下不匹配会被报告：
+
+@smallexample
+#include <stdio.h>
+int main(void) @{
+  printf("%d", 1L);
+  return 0;
+@}
+@end smallexample
+
+@noindent
+@smallexample
+fmt.c:3:9: warning: format '%d' expects argument of type 'int', but argument 2 has type 'long int' [-Wformat]
+@end smallexample
+
+@itemize @bullet
+@item
+转换说明对应的实参类型错误（@option{-Wformat}）；
+@item
+转换说明没有对应的实参（@option{-Wformat}，@emph{format '%d' expects a matching 'int' argument}）；
+@item
+最后一个转换说明之后还有剩余实参（@option{-Wformat-extra-args}）；
+@item
+传给 @code{printf} 的空格式字符串（@option{-Wformat-zero-length}）；
+@item
+未知的转换字符，如 @code{%y}（@option{-Wformat}）；
+@item
+以不完整转换说明结尾的格式字符串，如 @code{"abc%"}（@option{-Wformat}）。
+@end itemize
+
+@noindent
+消息中的实参编号从 1 开始对整个调用计数，因此对 @code{fprintf(@var{stream}, @var{fmt}, ...)} 而言，第一个可变实参是第 3 个实参。
+
+整数转换按大小匹配；仅有符号性不同不会被诊断（GCC 的 @option{-Wformat-signedness} 会报告它们，本实现未提供该选项）。指针转换按所指向的类型匹配，@code{void *} 和 @code{nullptr_t} 可用于任何指针。
+
+十进制浮点转换按长度修饰符匹配：@code{H} 转换要求 @code{_Decimal32}，@code{D} 要求 @code{_Decimal64}，@code{DD} 要求 @code{_Decimal128}（见 @ref{printf Decimal Floating Type Conversions}）。把 @code{_Decimal64} 实参传给 @code{%Hf}，或把 @code{double} 实参传给 @code{%Df}，都会像其他实参类型不匹配一样，在编译期由 @option{-Wformat} 诊断。
+
+@node Format Warning Options
+@section 格式警告选项
+@cindex @option{-Wformat-extra-args}
+@cindex @option{-Wformat-zero-length}
+@cindex @option{-Wformat-nonliteral}
+@cindex @option{-Wformat-security}
+
+@table @code
+@item -Wformat
+启用格式字符串检查。始终开启。
+
+@item -Wformat-extra-args
+当实参多于格式字符串中的转换说明时告警。始终开启。
+
+@item -Wformat-zero-length
+对零长度的格式字符串（如 @code{printf("")}）告警，并指出格式族：@samp{zero-length printf format string}。始终开启。
+
+@item -Wformat-nonliteral
+当格式字符串不是字符串字面量且无法检查时告警。不包含在 @option{-Wall} 中。
+
+@item -Wformat-security
+当不带任何格式实参传入非字面量格式字符串时告警，如 @code{printf(buf)}，此时字符串本身可能含有转换说明。不包含在 @option{-Wall} 中。
+
+@item -Wformat-signedness
+接受，但本实现从不报告符号性不匹配。
+@end table
+
+该选项族的核心——@option{-Wformat}、@option{-Wformat-extra-args}、@option{-Wformat-zero-length}，以及已被识别但目前保持沉默的 @option{-Wformat-overflow} 和 @option{-Wformat-truncation}——作为一个整体受控，与 GCC 的处理方式相同：@option{-Wformat} 启用所有这些选项，@option{-Wno-format} 禁用所有这些选项，并覆盖同一命令行上更早的 @option{-Wformat} 拼写。@option{-Werror=}@var{option} 和 @option{-Wno-error=}@var{option} 拼写也是如此：@option{-Werror=format} 一次提升核心选项族的每个成员。单个成员仍然可以通过直接点名来调整，因此 @option{-Wformat -Wno-format-extra-args} 在只关掉多余实参检查的同时保持选项族其余部分开启；对同一个名字，最后一个 @option{-W}@dots{} 选项获胜。两个按需启用的警告 @option{-Wformat-nonliteral} 和 @option{-Wformat-security} @emph{不}属于这个整体：@option{-Wformat} 不会启用它们，@option{-Wno-format} 不会禁用它们，@option{-Werror=format} 也不会提升它们——每一个都必须单独点名。没有 @option{-Wformat=}@var{n} 级别的拼写。所有这些选项都遵循警告选项的通常规则：可以用 @option{-Wno-}@var{option} 否定，可以用 @option{-Werror=}@var{option} 升级为错误，并可以用 @option{-w} 完全禁用。

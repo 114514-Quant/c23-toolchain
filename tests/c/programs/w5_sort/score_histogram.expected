@@ -1,0 +1,13 @@
+counting sort: sorted=1 stable=1 perm=1 equals_ref=1
+histogram: 5 6 5 0 2 5 5 3 4 5 0
+t=  0 below= 0 at= 0 pass=40
+t= 18 below=10 at= 1 pass=30
+t= 50 below=18 at= 0 pass=22
+t= 55 below=20 at= 1 pass=20
+t= 75 below=30 at= 0 pass=10
+t= 77 below=30 at= 1 pass=10
+t=100 below=40 at= 0 pass= 0
+p25 -> score 15
+p50 -> score 54
+p75 -> score 74
+top score=95 bottom score=3

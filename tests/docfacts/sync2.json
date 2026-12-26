@@ -1,0 +1,421 @@
+[
+ {
+  "id": "sync2-cx-real-imag",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){\n  double _Complex z = 2.0i + 3.0;\n  float _Complex fz = 1.5if;\n  long double _Complex lz = 2.5jl;\n  printf(\"%.1f %.1f\\n\", __real__ z, __imag__ z);\n  printf(\"%.1f %.1f\\n\", __real__ fz, __imag__ fz);\n  double r = 4.0;\n  printf(\"%.1f %.1f\\n\", __real__ r, __imag__ r);\n  __imag__ z = -1.0;\n  printf(\"%.1f %.1f\\n\", __real__ z, __imag__ z);\n  return 0;\n}\n",
+   "run": true
+  },
+  "expect": "3\\.0 2\\.0\\n0\\.0 1\\.5\\n4\\.0 0\\.0\\n3\\.0 -1\\.0",
+  "docs": [
+   {
+    "files": [
+     "doc/extensions.texi",
+     "doc/zh_CN/extensions.texi"
+    ],
+    "require": [
+     "__real__",
+     "__imag__",
+     "1.5fi",
+     "imaginary constants"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "sync2-cx-integer-constant",
+  "probe": {
+   "src": "int main(void){ double _Complex z = 3i; return (int)__real__ z; }\n",
+   "expect_fail": true
+  },
+  "expect": ".*complex integer constant '3i' is not supported.*",
+  "docs": [
+   {
+    "files": [
+     "doc/extensions.texi",
+     "doc/zh_CN/extensions.texi"
+    ],
+    "require": [
+     "complex integer constant"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "sync2-cx-pedantic-imaginary",
+  "probe": {
+   "src": "double _Complex z = 2.0i;\nint main(void){ return (int)__real__ z - 2; }\n",
+   "run": false,
+   "cflags": [
+    "-pedantic"
+   ]
+  },
+  "expect": ".*imaginary constants are a GNU extension.*",
+  "docs": [
+   {
+    "files": [
+     "doc/extensions.texi",
+     "doc/zh_CN/extensions.texi"
+    ],
+    "require": [
+     "imaginary constants are a GNU extension"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "sync2-asm-label-rename",
+  "probe": {
+   "src": "#include <stdio.h>\nint myfunc(int x) __asm__(\"renamed_func\");\nint myfunc(int x){ return x + 1; }\nint main(void){ printf(\"%d\\n\", myfunc(41)); return 0; }\n",
+   "run": true
+  },
+  "expect": "42",
+  "docs": [
+   {
+    "files": [
+     "doc/extensions.texi",
+     "doc/zh_CN/extensions.texi"
+    ],
+    "require": [
+     "renamed_func",
+     "asm label"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "sync2-asm-label-conflict",
+  "probe": {
+   "src": "int f(void) __asm__(\"g\");\nint f(void) __asm__(\"h\");\n",
+   "expect_fail": true
+  },
+  "expect": ".*asm label 'h' conflicts with a previous declaration of 'f'.*",
+  "docs": [
+   {
+    "files": [
+     "doc/extensions.texi",
+     "doc/zh_CN/extensions.texi"
+    ],
+    "require": [
+     "conflicts with a previous declaration"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "sync2-ctor-priority-order",
+  "probe": {
+   "src": "#include <stdio.h>\n__attribute__((constructor(300))) static void a(void){ puts(\"a300\"); }\n__attribute__((constructor(101))) static void b(void){ puts(\"b101\"); }\n__attribute__((constructor(200))) static void c(void){ puts(\"c200\"); }\n__attribute__((constructor)) static void d(void){ puts(\"dplain\"); }\n__attribute__((destructor(101))) static void e(void){ puts(\"e101\"); }\n__attribute__((destructor)) static void f(void){ puts(\"fplain\"); }\nint main(void){ puts(\"main\"); return 0; }\n",
+   "run": true
+  },
+  "expect": "b101\nc200\na300\ndplain\nmain\nfplain\ne101",
+  "docs": [
+   {
+    "files": [
+     "doc/ext-attributes.texi",
+     "doc/zh_CN/ext-attributes.texi"
+    ],
+    "require": [
+     "init_array",
+     "00101"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "sync2-ctor-reserved-priority",
+  "probe": {
+   "src": "__attribute__((constructor(50))) void a(void){}\nint main(void){ return 0; }\n",
+   "run": false
+  },
+  "expect": ".*constructor priorities from 0 to 100 are reserved for the implementation.*",
+  "docs": [
+   {
+    "files": [
+     "doc/ext-attributes.texi"
+    ],
+    "require": [
+     "reserved for the implementation"
+    ]
+   },
+   {
+    "files": [
+     "doc/zh_CN/ext-attributes.texi"
+    ],
+    "require": [
+     "\u4fdd\u7559\u7ed9\u5b9e\u73b0\u4f7f\u7528"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "sync2-dec-preferred-exponent",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <stdlib.h>\n#include <math.h>\nint main(void){\n  _Decimal64 a = 1.00DD - 1.00DD;\n  _Decimal64 b = 5.0DD * 0.0DD;\n  char b1[64], b2[64], b3[64];\n  strfromd64(b1,64,\"%f\",a);\n  strfromd64(b2,64,\"%f\",b);\n  strfromd64(b3,64,\"%f\", sqrtd64(4.00DD));\n  printf(\"[%s][%s][%s]\\n\", b1, b2, b3);\n  return 0;\n}\n",
+   "run": true
+  },
+  "expect": "\\[0\\.00\\]\\[0\\.00\\]\\[2\\.0\\]",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-decimal.texi",
+     "doc/zh_CN/libc-decimal.texi"
+    ],
+    "require": [
+     "0.00",
+     "sqrtd64",
+     "quantum"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "sync2-dec-quantum-query",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <stdlib.h>\n#include <math.h>\nint main(void){\n  _Decimal64 a = 1.00DD - 1.00DD;\n  printf(\"exp=%d\\n\", (int)llquantexpd64(a));\n  return 0;\n}\n",
+   "run": true
+  },
+  "expect": "exp=-2",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-decimal.texi",
+     "doc/zh_CN/libc-decimal.texi"
+    ],
+    "require": [
+     "llquantexpd64"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "sync2-flt-rounds-dynamic",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <fenv.h>\n#include <float.h>\nint main(void){\n  int a=FLT_ROUNDS; fesetround(FE_UPWARD); int b=FLT_ROUNDS;\n  fesetround(FE_DOWNWARD); int c=FLT_ROUNDS;\n  fesetround(FE_TOWARDZERO); int e=FLT_ROUNDS;\n  fesetround(FE_TONEAREST);\n  printf(\"%d %d %d %d\\n\",a,b,c,e);\n  return 0;\n}\n",
+   "run": true
+  },
+  "expect": "1 2 3 0",
+  "docs": [
+   {
+    "files": [
+     "doc/standards.texi",
+     "doc/zh_CN/standards.texi"
+    ],
+    "require": [
+     "FLT_ROUNDS",
+     "fesetround"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "sync2-iec-conformance-macros",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <float.h>\nint main(void){\n#ifdef __STDC_IEC_559__\n  printf(\"559=%ld\\n\", (long)__STDC_IEC_559__);\n#else\n  puts(\"559 absent\");\n#endif\n#ifdef __STDC_IEC_60559_BFP__\n  printf(\"bfp=%ld\\n\", (long)__STDC_IEC_60559_BFP__);\n#else\n  puts(\"bfp absent\");\n#endif\n  printf(\"flt=%d dbl=%d ldb=%d\\n\", FLT_IS_IEC_60559, DBL_IS_IEC_60559, LDBL_IS_IEC_60559);\n  return 0;\n}\n",
+   "run": true
+  },
+  "expect": "559=1\nbfp=202311\nflt=1 dbl=1 ldb=0",
+  "docs": [
+   {
+    "files": [
+     "doc/standards.texi"
+    ],
+    "require": [
+     "__STDC_IEC_559__",
+     "202311L"
+    ],
+    "forbid": [
+     "__STDC_IEC_559__\\s*\\n?\\s*Not defined",
+     "conformance macros themselves are left undefined",
+     "conformance macros of C23 are not defined"
+    ]
+   },
+   {
+    "files": [
+     "doc/zh_CN/standards.texi"
+    ],
+    "require": [
+     "__STDC_IEC_559__",
+     "202311L"
+    ],
+    "forbid": [
+     "__STDC_IEC_559__\\s*\\n?\\s*\u672a\u5b9a\u4e49",
+     "\u4e00\u81f4\u6027\u5b8f\u672c\u8eab\u4fdd\u6301\u672a\u5b9a\u4e49",
+     "C23 \u7684\u4e00\u81f4\u6027\u5b8f\u672a\u5b9a\u4e49"
+    ]
+   },
+   {
+    "files": [
+     "doc/pp-macros.texi",
+     "doc/zh_CN/pp-macros.texi"
+    ],
+    "forbid": [
+     "__STDC_IEC_559__"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "sync2-fp-contract-invalid",
+  "probe": {
+   "src": "#pragma STDC FP_CONTRACT MAYBE\nint main(void){return 0;}\n",
+   "expect_fail": true
+  },
+  "expect": ".*invalid argument 'MAYBE' to '#pragma STDC FP_CONTRACT'.*",
+  "docs": [
+   {
+    "files": [
+     "doc/impl-floating.texi",
+     "doc/zh_CN/impl-floating.texi"
+    ],
+    "require": [
+     "FP_CONTRACT"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "sync2-fenv-access-pragma",
+  "probe": {
+   "src": "_Pragma(\"STDC FENV_ACCESS ON\")\nint main(void){return 0;}\n",
+   "run": false
+  },
+  "expect": ".*",
+  "docs": [
+   {
+    "files": [
+     "doc/impl-floating.texi",
+     "doc/zh_CN/impl-floating.texi"
+    ],
+    "require": [
+     "FENV_ACCESS"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "sync2-rint-inexact",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <math.h>\n#include <fenv.h>\nint main(void){\n  fesetround(FE_TONEAREST); feclearexcept(FE_ALL_EXCEPT);\n  double ri = rint(2.5);\n  printf(\"rint(2.5)=%.1f inexact=%d\\n\", ri, (fetestexcept(FE_INEXACT)!=0));\n  feclearexcept(FE_ALL_EXCEPT);\n  double nb = nearbyint(2.5);\n  printf(\"nearbyint(2.5)=%.1f inexact=%d\\n\", nb, (fetestexcept(FE_INEXACT)!=0));\n  return 0;\n}\n",
+   "run": true
+  },
+  "expect": "rint\\(2\\.5\\)=2\\.0 inexact=1\\nnearbyint\\(2\\.5\\)=2\\.0 inexact=0",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-math-exact.texi",
+     "doc/zh_CN/libc-math-exact.texi"
+    ],
+    "require": [
+     "FE_INEXACT",
+     "nearbyint"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "sync2-fmax-sign-zero",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <math.h>\nint main(void){\n  printf(\"fmax(-0,+0)=%+.1f fmin(+0,-0)=%+.1f\\n\", fmax(-0.0,+0.0), fmin(+0.0,-0.0));\n  return 0;\n}\n",
+   "run": true
+  },
+  "expect": "fmax\\(-0,\\+0\\)=\\+0\\.0 fmin\\(\\+0,-0\\)=-0\\.0",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-math-exact.texi"
+    ],
+    "require": [
+     "sign-sensitive"
+    ]
+   },
+   {
+    "files": [
+     "doc/zh_CN/libc-math-exact.texi"
+    ],
+    "require": [
+     "\u7b26\u53f7\u654f\u611f"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "sync2-fe-invalid-raised",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <fenv.h>\n#include <math.h>\nint main(void){\n  feclearexcept(FE_ALL_EXCEPT);\n  volatile double x = -1.0;\n  double r = sqrt(x);\n  (void)r;\n  printf(\"inv=%d\\n\", fetestexcept(FE_INVALID)!=0);\n  return 0;\n}\n",
+   "run": true
+  },
+  "expect": "inv=1",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-fenv-signal.texi",
+     "doc/zh_CN/libc-fenv-signal.texi"
+    ],
+    "require": [
+     "FE_INVALID"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "sync2-dwarf-variable-dies",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\nstatic int counter = 7;\nint main(int argc, char **argv){\n  (void)argc; counter += argc;\n  FILE *f = fopen(argv[0], \"rb\");\n  unsigned char eh[64];\n  if (fread(eh, 1, 64, f) != 64) { puts(\"bad\"); return 1; }\n  long shoff; unsigned short shnum, shentsize, shstrndx;\n  memcpy(&shoff, eh + 40, 8);\n  memcpy(&shentsize, eh + 58, 2);\n  memcpy(&shnum, eh + 60, 2);\n  memcpy(&shstrndx, eh + 62, 2);\n  unsigned char *sh = malloc((size_t)shentsize * shnum);\n  fseek(f, shoff, SEEK_SET);\n  fread(sh, 1, (size_t)shentsize * shnum, f);\n  long stroff; unsigned strsize;\n  memcpy(&stroff, sh + (size_t)shstrndx * shentsize + 24, 8);\n  memcpy(&strsize, sh + (size_t)shstrndx * shentsize + 32, 4);\n  unsigned char *strs = malloc(strsize);\n  fseek(f, stroff, SEEK_SET);\n  fread(strs, 1, strsize, f);\n  int found = 0;\n  for (unsigned i = 0; i < shnum; i++) {\n    unsigned nameoff;\n    memcpy(&nameoff, sh + (size_t)i * shentsize, 4);\n    if (nameoff + 12 <= strsize &&\n        memcmp(strs + nameoff, \".debug_info\", 12) == 0) found = 1;\n  }\n  printf(\"dbg=%d counter=%d\\n\", found, counter);\n  return 0;\n}\n",
+   "run": true,
+   "cflags": [
+    "-g"
+   ]
+  },
+  "expect": "dbg=1 counter=8",
+  "docs": [
+   {
+    "files": [
+     "doc/invoke-debug.texi"
+    ],
+    "require": [
+     "DW_TAG_variable",
+     "DW_AT_location"
+    ],
+    "forbid": [
+     "No variable DIEs",
+     "No type DIEs"
+    ]
+   },
+   {
+    "files": [
+     "doc/zh_CN/invoke-debug.texi"
+    ],
+    "require": [
+     "DW_TAG_variable",
+     "DW_AT_location"
+    ],
+    "forbid": [
+     "No variable DIE",
+     "No type DIE"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "sync2-g0-no-debug",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\nstatic int counter = 7;\nint main(int argc, char **argv){\n  (void)argc; counter += argc;\n  FILE *f = fopen(argv[0], \"rb\");\n  unsigned char eh[64];\n  if (fread(eh, 1, 64, f) != 64) { puts(\"bad\"); return 1; }\n  long shoff; unsigned short shnum, shentsize, shstrndx;\n  memcpy(&shoff, eh + 40, 8);\n  memcpy(&shentsize, eh + 58, 2);\n  memcpy(&shnum, eh + 60, 2);\n  memcpy(&shstrndx, eh + 62, 2);\n  unsigned char *sh = malloc((size_t)shentsize * shnum);\n  fseek(f, shoff, SEEK_SET);\n  fread(sh, 1, (size_t)shentsize * shnum, f);\n  long stroff; unsigned strsize;\n  memcpy(&stroff, sh + (size_t)shstrndx * shentsize + 24, 8);\n  memcpy(&strsize, sh + (size_t)shstrndx * shentsize + 32, 4);\n  unsigned char *strs = malloc(strsize);\n  fseek(f, stroff, SEEK_SET);\n  fread(strs, 1, strsize, f);\n  int found = 0;\n  for (unsigned i = 0; i < shnum; i++) {\n    unsigned nameoff;\n    memcpy(&nameoff, sh + (size_t)i * shentsize, 4);\n    if (nameoff + 12 <= strsize &&\n        memcmp(strs + nameoff, \".debug_info\", 12) == 0) found = 1;\n  }\n  printf(\"dbg=%d counter=%d\\n\", found, counter);\n  return 0;\n}\n",
+   "run": true,
+   "cflags": [
+    "-g0"
+   ]
+  },
+  "expect": "dbg=0 counter=8",
+  "docs": [
+   {
+    "files": [
+     "doc/invoke-debug.texi",
+     "doc/zh_CN/invoke-debug.texi"
+    ],
+    "require": [
+     "-g0"
+    ]
+   }
+  ]
+ }
+]

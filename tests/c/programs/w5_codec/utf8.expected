@@ -1,0 +1,28 @@
+encode and decode
+  U+000000 -> 00 (1) -> U+000000  ok
+  U+000041 -> 41 (1) -> U+000041  ok
+  U+00007F -> 7F (1) -> U+00007F  ok
+  U+000080 -> C280 (2) -> U+000080  ok
+  U+0000E9 -> C3A9 (2) -> U+0000E9  ok
+  U+0003B1 -> CEB1 (2) -> U+0003B1  ok
+  U+0007FF -> DFBF (2) -> U+0007FF  ok
+  U+000800 -> E0A080 (3) -> U+000800  ok
+  U+004E2D -> E4B8AD (3) -> U+004E2D  ok
+  U+00D83C not encodable  ok
+  U+00FFFF -> EFBFBF (3) -> U+00FFFF  ok
+  U+010000 -> F0908080 (4) -> U+010000  ok
+  U+01F600 -> F09F9880 (4) -> U+01F600  ok
+  U+10FFFF -> F48FBFBF (4) -> U+10FFFF  ok
+  U+110000 not encodable  ok
+round trips: 15/15
+malformed sequences
+  overlong slash     rejected yes
+  overlong NUL       rejected yes
+  surrogate          rejected yes
+  truncated          rejected yes
+  bad continuation   rejected yes
+  above max          rejected yes
+  stray continuation rejected yes
+mixed: 21 bytes -> 13 code points, consumed all
+first and last: U+0063 U+0064
+utf8: all checks passed

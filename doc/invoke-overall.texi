@@ -1,0 +1,358 @@
+@c doc/invoke-overall.texi
+@node Overall Options
+@section Overall Options
+@cindex overall options
+@cindex compilation stages, controlling
+@cindex input files
+
+The options described here control what @command{c23cc} does with its input
+files overall: how far the compilation proceeds, and where the output is
+written.  @command{c23cc} is invoked as
+
+@smallexample
+c23cc [@option{option}]@dots{} @var{file}@dots{}
+@end smallexample
+
+@noindent
+Each @var{file} is an input file name; every argument beginning with
+@samp{-} is parsed as an option (@file{C23/Driver/Options.lean},
+@code{parseArgs}).  The suffix of an input file determines its meaning
+(@pxref{Input File Types}); the @option{-x @var{language}} option
+(@pxref{x Options}) can override it.
+
+The whole toolchain runs in a single process.  Preprocessing, parsing,
+semantic analysis, lowering to intermediate representation, optimization,
+code generation, assembly, and linking are all performed by
+@command{c23cc} itself, which never executes another program
+(@file{C23/Driver/Main.lean}).  The mode options below therefore do not
+select between separate driver programs; they only choose where the
+pipeline stops and what is written out.  When several of @option{-E},
+@option{-S} and @option{-c} appear on one command line, the last one wins:
+@command{c23cc -E -S -c t.c} compiles @file{t.c} to an object file, and
+@command{c23cc -S -E t.c} writes preprocessed output.
+
+@menu
+* Input File Types::
+* Output File Names::
+* Exit Status::
+* Unsupported Overall Options::
+@end menu
+
+@node Input File Types
+@subsection Input File Types
+@cindex input file types
+@cindex file name suffixes
+@cindex assembly input, not preprocessed
+
+@table @code
+@item @var{file}.c
+C source code.  The file is preprocessed, parsed, semantically analyzed,
+lowered to intermediate representation (which is verified on every
+compilation), optimized, and translated to assembly
+(@file{C23/Driver/Main.lean}, @code{compileC}).
+
+@item @var{file}.s
+Assembly language.  The file is assembled directly; it is @emph{not}
+preprocessed.  There is no @code{.S} suffix: assembly files are never run
+through the preprocessor, so no preprocessed-assembly input type exists.
+
+@item @var{file}.o
+Object file.  Accepted only when linking; with @option{-c}, @option{-S},
+or @option{-E} it is an error (@pxref{Output File Names}).
+
+@item @var{file}.a
+Archive (static library).  Like @code{.o}, accepted only when linking.
+@end table
+
+Any other suffix is rejected:
+
+@smallexample
+c23cc: error: unsupported input file 't.txt'
+@end smallexample
+
+@noindent
+with exit status 1.  This includes suffixes that GCC accepts but this
+implementation does not, such as @code{.S} or @code{.i}.
+
+A lone @samp{-} (standard input) is not accepted either: arguments
+beginning with @samp{-} are parsed as options, so @samp{-} is rejected as
+an unknown option (@pxref{Unsupported Overall Options}).  The
+@option{-x} option (@pxref{x Options}) can override the suffix.
+
+If a named input file does not exist, the failure is reported as an
+uncaught exception rather than a diagnostic:
+
+@smallexample
+uncaught exception: no such file or directory (error code: 2)
+  file: missing.c
+@end smallexample
+
+@table @code
+@item -c
+@opindex c
+@cindex compiling without linking
+Compile and assemble the input, but do not link.  Each C source input
+produces an object file named as described in @ref{Output File Names};
+assembly inputs are assembled to object files as well.  The link stage is
+skipped entirely, so @code{.o} and @code{.a} inputs are rejected with an
+error (@pxref{Output File Names}) instead of being used.
+
+@item -E
+@opindex E
+@cindex preprocessing only
+Preprocess only.  The preprocessed token stream of each C source input is
+written out; compilation, assembly, and linking are not performed.  The
+output preserves the source's logical line structure: one output line per
+logical source line, with tokens separated by single spaces where needed
+(@file{C23/PP/Print.lean}, @code{printTokens}).  No line-number markers are
+emitted.  Comments are removed and macros are expanded.  See also
+@ref{Preprocessor Output}.  @option{-E} affects only @code{.c} inputs; a
+@code{.s} input given together with @option{-E} is still assembled, and
+because linking is not performed the resulting object is discarded without
+any output being written.
+
+@item -S
+@opindex S
+@cindex generating assembly output
+Stop after code generation and write assembly language output, one
+@code{.s} file per input, named as described in @ref{Output File Names}.
+Assembly and linking are not performed.  A @code{.s} input given together
+with @option{-S} is copied verbatim to the @code{.s} output; if the input
+is named @file{t.s} the output has the same name, so the file is rewritten
+in place with identical contents.
+
+@item -fsyntax-only
+@opindex fsyntax-only
+Stop after semantic analysis.  No output files are produced; the only
+output is diagnostics on standard error, including warnings, which are
+printed exactly as in a full compilation (@pxref{Warning Options}).
+
+@anchor{x Options}
+@item -x @var{language}
+@itemx -x none
+@opindex x
+Override the language of the input files: @option{-x c} treats every
+input as C source whatever its suffix, @option{-x assembler} suppresses
+the C interpretation of the inputs (a @code{.c} input is then rejected as
+an unsupported input file; @code{.s}, @code{.o} and @code{.a} inputs are
+still handled by their suffix, as without the option), and @option{-x
+none} ends the override, so inputs are classified by suffix again.
+Unlike GCC, the override applies
+to @emph{all} input files of the invocation, not only to the files that
+follow the option: the driver records the last @option{-x} argument and
+applies it to every input (@file{C23/Driver/Options.lean}, field
+@code{xLang}).  Accepted languages are @samp{c}, @samp{none} and
+@samp{assembler}; any other argument is rejected with
+@samp{c23cc: error: language '@var{lang}' not recognized (supported: c,
+none, assembler)}.
+
+@item -save-temps
+@opindex save-temps
+@cindex intermediate files, keeping
+Keep the intermediate files of the compilation: the preprocessed output
+is written to the output name with the suffix replaced by @code{.i}, and
+the assembly to the output name with the suffix replaced by @code{.s},
+both next to the @option{-o} output (or in the current working directory
+when no @option{-o} is given).  The compilation then proceeds normally,
+so the final @code{.o} or executable is produced as well.  Unlike GCC,
+the intermediate files are named after the @emph{output} file, not the
+input file: @command{c23cc -c -o build/out.o -save-temps t.c} writes
+@file{build/out.i} and @file{build/out.s}.
+
+@item -pipe
+@opindex pipe
+Accepted for GCC compatibility; it has no effect, because the toolchain
+runs in a single process and never writes temporary files between stages
+to begin with.
+
+@item -o @var{file}
+@opindex o
+@cindex output file, specifying
+Write the output to @var{file}.  The name is used exactly as written, for
+whatever output the invocation produces: the object file with
+@option{-c}, the assembly file with @option{-S}, the preprocessed output
+with @option{-E}, and the executable when linking.  @option{-o} must be
+followed by @var{file} as a separate argument; @option{-o} as the last
+command-line argument is rejected as an unknown option.  If @option{-o}
+is given more than once, the last one wins.  @option{-o} together with
+@option{-c}, @option{-S}, or @option{-E} and more than one input file is
+an error (@pxref{Output File Names}).
+
+@item -v
+@opindex v
+@cindex verbose output
+Print progress information to standard error before compiling: the sysroot
+in use, in the form
+
+@smallexample
+c23cc: sysroot: @var{directory}
+@end smallexample
+
+@noindent
+or @samp{c23cc: sysroot: <none>} when no sysroot is found.  Warnings and
+errors are printed whether or not @option{-v} is given (@pxref{Warning
+Options}); @option{-v} adds only the sysroot line.  The sysroot search
+order is described in @ref{Directory Options} and @ref{Environment
+Variables}.
+
+@item --version
+@opindex version
+@cindex version information
+Print the version information to standard output and exit with status 0:
+
+@smallexample
+c23cc (lean-c23) 0.1
+There is NO WARRANTY, to the extent permitted by law.
+@end smallexample
+
+@noindent
+The first line is @samp{@var{program} (@var{package}) @var{version}}, the
+form the GNU Coding Standards (section @option{--version}) asks for; the
+last line is the warranty disclaimer it requires.
+No copyright line or license notice is printed: the repository does not
+state a copyright holder or a license, so their text is not invented
+(@file{C23/Driver/Options.lean}, @code{versionText}).
+
+No input files are required; if input files are given, they are ignored.
+@option{--version} takes precedence over every other option that has an
+effect: command-line parsing happens first, so an unknown option anywhere
+on the command line is still rejected, but @option{--version} is checked
+before any input file is examined, before the sysroot is found, and
+before any input is compiled or linked (@file{C23/Driver/Main.lean}).
+
+@item --help
+@opindex help
+@cindex help, usage summary
+Print a usage summary to standard output and exit with status 0.  The
+summary begins with @samp{Usage: c23cc [options] file...}, lists the
+options by class, in the order of the option classes of this manual
+(overall, C dialect, warning, optimization and code generation,
+preprocessor and directory, linker), and ends with the bug-reporting
+address:
+
+@smallexample
+Report bugs to: https://github.com/114514-Quant/c23-toolchain/issues
+@end smallexample
+
+@noindent
+Like @option{--version}, no input files are required and none are
+compiled.  @option{--help} is an immediate option: it is handled before
+command-line parsing, so it works even on a command line that also
+contains unrecognized options (@file{C23/Driver/Main.lean}).
+@end table
+
+@node Output File Names
+@subsection Output File Names
+@cindex output file names
+@cindex a.out
+
+The output file name is chosen as follows (@file{C23/Driver/Main.lean},
+@code{outputFor}):
+
+@itemize @bullet
+@item
+If @option{-o @var{file}} is given, @var{file} is used exactly as written
+for the output of that invocation.
+
+@item
+With @option{-c}, the output is the input file's base name with its suffix
+replaced by @code{.o}, written in the current working directory, not in the
+input file's directory: @command{c23cc -c sub/deep.c} writes @file{deep.o}.
+
+@item
+With @option{-S}, the output is the base name with its suffix replaced by
+@code{.s}.
+
+@item
+With @option{-E}, the output goes to standard output unless @option{-o} is
+given.
+
+@item
+When linking, the executable is written to @file{a.out} unless
+@option{-o @var{file}} is given.
+@end itemize
+
+@option{-c}, @option{-S}, or @option{-E} together with more than one input
+file and @option{-o} is an error:
+
+@smallexample
+c23cc: error: cannot specify -o with -c, -S or -E and multiple source files
+@end smallexample
+
+@noindent
+With several inputs and no @option{-o}, each input produces its own output
+file: @command{c23cc -c t.c t2.c} writes @file{t.o} and @file{t2.o}.  With
+@option{-E} and no @option{-o}, the preprocessed output of all inputs is
+written to standard output in input order.
+
+The @option{-o} option must be followed by the file name as a separate
+argument; @option{-o} as the last command-line argument is rejected as an
+unknown option.  If @option{-o} is given more than once, the last one wins.
+
+Object and archive inputs are rejected whenever linking is not performed:
+
+@smallexample
+c23cc: error: linker input file 't.o' unused because linking not done
+@end smallexample
+
+@noindent
+This is an error, not a warning, and applies to @option{-c}, @option{-S},
+and @option{-E} alike.
+
+@node Exit Status
+@subsection Exit Status
+@cindex exit status
+
+@command{c23cc} exits with status 0 when the requested operation completes
+successfully, and with status 1 when it fails.  Failure includes an unknown
+option, no input files, an unsupported input file, a linker input in a
+non-linking mode, and any diagnostic issued while compiling.  Diagnostics
+are written to standard error in the form
+
+@smallexample
+@var{file}:@var{line}:@var{column}: error: @var{message}
+@end smallexample
+
+@noindent
+for example
+
+@smallexample
+e.c:1:24: error: use of undeclared identifier 'undeclared_fn'
+@end smallexample
+
+A missing input file is not reported as a diagnostic; it fails with an
+uncaught exception and exit status 1 (@pxref{Input File Types}).
+
+@node Unsupported Overall Options
+@subsection Unsupported Overall Options
+@cindex unsupported options
+
+Every argument beginning with @samp{-} that is not recognized is rejected
+as an unknown option, for example @option{-Zfoo}:
+
+@smallexample
+c23cc: error: unknown option '-Zfoo'
+@end smallexample
+
+@noindent
+with exit status 1 (@pxref{Exit Status}).  No usage summary is printed
+with the error; the usage summary is what @option{--help} prints
+(@pxref{Overall Options}).
+
+Options that this implementation accepts for GCC compatibility but does
+not implement are never silently ignored: an unknown @option{-W@var{name}}
+produces an @samp{unknown warning option} warning and an unknown
+@option{-f} or @option{-m} option an @samp{unrecognized command-line
+option} warning; compilation then continues
+(@pxref{Warning Options}).  A few options are accepted and do nothing
+without a warning, because they describe the only supported
+configuration: @option{-static}, @option{-pthread}, @option{-m64} and
+@option{-march=x86-64} (with the @option{-v2}, @option{-v3} and
+@option{-v4} suffixes).  The PIC and PIE options @emph{are} implemented:
+@option{-fPIC}/@option{-fpic} select position-independent code,
+@option{-fPIE}/@option{-fpie} select PIE code generation, and
+@option{-pie}/@option{-static-pie} link a static position-independent
+executable (@pxref{Code Gen Options}, @pxref{Link Options}).  The dialect, warning, and optimization options
+that @emph{are} implemented are described in the sections covering their
+categories; see @ref{C Dialect Options}, @ref{Warning Options},
+@ref{Optimize Options}, and @ref{Code Gen Options}.

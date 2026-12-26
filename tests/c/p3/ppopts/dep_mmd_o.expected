@@ -1,0 +1,1 @@
+out.o: t.c h.h sub/g.h

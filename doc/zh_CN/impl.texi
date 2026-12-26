@@ -1,0 +1,35 @@
+@c doc/zh_CN/impl.texi —— 中文版，译自 doc/impl.texi
+@node C Implementation-Defined Behavior
+@chapter C 实现定义行为
+@cindex 实现定义行为
+@cindex 可移植性
+
+@c N3220 = ISO/IEC 9899:2024 工作草案
+@cindex ISO/IEC 9899:2024
+@cindex N3220
+
+@cindex 附录 J
+C 的@emph{一致实现}（conforming implementation）必须就 ISO/IEC 9899:2024（C23 标准，此处以 N3220 工作草案的形式发布）附录 J.3 列出的每个领域记录其行为选择。本章按这些条目在附录 J.3 中出现的顺序记录 lean-c23 工具链的这些选择。每一项逐字引用标准中的要求（包括标准在括号中给出的条款号），然后说明本实现的做法。
+
+该工具链是自包含的：编译器 @command{c23cc}、汇编器和链接器都面向同一个单一平台，因此这里记录的选择在整个工具链中是一致的。目标是采用 System V AMD64 ABI 的 x86-64 Linux；C 数据模型见 @ref{Data Model and Type Layout}，整个平台见 @ref{x86-64 Linux Target}。
+
+当某一行为直接来自 System V AMD64 ABI、目标平台或 C23 标准本身时，本章会说明这一点，并指向实现或检查它的源文件或测试。当实现目前尚未达到标准允许或要求的内容时，本章也会如实说明：这里的描述旨在如实反映工具链的现状，而不是愿景。这些行为分布在编译器前端（@file{C23/Sema/}）、布局与降级遍（@file{C23/Sema/Layout.lean}、@file{C23/IR/}）以及驱动（@file{C23/Driver/}）中实现。
+
+本章各节遵循附录 J.3 的子条款：翻译（@ref{Translation implementation}）；环境（@ref{Environment implementation}）；标识符（@ref{Identifiers implementation}）；字符（@ref{Characters implementation}）；整数（@ref{Integers implementation}）；浮点（@ref{Floating point implementation}）；数组与指针（@ref{Arrays and pointers implementation}）；提示（@ref{Hints implementation}）；结构体、联合、枚举与位域（@ref{Structures unions enumerations and bit-fields implementation}）；限定符（@ref{Qualifiers implementation}）；预处理指令（@ref{Preprocessing directives implementation}）；库函数（@ref{Library functions implementation}）；体系结构（@ref{Architecture implementation}）；以及区域设置相关行为（@ref{Locale-specific behavior implementation}）。
+
+@menu
+* Translation implementation::
+* Environment implementation::
+* Identifiers implementation::
+* Characters implementation::
+* Integers implementation::
+* Floating point implementation::
+* Arrays and pointers implementation::
+* Hints implementation::
+* Structures unions enumerations and bit-fields implementation::
+* Qualifiers implementation::
+* Preprocessing directives implementation::
+* Library functions implementation::
+* Architecture implementation::
+* Locale-specific behavior implementation::
+@end menu

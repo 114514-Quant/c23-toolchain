@@ -1,0 +1,14 @@
+known-answer    ok  (ababab -> 97 98 258 258 EOD)
+empty            ok       0 ->      0 codes (0 permil of input)
+one byte         ok       1 ->      2 codes (2000 permil of input)
+ababab           ok       6 ->      5 codes (833 permil of input)
+abcabc*4000      ok    4000 ->    155 codes (38 permil of input)
+bytes 0..255     ok     256 ->    257 codes (1003 permil of input)
+lcg*60000        ok   60000 ->  58355 codes (972 permil of input)
+fib-digits*2000  ok    2000 ->     86 codes (43 permil of input)
+fox*900          ok     900 ->    251 codes (278 permil of input)
+shrink-check     ok  5000 identical bytes -> 101 codes
+corrupt-check    ok  (bad streams rejected)
+reset-stress      ok  60000 bytes -> 58374 codes, 15 CLEAR cycles
+leading-clear     ok  (CLEAR 97 98 EOD -> "ab")
+== summary: all ok (0 failures) ==

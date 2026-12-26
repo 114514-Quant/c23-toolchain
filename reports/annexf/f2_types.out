@@ -1,0 +1,57 @@
+sizeof: float=4 double=8 long_double=16 float_t=4 double_t=8
+FLT_RADIX=2 FLT_EVAL_METHOD=0 FLT_ROUNDS=1 DECIMAL_DIG=21
+mant_dig: FLT=24 DBL=53 LDBL=64
+dig: FLT=6 DBL=15 LDBL=18
+max_exp: FLT=128 DBL=1024 LDBL=16384
+min_exp: FLT=-125 DBL=-1021 LDBL=-16381
+epsilon: FLT=0x1p-23 DBL=0x1p-52 LDBL=0x8p-66
+min: FLT=0x1p-126 DBL=0x1p-1022 LDBL=0x8p-16385
+max: FLT=0x1.fffffep+127 DBL=0x1.fffffffffffffp+1023 LDBL=0xf.fffffffffffffffp+16380
+true_min: FLT=0x1p-149 DBL=0x0.0000000000001p-1022 LDBL=0x0.000000000000001p-16385
+IS_IEC_60559: FLT=1 DBL=1 LDBL=0
+PASS FLT_RADIX==2
+PASS FLT_EVAL_METHOD==0 (no excess precision)
+PASS float_t==float
+PASS double_t==double
+PASS FLT_IS_IEC_60559==1
+PASS DBL_IS_IEC_60559==1
+PASS LDBL_IS_IEC_60559==0 (non-IEC extension)
+PASS mantissa digits 24/53/64
+PASS max exponents 128/1024/16384
+PASS min exponents -125/-1021/-16381
+PASS binary32: 1+2^-23 > 1
+PASS binary32: 1+2^-24 == 1
+PASS binary64: 1+2^-52 > 1
+PASS binary64: 1+2^-53 == 1
+PASS binary80: 1+2^-63 > 1
+PASS binary80: 1+2^-64 == 1
+PASS FLT_TRUE_MIN is subnormal
+PASS DBL_TRUE_MIN is subnormal
+PASS LDBL_TRUE_MIN is subnormal
+PASS subnormal/2 underflows to 0
+PASS subnormal*2 exact
+PASS LDBL subnormal*2 exact
+PASS -0.0 literal has sign bit
+PASS -(0.0) is -0.0
+PASS -0.0 == 0.0
+PASS +1 * +0 = +0
+PASS -1 * +0 = -0
+PASS +0 + +0 = +0
+PASS -0 + -0 = -0
+PASS +0 - +0 = +0
+PASS +0 / -1 = -0
+INFINITY: float=7f800000 double=7ff0000000000000
+NAN: double=7ff8000000000000
+PASS float INFINITY = 0x7f800000
+PASS double INFINITY = 0x7ff0000000000000
+PASS double NAN = 0x7ff8000000000000 (quiet)
+PASS INFINITY positive inf
+PASS NAN is quiet NaN
+PASS DBL_SNAN is signaling NaN
+DBL_SNAN: double=7ff8000000000000 sNaN=7ff0000000000001
+PASS DBL_SNAN has sNaN bit pattern
+1.0L/3.0L = 0xa.aaaaaaaaaaaaaabp-5
+LDBL_MAX/2 = 0xf.fffffffffffffffp+16379
+LDBL_TRUE_MIN*2 = 0x0.000000000000002p-16385
+PASS 1/3 in binary80 (64-bit mantissa)
+F.2 probe done: 0 failures

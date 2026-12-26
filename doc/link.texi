@@ -1,0 +1,686 @@
+@c doc/link.texi -- DOC-LINK
+@node The Linker
+@chapter The Linker
+
+@cindex linker
+@cindex linking, static
+@cindex static linking
+@command{c23cc} contains a built-in linker: there is no separate
+@command{ld} program, and no external linker is ever invoked.  When a link
+is performed (that is, when none of @option{-E}, @option{-S}, @option{-c}
+or @option{-fsyntax-only} is given), the driver collects the input objects,
+resolves symbols, lays out the image and writes a static ELF64 executable
+named @file{a.out}, or the file given with @option{-o}
+(@file{C23/Driver/Main.lean}).  The linker itself is implemented in
+@file{C23/Link/Main.lean}, @file{C23/Link/Resolve.lean},
+@file{C23/Link/Layout.lean} and @file{C23/Link/Ar.lean}; the executable
+writer is @file{C23/Elf/Exec.lean}.
+
+The linker is a static linker only.  It accepts relocatable object files
+and static archives, merges input sections into a fixed set of output
+segments, and supports strong and weak symbols, thread-local storage
+(@code{PT_TLS} and the @code{R_X86_64_TPOFF32}/@code{TPOFF64} relocation
+types, x86-64 TLS variant II), constructor arrays
+(@code{.init_array}/@code{.fini_array}/@code{.preinit_array}), non-alloc
+sections such as @code{.debug_*}, and a full section header table with a
+symbol table.  It also writes shared objects with @option{-shared}
+(@pxref{Linker Shared Objects}); it does not read shared objects as
+inputs, and there are no position-independent executables
+(@pxref{Linker Unsupported Features}).
+
+@menu
+* Linker Input Files::            Objects and archives the linker accepts
+* Linker Symbol Resolution::      Strong and weak symbols, error cases
+* Linker Archive Extraction::     On-demand member extraction with re-scanning
+* Linker Section Classification:: How input sections are merged
+* Linker String Merging::         Mergeable string sections (@code{SHF_MERGE})
+* Linker Output Segments::        Segment addresses and alignment
+* Linker TLS Support::            The TLS template and TLS relocations
+* Linker Constructor Arrays::     @code{.init_array} and friends
+* Linker Relocation Processing::  Supported relocation types and overflow checks
+* Linker Output Format::          The ELF64 executable that is written
+* Linker Shared Objects::         @code{ET_DYN} output for @option{-shared}
+* Linker Unsupported Features::   What the linker does not implement
+@end menu
+
+@node Linker Input Files
+@section Linker Input Files
+
+@cindex object files, linker input
+@cindex archives, linker input
+@cindex ELF relocatable objects
+The linker accepts two kinds of input files, recognized by their file name
+suffix (@file{C23/Driver/Main.lean}): relocatable object files
+(@option{.o}), and static archives (@option{.a}).  The objects produced in
+memory for @option{.c} and @option{.s} inputs go through the same path.
+
+An object file must be a little-endian ELF64 @code{ET_REL} file for
+@code{EM_X86_64} (@file{C23/Elf/Rel.lean}).  Objects written by
+@command{c23cc} itself and objects produced by GNU @command{as} are both
+accepted: sections are classified by their section type and flags, so any
+section name is preserved, and GNU @command{as} section symbols (which
+have empty names) are named after their sections.  A file that is not
+ELF64, not little-endian, not @code{ET_REL}, or not for @code{EM_X86_64}
+is rejected with a diagnostic that names the file, such as
+@samp{x.o: not an ELF file}, @samp{x.o: not a relocatable object
+(e_type = 2)} or @samp{x.o: unsupported machine 3}
+(@file{C23/Elf/Rel.lean}).
+
+An archive must be in the GNU @command{ar} format (@file{C23/Link/Ar.lean}):
+the magic @samp{!<arch>\n}, a 60-byte ASCII member header per member
+(name, mtime, uid, gid, mode, size, and the @samp{`\n} terminator), member
+data padded to an even length, the GNU @samp{/} symbol-index member, and
+the @samp{//} long-name table with member names longer than 15 characters
+referenced as @samp{/N}.  The symbol index is consumed and skipped: the
+linker extracts members using the members' own symbol tables, so an
+archive without a symbol index is accepted as well.  Every archive member
+must be a relocatable object file; a member that is not is rejected with a
+diagnostic that names it as @samp{@var{archive}(@var{member})}.
+
+@cindex @command{c23ar}
+Archives are usually created with @command{c23ar} (@pxref{Invoking c23ar}).
+The linker never reads shared objects, dynamic
+libraries or linker scripts; the @option{-l} and @option{-L} options only
+select which static archives are added to the link
+(@pxref{Link Options}).
+
+@node Linker Symbol Resolution
+@section Linker Symbol Resolution
+
+@cindex symbol resolution
+@cindex strong symbols
+@cindex weak symbols
+@cindex multiple definition
+@cindex undefined reference
+The linker builds one global symbol table from all selected input objects
+(@file{C23/Link/Resolve.lean}).  Local symbols are never merged.  For each
+non-local symbol name:
+
+@itemize @bullet
+@item
+A strong definition overrides a weak definition.  A weak definition never
+overrides a strong one; the weak one is silently ignored.  If several weak
+definitions of one name exist, the first one in input order is used.
+
+@item
+Two strong definitions of one name are an error:
+@samp{multiple definition of `x'}.
+
+@item
+A strong undefined reference that no selected object defines is an error
+after archive extraction: @samp{undefined reference to `x'}.
+
+@item
+A weak undefined reference needs no definition: it resolves to address 0.
+@end itemize
+
+@cindex common symbols
+Common symbols are not supported: a symbol with the special section index
+@code{SHN_COMMON} (for example one produced by GNU @command{as} for a
+@code{.comm} directive) is treated as an undefined reference, not as a
+tentative definition, and usually ends in @samp{undefined reference to
+`x'}.
+
+@cindex entry symbol
+@cindex @code{_start}
+The entry symbol is @code{_start}; there is no command-line option to
+select a different entry symbol.  If no selected object defines
+@code{_start}, the link fails with @samp{undefined entry symbol `_start'}.
+
+Linker diagnostics carry no source position and are printed in the usual
+diagnostic format with an empty location, for example
+@samp{:0:0: error: multiple definition of `x'}.
+
+@node Linker Archive Extraction
+@section Linker Archive Extraction
+
+@cindex archives, member extraction
+@cindex archive search order
+Archive members are pulled into the link on demand
+(@file{C23/Link/Resolve.lean}):
+
+@enumerate
+@item
+All object inputs are processed first, in command-line order.
+
+@item
+The archives are swept left to right, in command-line order, and within
+each archive members are examined in archive order.  A member is pulled
+into the link when it defines at least one symbol that is currently an
+undefined strong reference.
+
+@item
+The sweep is repeated until a full pass pulls no new member.  A member
+pulled late can therefore satisfy references of members pulled earlier,
+and dependencies between two archives are resolved regardless of their
+order.
+
+@item
+When several members define the same symbol, the first one encountered
+wins; later members are not pulled for that symbol.  A member pulled for
+a different symbol can still bring a conflicting definition of a name
+another member already defined, which is then a @samp{multiple
+definition} error.
+@end enumerate
+
+Because of the repeated sweeps, the relative order of object and archive
+inputs does not matter, unlike the traditional single-pass Unix linker
+semantics where @samp{libx.a} must follow the objects that reference it.
+There is no @option{--start-group} or @option{--end-group} option, and
+none is needed.
+
+@node Linker Section Classification
+@section Linker Section Classification
+
+@cindex section classification
+@cindex merging sections
+Every allocating input section (@code{SHF_ALLOC}) is assigned to one of
+seven output classes; TLS sections never reach this classification (they
+are merged into the TLS template, @pxref{Linker TLS Support}), and
+non-TLS non-allocating sections are collected into merged non-alloc
+output sections of their own (@pxref{Linker Output Format})
+(@file{C23/Link/Layout.lean}).  The classes are:
+
+@enumerate 0
+@item
+Executable: sections with @code{SHF_EXECINSTR}.
+
+@item
+Read-only data: non-executable, non-writable, non-@code{SHF_NOBITS}
+sections.
+
+@item
+Writable data: non-executable sections with @code{SHF_WRITE}.
+
+@item
+No-bits: sections with @code{SHF_NOBITS}.
+
+@item
+@code{.init_array}: sections of type @code{SHT_INIT_ARRAY} or named
+@code{.init_array@dots{}} (@pxref{Linker Constructor Arrays}).
+
+@item
+@code{.fini_array}: sections of type @code{SHT_FINI_ARRAY} or named
+@code{.fini_array@dots{}}.
+
+@item
+@code{.preinit_array}: sections named @code{.preinit_array@dots{}} ---
+recognized by name before the flags, because the assembler may type them
+as @code{SHT_INIT_ARRAY}.
+@end enumerate
+
+The flags decide; the section name only breaks ties for sections without
+distinguishing flags: a flag-less section whose name starts with
+@code{.bss} is treated as no-bits, one starting with @code{.text} as
+executable, and one starting with @code{.data} as writable.  Arbitrary
+section names produced by GNU @command{as} (for example
+@code{.text.startup}, @code{.data.rel.ro} or @code{.rodata.str1.1})
+therefore land in the right segment.
+
+Within a class, each input section is placed at the next offset aligned
+to the section's required alignment (an alignment of 0 is treated as 1).
+The gaps created by alignment are filled with @code{0x90} (@code{NOP})
+bytes in the executable class and with zero bytes in the other classes.
+
+Section groups (@code{SHT_GROUP}, COMDAT) are not honored: group sections
+are ignored, and every member section of every selected input is linked.
+Two objects that each define the same COMDAT section therefore produce
+duplicate symbol errors instead of being merged.
+
+@node Linker String Merging
+@section Linker String Merging
+
+@cindex string merging
+@cindex @code{SHF_MERGE}
+@cindex @code{SHF_STRINGS}
+@cindex @code{.rodata.str1}
+Input sections that carry both @code{SHF_MERGE} and @code{SHF_STRINGS}
+(@code{SHF_MERGE|SHF_STRINGS}, @code{SHT_PROGBITS}) hold NUL-terminated
+strings of a fixed element width and are merged by content
+(@file{C23/Link/Layout.lean}).  The compiler puts string literals there:
+@code{.rodata.str1.1} for @code{char} and @code{char8_t} literals,
+@code{.rodata.str1.2} for @code{char16_t} literals and
+@code{.rodata.str1.4} for @code{char32_t}/@code{wchar_t} literals, so
+literals of different element widths never merge with each other
+(@pxref{Linker Section Classification}).
+
+The element size is taken from the numeric suffix of the section name
+(@code{.rodata.str1.@var{w}}), falling back to the section's
+@code{sh_entsize} and then to 1.  Every input section is split into whole
+units, a unit being the bytes from the current position up to and
+including the terminating zero element; a trailing unterminated tail
+stays a unit of its own.  Units are deduplicated across all inputs: a
+unit that is byte-equal to an already-placed unit shares its copy, and a
+unit that is a tail of an already-placed unit shares the tail (the
+behaviour of GNU @command{ld} for @code{SHF_MERGE|SHF_STRINGS} sections).
+The merged units of one element width are appended, in the order the
+inputs are processed, after the normal sections of their output class,
+aligned to the element size.  The compiler's own mergeable sections are
+marked writable (a spurious flag the internal assembler adds to every
+named section); for sections named @code{.rodata@dots{}} the name, not
+the flag, decides the output class, so merged string literals land in
+the read-only data region.
+
+Every reference into a merged section --- a symbol defined in it, or a
+relocation against one, with its addend --- is rewritten to the merged
+copy: the symbol value and the relocation's effective address are
+computed from the offset the reference points at inside its input
+section, mapped through the unit placement.  Interior pointers such as
+@code{"prefix:tail" + 7} therefore resolve to the same bytes they pointed
+at before the merge, wherever those bytes ended up.
+
+Literals with embedded NUL bytes are not placed in mergeable sections by
+the compiler (the same policy as GCC's @code{mergeable_string_section}):
+the linker merges per NUL-terminated unit, so a literal containing a NUL
+would be torn into pieces and lose its contiguous byte image.  Such
+literals go to an ordinary read-only section instead.  The linker itself
+splits whatever a @code{SHF_MERGE|SHF_STRINGS} section contains at NUL
+units and relocates interior references into the right unit, so objects
+produced by other tools keep working.
+
+@node Linker Output Segments
+@section Linker Output Segments
+
+@cindex memory layout
+@cindex segments
+@cindex page alignment
+@cindex base address
+The four classes become up to three loadable regions with fixed virtual
+addresses (@file{C23/Link/Layout.lean}); the TLS template, when present,
+becomes a fourth region (@pxref{Linker TLS Support}):
+
+@enumerate
+@item
+The executable region starts at @code{0x401000} (the default load address
+@code{0x400000} plus one page).
+
+@item
+The read-only data region starts at the next @code{0x1000}-aligned
+address after the end of the executable region.
+
+@item
+The writable data region starts at the next @code{0x1000}-aligned
+address after the end of the read-only region.
+
+@item
+The writable segment covers data and @code{.bss}: it starts at the
+writable data region, and its @code{p_memsz} extends over the
+@code{.bss} bytes, which occupy no file space.
+@end enumerate
+
+Each nonempty region becomes one @code{PT_LOAD} segment: the executable
+segment is readable and executable, the read-only data segment is
+read-only, and the writable segment is readable and writable.  All
+segments have @code{p_align} @code{0x1000}, and the file offset of a
+segment is @code{p_vaddr - 0x400000}, so @code{p_offset} and
+@code{p_vaddr} are congruent modulo @code{p_align}.  The @code{.bss}
+bytes are placed after the writable data, aligned to the largest
+alignment of any no-bits input section (at least 16 bytes).
+
+@cindex entry point
+The entry point of the executable is the address of the symbol
+@code{_start} (@pxref{Linker Symbol Resolution}).
+
+@node Linker TLS Support
+@section Linker TLS Support
+
+@cindex TLS, thread-local storage
+@cindex @code{PT_TLS}
+@cindex TLS variant II
+The linker merges the @code{SHF_TLS} sections of all selected inputs
+(@code{.tdata} first, then @code{.tbss}) into one TLS template
+(@file{C23/Link/Layout.lean}).  The template becomes its own
+read-and-write @code{PT_LOAD} segment placed after the writable data
+segment, page aligned, and is additionally described by a @code{PT_TLS}
+program header whose @code{p_filesz} covers the initialised part
+(@code{.tdata}) and whose @code{p_memsz} covers the whole template
+(@code{.tdata} plus @code{.tbss}).
+
+@cindex @code{R_X86_64_TPOFF32}
+TLS relocations are resolved relative to the thread pointer, which points
+at the end of the template rounded up to the template alignment (x86-64
+TLS variant II, local-exec): with @code{off} the symbol's offset in the
+template and @code{tlsSize} the rounded-up template size,
+
+@multitable @columnfractions .35 .30 .35
+@headitem Name @tab Value @tab Field
+@item @code{R_X86_64_TPOFF32}
+@tab @code{off + A - tlsSize}
+@tab 4 bytes, signed
+@item @code{R_X86_64_TPOFF64}
+@tab @code{off + A - tlsSize}
+@tab 8 bytes
+@item @code{R_X86_64_DTPOFF32}
+@tab @code{off}
+@tab 4 bytes, signed
+@item @code{R_X86_64_DTPOFF64}
+@tab @code{off}
+@tab 8 bytes
+@item @code{R_X86_64_DTPMOD64}
+@tab 1 (the local module)
+@tab 8 bytes
+@end multitable
+
+@code{TPOFF32}/@code{TPOFF64} values are therefore negative: a variable
+at the start of the template has @code{tpoff} @code{-tlsSize}.  A program
+that does not use the dynamic loader must set the thread pointer itself
+(for example with @code{arch_prctl(ARCH_SET_FS, tls_vaddr + round_up(tls_memsz, tls_align))}).
+
+@cindex TLS block size
+The template size that the relocations use,
+@code{tlsSize = round_up(p_memsz, p_align)}, is a contract between the
+linker and the C library runtime: @file{libc/src/process/start.c}
+initialises the main thread's copy at @code{main_tcb - tlsSize} with
+@code{tlsSize} computed by the same rounding from the @code{PT_TLS}
+program header, so a @code{tpoff} computed by the linker always lands on
+the byte the runtime copied.  If the two sides ever round differently
+(for example one rounds to 16 and the other to @code{p_align}), the
+initialised values of small @code{p_align} templates become unreadable.
+
+@cindex AT_PHDR, program headers not covered
+One known layout limitation: the first @code{PT_LOAD} segment starts at
+file offset @code{0x1000}, so the ELF header and the program header
+table are not covered by any loadable segment.  The kernel therefore
+cannot report a valid @code{AT_PHDR} through the auxiliary vector, and
+@file{libc/src/process/start.c} falls back to reading the program
+headers from @code{/proc/self/exe} to find the @code{PT_TLS} header.
+GNU ld's static executables avoid this by making the first
+@code{PT_LOAD} start at file offset 0 with @code{p_vaddr} at the base
+address, so the headers are mapped; the ELF writer
+(@file{C23/Elf/Exec.lean}) currently derives every file offset as
+@code{vaddr - defaultBase} and rejects segments below
+@code{defaultBase + 0x1000}, which is what keeps the headers uncovered.
+
+@node Linker Constructor Arrays
+@section Linker Constructor Arrays
+
+@cindex @code{.init_array}
+@cindex constructor arrays
+Writable input sections named @code{.preinit_array}, @code{.init_array}
+and @code{.fini_array} --- with an optional numeric priority suffix, as
+in @code{.init_array.00101} --- or carrying the matching
+@code{SHT_INIT_ARRAY}/@code{SHT_FINI_ARRAY} types are collected into one
+output section each, placed after @code{.data} with 8-byte entries.  The
+arrays are recognized by section type or name before the flags are
+consulted, so an object is recognized whether or not the assembler set
+the writable flag; the internal assembler gives the family the
+@code{a} and @code{w} flags and the matching
+@code{@@init_array}/@code{@@fini_array} type by default, like GNU
+@command{as}.
+
+Within each array the entries are ordered by priority: sections with a
+numeric suffix come first, sorted by that number ascending, and plain
+sections follow in link order (the order GNU @command{ld} and
+@command{lld} use).  The @code{.preinit_array} entries are merged in
+front of the @code{.init_array} entries, so one forward walk of the
+merged region runs the GNU order preinit array, then init array; the
+output has no separate @code{.preinit_array} section.  The linker emits
+the merged @code{.fini_array} with its entries reversed, so a startup
+module that walks the array forwards (as
+@file{libc/src/process/start.c} does) runs the destructors in reverse
+priority order.
+
+The linker defines @code{__preinit_array_start}/@code{__preinit_array_end},
+@code{__init_array_start}/@code{__init_array_end} and
+@code{__fini_array_start}/@code{__fini_array_end} for every program ---
+with @code{start} equal to @code{end} when the corresponding array is
+empty --- unless an input defines them itself; a startup module can
+iterate from @code{start} to @code{end} to run the constructors.
+
+@node Linker Relocation Processing
+@section Linker Relocation Processing
+
+@cindex relocations
+@cindex @code{R_X86_64_64}
+The x86-64 relocation types in the table below are resolved directly (@file{C23/Link/Layout.lean},
+@file{C23/Core/Obj.lean}).  @code{S} is the value of the referenced
+symbol, @code{A} the addend carried by the relocation, and @code{P} the
+address of the relocated field:
+
+@multitable @columnfractions .30 .10 .30 .30
+@headitem Name @tab Num @tab Value @tab Field
+@item @code{R_X86_64_64}
+@tab 1
+@tab @code{S + A}
+@tab 8 bytes
+@item @code{R_X86_64_PC32}
+@tab 2
+@tab @code{S + A - P}
+@tab 4 bytes, signed
+@item @code{R_X86_64_PLT32}
+@tab 4
+@tab @code{S + A - P}
+@tab 4 bytes, signed
+@item @code{R_X86_64_32}
+@tab 10
+@tab @code{S + A}
+@tab 4 bytes, unsigned
+@item @code{R_X86_64_32S}
+@tab 11
+@tab @code{S + A}
+@tab 4 bytes, signed
+@end multitable
+
+The TLS relocation types (@code{R_X86_64_TPOFF32},
+@code{R_X86_64_TPOFF64}, @code{R_X86_64_DTPOFF32},
+@code{R_X86_64_DTPOFF64} and @code{R_X86_64_DTPMOD64}) are resolved
+against the TLS template rather than against virtual addresses
+(@pxref{Linker TLS Support}).
+
+@code{R_X86_64_PLT32} is treated exactly like @code{R_X86_64_PC32}: there
+is no procedure linkage table, so the link-time value of @code{L} is
+@code{S}.
+
+The value @code{S} of a relocation's symbol is the address of a local
+symbol of the same object (its section's output address plus the symbol
+value), or the final address of the symbol in the global symbol table.
+A weak undefined symbol resolves to 0, as does a reference to a linker-provided symbol such as @code{_GLOBAL_OFFSET_TABLE_} (which GNU @command{as} leaves undefined in TLS objects).
+
+A value that does not fit in its field aborts the link with a diagnostic
+such as @samp{relocation truncated to fit: R_X86_64_32 against symbol
+`x'} (@file{C23/Link/Layout.lean}).  The ranges are:
+
+@itemize @bullet
+@item
+@code{R_X86_64_32} requires @code{0 <= S + A <= 4294967295} (the stored
+value is zero-extended).
+
+@item
+@code{R_X86_64_32S} requires @code{-2147483648 <= S + A <= 2147483647}
+(the stored value is @code{S + A}); @code{R_X86_64_PC32} and
+@code{R_X86_64_PLT32} require @code{-2147483648 <= S + A - P <=
+2147483647}.
+
+@item
+@code{R_X86_64_64} always fits.
+@end itemize
+
+A relocation whose type the object reader does not know is rejected when
+the object is read, with a diagnostic that names the file, such as
+@samp{x.o: unsupported relocation type 3} (@file{C23/Elf/Rel.lean}).  A
+type the reader knows but the layout pass does not implement is rejected
+when relocations are applied, with a diagnostic that names the file, the
+input section, the offset within it, the type name and number, and the
+referenced symbol, such as @samp{x.o: unimplemented relocation
+R_X86_64_TLSGD (type 19) in section '.text' at offset 6 against `foo'}
+(@file{C23/Link/Layout.lean}).  A relocation is never silently resolved
+as @code{S + A} when its type is not implemented: the implemented set is
+the plain data/code forms (@code{R_X86_64_64}, @code{R_X86_64_32},
+@code{R_X86_64_32S}), the PC-relative and PLT forms
+(@code{R_X86_64_PC32}, @code{R_X86_64_PLT32}), the GOT-based forms
+(@code{R_X86_64_GOTPCREL}, @code{R_X86_64_GOTPCRELX},
+@code{R_X86_64_REX_GOTPCRELX}, @code{R_X86_64_GOTTPOFF}) and the
+local-exec TLS forms (@code{R_X86_64_TPOFF32},
+@code{R_X86_64_TPOFF64}, @code{R_X86_64_DTPOFF32},
+@code{R_X86_64_DTPOFF64}, @code{R_X86_64_DTPMOD64}).  Everything else
+--- for example @code{R_X86_64_COPY}, @code{R_X86_64_GLOB_DAT},
+@code{R_X86_64_JUMP_SLOT}, @code{R_X86_64_RELATIVE},
+@code{R_X86_64_PC64}, @code{R_X86_64_GOTOFF64},
+@code{R_X86_64_GOTPC32}, @code{R_X86_64_TLSGD} and
+@code{R_X86_64_TLSLD} --- aborts the link with that diagnostic.
+
+@node Linker Output Format
+@section Linker Output Format
+
+@cindex executable, output format
+@cindex ELF, @code{ET_EXEC}
+@cindex program headers
+@cindex section headers
+@cindex symbol table
+The linker writes a static ELF64 @code{ET_EXEC} executable for
+@code{EM_X86_64} (@file{C23/Elf/Exec.lean}).  The file contains, in this
+order:
+
+@itemize @bullet
+@item
+An ELF header whose @code{e_entry} is the address of @code{_start}.
+
+@item
+One @code{PT_LOAD} program header per segment, plus one @code{PT_TLS}
+header when the program has thread-local storage
+(@pxref{Linker TLS Support}), plus one @code{PT_GNU_STACK} header with
+read and write permission and @code{p_align} @code{0x10}; the stack is
+never executable and the @code{PT_GNU_STACK} header itself is not
+loaded.  There is no @code{PT_INTERP} and no dynamic section: the
+executable is static.
+
+@item
+The segment contents, at file offset @code{p_vaddr - 0x400000}.
+
+@item
+The contents of the non-alloc output sections (@code{.debug_*} and
+friends), with their relocations already applied.
+
+@item
+The section header table: a @code{NULL} section, one section per output
+class and constructor array (@code{.text}, @code{.rodata}, @code{.data},
+@code{.init_array}, @code{.fini_array}, @code{.bss}, @code{.tdata},
+@code{.tbss}, each written only when nonempty), one section per
+non-alloc group, and the metadata sections
+@code{.symtab}, @code{.strtab} and @code{.shstrtab}.
+@end itemize
+
+The @code{.symtab} section is always written so that @command{readelf}
+and @command{objdump} can resolve names; it contains one global entry
+per non-local symbol, with the symbol's address and size, its type
+(@code{TLS} for thread-local symbols, @code{FUNC} for symbols in
+executable sections, @code{NOTYPE} for symbols that no output section
+contains, @code{OBJECT} otherwise) and the index of the section that
+contains it (@code{ABS} when no section does).  The value of a
+@code{TLS} symbol in @code{.tdata} is its offset within the TLS
+template; the value of one in @code{.tbss} is that offset minus the
+size of @code{.tdata}.  Local symbols are not listed.
+
+The output file is made executable: @command{c23cc} sets read, write and
+execute permission for the owner and read and execute permission for
+group and others.
+
+@cindex @command{c23-objdump}
+To inspect the linker's output, disassemble the executable sections of an
+object or executable with @command{c23-objdump}:
+@smallexample
+c23-objdump @var{file}
+@end smallexample
+
+@node Linker Shared Objects
+@section Linker Shared Objects
+
+@cindex shared objects, output format
+@cindex @code{ET_DYN}
+@cindex dynamic section
+@cindex @code{DT_SONAME}
+With @option{-shared} (@pxref{Shared Libraries}) the linker writes an
+@code{ET_DYN} shared object for @code{EM_X86_64}
+(@file{C23/Elf/Dyn.lean}) instead of the static @code{ET_EXEC} executable
+of the previous section.  The image is position independent: it is linked
+at a base address of @code{0} and every loadable segment is page-aligned,
+so the loader can map it anywhere.
+
+The file contains, in this order:
+
+@itemize @bullet
+@item
+An ELF header of type @code{ET_DYN} with no @code{e_entry} (a shared
+object has no entry point).
+
+@item
+The dynamic-linking sections, all allocatable and addressed through the
+dynamic section: @code{.dynsym} (the exported and imported symbols, with
+@code{HASH} and @code{STRTAB} companions @code{.hash} and @code{.dynstr}
+in SysV layout), @code{.rela.dyn} (@code{R_X86_64_RELATIVE},
+@code{R_X86_64_GLOB_DAT} and the TLS relocations) and @code{.rela.plt}
+(@code{R_X86_64_JUMP_SLOT}, described by @code{DT_JMPREL}), plus
+@code{.got} and @code{.got.plt}.
+
+@item
+One @code{PT_LOAD} program header per segment, plus @code{PT_TLS} when
+the library has thread-local storage, a @code{PT_DYNAMIC} header for the
+@code{.dynamic} section and a @code{PT_GNU_STACK} header with read and
+write permission (the stack is never executable).  The TLS template is
+covered by a @code{PT_LOAD} segment, as the loader reads the
+initialisation image through the @code{PT_TLS} @code{p_vaddr}.
+
+@item
+The @code{.dynamic} section: @code{DT_HASH}, @code{DT_STRTAB},
+@code{DT_SYMTAB}, @code{DT_STRSZ}, @code{DT_SYMENT}, @code{DT_RELA}
+with @code{DT_RELASZ} and @code{DT_RELAENT}, @code{DT_PLTGOT},
+@code{DT_JMPREL} with @code{DT_PLTREL} and @code{DT_PLTRELSZ} when
+there are PLT entries, @code{DT_SONAME} when @option{-Wl,-soname} was
+given, @code{DT_INIT_ARRAY} with @code{DT_INIT_ARRAYSZ} and
+@code{DT_FINI_ARRAY} with @code{DT_FINI_ARRAYSZ} for nonempty
+constructor arrays, and @code{DT_FLAGS} with @code{DF_BIND_NOW} plus
+@code{DT_FLAGS_1} with @code{DF_1_NOW}: there is no lazy binding, every
+relocation is resolved at load time.
+@code{DT_TEXTREL} is never written; text relocations are not supported.
+@end itemize
+
+The section header table keeps the metadata sections of an executable
+link (@code{.symtab}, @code{.strtab}, @code{.shstrtab} and the
+@code{.debug_*} sections), so @command{readelf} and
+@command{c23-objdump} can inspect the output the same way.
+
+@cindex shared objects, as link inputs
+The linker never reads a shared object as an input: @option{-l} finds
+only @file{lib@var{library}.a} archives, and a @code{.so} file named on
+the command line is rejected as an unsupported input file.  Symbol
+resolution inside a @option{-shared} link is the same as in an
+executable link, except that symbols left undefined at the end of
+resolution become dynamic imports (undefined @code{.dynsym} entries the
+loader resolves at load time) instead of a link error.
+
+@node Linker Unsupported Features
+@section Linker Unsupported Features
+
+@cindex dynamic linking, absence of
+@cindex shared libraries, absence of
+The built-in linker is deliberately minimal.  The following features of
+fuller linkers do not exist:
+
+@itemize @bullet
+@item
+Shared objects as link inputs, position-independent executables and
+dynamic linking of executables.  The only executable output is a static,
+non-PIE @code{ET_EXEC} image; shared objects can be @emph{written}
+(@pxref{Linker Shared Objects}) but never read as inputs, no
+@code{DT_NEEDED} entries for other libraries are ever created, and there
+is no lazy binding (@code{BIND_NOW} is always in effect for shared
+objects).
+
+@item
+Linker scripts.  The memory layout is fixed
+(@pxref{Linker Output Segments}).
+
+@item
+Garbage collection of unused sections (@option{--gc-sections}), section
+ordering directives, and section attribute directives.  Every section of
+every selected input is kept.
+
+@item
+Common-symbol allocation (@pxref{Linker Symbol Resolution}) and COMDAT
+section groups.
+
+@item
+Incremental or relocatable linking (@option{-r}), link-time optimization,
+symbol versioning, and symbol visibility beyond the local, global and
+weak distinction.
+@end itemize

@@ -1,0 +1,106 @@
+@c doc/impl-characters.texi -- DOC-IMPL-CHAR
+@node Characters implementation
+@section 字符实现
+
+@cindex 字符，实现定义行为
+@cindex 实现定义行为，字符
+@cindex 执行字符集
+
+本节说明 C23 附录 J.3.5 中就字符、字符常量和字符串字面量列出的实现定义行为。编译器与库共享同一设计：源字符集与执行字符集都是 7 位 ASCII，@code{char} 是有符号的 8 位类型，宽字符与 Unicode 字面量使用 UTF-16 和 UTF-32 编码（@file{docs/DESIGN.md}）。
+
+@itemize @bullet
+@item
+@cite{一个字节中的位数（3.7）。}
+
+一个字节有 8 位：@code{CHAR_BIT} 为 8（@file{include/limits.h}）。@code{sizeof(char)}、@code{sizeof(signed char)} 和 @code{sizeof(unsigned char)} 都是 1。
+
+@item
+@cite{执行字符集各成员的值（5.2.1）。}
+
+执行字符集是 7 位 ASCII 的字符集，每个成员的值就是它的 ASCII 码，0 到 127（@file{docs/DESIGN.md}；@file{C23/Lex/Literal.lean} 在解析字符常量和字符串字面量时把每个源字符映射到它的 ASCII 值）。ASCII 之外的字符只能通过数字转义或通用字符名进入字面量。
+
+@item
+@cite{为每个标准字母转义序列产生的执行字符集成员的唯一值（5.2.3）。}
+
+字母转义序列产生它们的 ASCII 值（@code{parseEscape}，@file{C23/Lex/Literal.lean}）：
+
+@table @code
+@item \a
+7（alert）
+@item \b
+8（backspace）
+@item \t
+9（horizontal tab）
+@item \n
+10（newline）
+@item \v
+11（vertical tab）
+@item \f
+12（form feed）
+@item \r
+13（carriage return）
+@item \'
+39（single quote）
+@item \"
+34（double quote）
+@item \?
+63（question mark）
+@item \\
+92（backslash）
+@end table
+
+@item
+@cite{存入了基本执行字符集成员之外的任何字符的 char 对象的值（6.2.5）。}
+
+@code{char} 是有符号的 8 位类型。基本执行字符集之外的值只能通过数字转义（@code{\x} 或八进制）存入；对象保存该 8 位位模式，并且由于 @code{char} 是有符号的，值 128 到 255 读回为 @minus{}128 到 @minus{}1。例如，常量 @code{'\xff'} 的值为 @minus{}1（@code{charValue}，@file{C23/Lex/Literal.lean}）。
+
+@item
+@cite{signed char 与 unsigned char 中哪一个与“普通”char 具有相同的范围、表示和行为（6.2.5、6.3.1.1）。}
+
+@code{signed char} 与 @code{char} 具有相同的范围、表示和行为：@code{CHAR_MIN} 等于 @code{SCHAR_MIN}（@minus{}128），@code{CHAR_MAX} 等于 @code{SCHAR_MAX}（127）（@file{include/limits.h}）。
+
+@item
+@cite{字面量编码，即把执行字符集的字符映射到字符常量或字符串字面量中的值的编码（6.2.9、6.4.4.5）。}
+
+普通（无前缀）与 @code{u8} 字符常量和字符串字面量对通用字符名及其他非 ASCII 标量值使用 UTF-8 编码（@code{utf8Encode}，@file{C23/Lex/Literal.lean}）；执行字符集的每个成员映射到它唯一的 ASCII 值。数字转义把它自己的值作为一个码元贡献，该值必须能放入一个字节（至多 255；@code{encMaxRaw}，@file{C23/Lex/Literal.lean}）。
+
+@item
+@cite{宽字面量编码，即把执行字符集的字符映射到 wchar_t 字符常量或 wchar_t 字符串字面量中的值的编码（6.2.9、6.4.4.5）。}
+
+宽编码是 UTF-32：@code{wchar_t} 是 32 位 @code{int}（@file{include/wchar.h}），@code{L} 字符常量和字符串字面量为每个 Unicode 标量值保存一个 32 位码元。@code{u} 字符串字面量使用 UTF-16，@code{U} 字符串字面量使用 UTF-32。宏 @code{__STDC_UTF_16__} 和 @code{__STDC_UTF_32__} 预定义为 1（@file{C23/PP/Types.lean}；@file{include/uchar.h}）。
+
+@item
+@cite{源字符集成员（在字符常量和字符串字面量中）到执行字符集成员的映射（6.4.4.5、5.1.1.2）。}
+
+源字符集与执行字符集是同一个 7 位 ASCII 字符集，每个成员在字符常量和字符串字面量中映射到它自身（它的 ASCII 值）（@file{C23/Lex/Literal.lean}）。
+
+@item
+@cite{多于一个字符、或包含不映射到单字节执行字符的字符或转义序列的整型字符常量的值（6.4.4.5）。}
+
+多于一个元素的普通字符常量按大端整数打包：其值为各元素值对 256 取模后的拼接，再对 @math{2^32} 取模并符号扩展为 32 位 @code{int}，遵循 GCC 的惯例。例如，@code{'ab'} 的值为 0x6162（24930）。值不能放入一个字节的转义序列（大于 255）会被诊断 @samp{invalid character constant} 拒绝（@code{charValue} 与 @code{encMaxRaw}，@file{C23/Lex/Literal.lean}）。
+
+@item
+@cite{多于一个多字节字符、或单个映射到扩展执行字符集多个成员的多字节字符、或包含扩展执行字符集中没有表示的多字节字符或转义序列的宽字符常量的值（6.4.4.5）。}
+
+宽字符常量（@code{L}、@code{u}、@code{U} 或 @code{u8} 前缀）必须恰好包含一个元素；多于一个元素的常量会被 @samp{invalid character constant} 拒绝。单个元素必须符合编码：@code{u8} 至多 255，@code{u} 低于 65536，@code{U} 和 @code{L} 至多 0x10FFFF；否则该常量被拒绝（@code{charValue}，@file{C23/Lex/Literal.lean}）。
+
+@item
+@cite{把由映射到扩展执行字符集成员的单个多字节字符构成的宽字符常量转换为相应宽字符码时所用的当前区域设置（6.4.4.5）。}
+
+没有区域设置依赖：通用字符名和数字转义由编译器中的固定规则转换（@file{C23/Lex/Literal.lean}），而不是由区域设置转换。库只支持 @samp{C} 区域设置（@file{libc/src/locale/locale.c}），因此任何此类转换所用的区域设置总是 @samp{C}。
+
+@item
+@cite{把宽字符串字面量转换为相应宽字符码时所用的当前区域设置（6.4.5）。}
+
+与上一条相同：宽字符串字面量由编译器的固定规则转换（@code{encodeUnits}，@file{C23/Lex/Literal.lean}），而不是由区域设置转换；库提供的唯一区域设置是 @samp{C}（@file{libc/src/locale/locale.c}）。
+
+@item
+@cite{包含执行字符集中没有表示的多字节字符或转义序列的字符串字面量的值（6.4.5）。}
+
+执行编码中不可表示的字符串字面量元素会在翻译期被拒绝：转义值超过编码上限（普通与 @code{u8} 为 255，@code{u} 为 65535，@code{U} 与 @code{L} 为 4294967295）会产生诊断 @samp{invalid string literal}（@code{encodeUnits}，@file{C23/Lex/Literal.lean}）。通用字符名总是可表示的：普通与 @code{u8} 字面量把它们编码为 UTF-8，@code{u} 为 UTF-16，@code{U}/@code{L} 为 UTF-32。
+
+@item
+@cite{未定义宏 __STDC_ISO_10646__ 时 wchar_t 的编码（6.10.10.3）。}
+
+@code{__STDC_ISO_10646__} 未被预定义（@file{C23/PP/Types.lean} 定义预定义宏集合，其中没有 @code{__STDC_ISO_10646__}）。@code{wchar_t} 是 32 位 @code{int}（@file{include/wchar.h}），宽编码是 UTF-32，因此 @code{wchar_t} 的值就是 Unicode 标量值。
+@end itemize

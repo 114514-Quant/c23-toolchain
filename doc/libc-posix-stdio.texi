@@ -1,0 +1,407 @@
+@c doc/libc-posix-stdio.texi -- POSIX Extensions.
+@node POSIX Extensions
+@chapter POSIX Extensions
+@cindex POSIX
+@cindex extensions, POSIX
+@cindex @code{strings.h}
+@cindex @code{posix_stdio.h}
+@cindex @code{posix_stdlib.h}
+@cindex @code{posix_string.h}
+
+This chapter documents the POSIX extensions of the C library: the
+BSD string interface of @code{<strings.h>}, the POSIX stdio additions
+(@code{fdopen}, @code{fileno}, @code{popen}, @code{pclose}, the memory
+streams, the delimited line readers, the wide-offset positioning pair and
+the unlocked fast paths), and the POSIX stdlib and string additions
+(environment mutation, temporary files, canonical path resolution, aligned
+and sized allocation, and the BSD random interface).
+
+The declarations live in four headers:
+@file{include/bits/posix_stdio.h}, @file{include/bits/posix_stdlib.h} and
+@file{include/bits/posix_string.h} (included from @code{<stdio.h>},
+@code{<stdlib.h>} and @code{<string.h>} when POSIX visibility is on) and
+@file{include/strings.h}, which is self-contained.  POSIX visibility is
+enabled by defining @code{_DEFAULT_SOURCE} before the first include; with
+@option{-std=c2x} the compiler predefines @code{__STRICT_ANSI__}, which
+turns POSIX visibility off, so portable sources must define the macro
+explicitly.  The implementations live in @file{libc/src/posix/stdio/},
+@file{libc/src/posix/stdlib/}, @file{libc/src/posix/string/} and
+@file{libc/src/string/strerror.c}.
+
+@menu
+* BSD String Interface::        <strings.h> and the legacy string functions
+* POSIX Stream Descriptors::    fileno, fdopen and the wide-offset pair
+* Delimited Line Input::        getline, getdelim
+* Formatted Output to Descriptors::  dprintf, vdprintf
+* Pipes and Processes::         popen, pclose
+* Memory Streams::              fmemopen, open_memstream
+* Stream Locking::              flockfile and the unlocked fast paths
+* Environment Mutation::        setenv, unsetenv, putenv
+* Temporary Files::             mkstemp, mkdtemp
+* Canonical Paths::             realpath
+* Aligned and Sized Allocation::  posix_memalign, reallocarray
+* BSD Random Interface::        srandom, random, rand_r
+* Error and Signal Messages::   strerror, strerror_r, strsignal
+* POSIX Extension Limits::      documented limits and divergences
+@end menu
+
+@node BSD String Interface
+
+@section BSD String Interface
+@cindex @code{strings.h}
+@cindex case-insensitive comparison
+
+The header @code{<strings.h>} declares the BSD string interface.  It is
+self-contained: it defines its own @code{size_t} (identical to the
+freestanding one) so that any include order works, and it is visible only
+when POSIX visibility is on.
+
+@deftypefun int strcasecmp (const char *@var{s1}, const char *@var{s2})
+Compares the two strings byte by byte after mapping ASCII letters to lower
+case, and returns a negative, zero or positive value.  Locale-independent.
+@end deftypefun
+
+@deftypefun int strncasecmp (const char *@var{s1}, const char *@var{s2}, size_t @var{n})
+As @code{strcasecmp}, comparing at most @var{n} bytes; with @var{n} equal
+to zero the strings always compare equal.
+@end deftypefun
+
+The legacy memory and character-search functions are also declared by
+@code{<strings.h>}:
+
+@deftypefun void bzero (void *@var{s}, size_t @var{n})
+Zeroes @var{n} bytes at @var{s}.
+@end deftypefun
+
+@deftypefun void bcopy (const void *@var{src}, void *@var{dst}, size_t @var{n})
+Copies @var{n} bytes from @var{src} to @var{dst}; the copy is performed as
+if byte by byte from low addresses, so overlapping copies behave like
+@code{memmove}.
+@end deftypefun
+
+@deftypefun int bcmp (const void *@var{s1}, const void *@var{s2}, size_t @var{n})
+Compares @var{n} bytes and returns zero when they are identical.
+@end deftypefun
+
+@deftypefun {char *} index (const char *@var{s}, int @var{c})
+Returns a pointer to the first occurrence of @var{c} in @var{s}, or
+@code{NULL}; the @code{strchr} spelling of the same operation.
+@end deftypefun
+
+@deftypefun {char *} rindex (const char *@var{s}, int @var{c})
+Returns a pointer to the last occurrence of @var{c} in @var{s}, or
+@code{NULL}.
+@end deftypefun
+
+@deftypefun {char *} stpcpy (char *@var{dst}, const char *@var{src})
+Copies @var{src} into @var{dst} and returns a pointer to the terminating
+@code{NUL} of @var{dst}.
+@end deftypefun
+
+@deftypefun {char *} stpncpy (char *@var{dst}, const char *@var{src}, size_t @var{n})
+Copies at most @var{n} bytes of @var{src}, padding with @code{NUL} when
+@var{src} is shorter, and returns a pointer to the first @code{NUL}
+written (@var{dst} + @var{n} when @var{src} was truncated).
+@end deftypefun
+
+@node POSIX Stream Descriptors
+
+@section POSIX Stream Descriptors
+@cindex @code{fileno}
+@cindex @code{fdopen}
+@cindex @code{fseeko}
+@cindex @code{ftello}
+
+@deftypefun int fileno (FILE *@var{stream})
+Returns the descriptor the stream reads from or writes to.  The three
+standard streams use descriptors 0, 1 and 2.  Memory streams are not
+always descriptor-less: a read-mode @code{fmemopen} stream is backed by
+an internal descriptor that always reads end-of-file, and an
+@code{open_memstream} stream exposes the write end of its internal
+pipe, so @code{fileno} returns those.  Only a write-mode
+@code{fmemopen} stream has no descriptor; for it @code{fileno} fails
+with @code{EBADF}.
+@end deftypefun
+
+@deftypefun {FILE *} fdopen (int @var{fd}, const char *@var{mode})
+Creates a stream around an existing descriptor.  The mode string is
+@code{r}, @code{w} or @code{a}, each optionally followed by @code{+}
+(update) and @code{b} (no effect on this platform).  An append stream
+positions at the end of the file, so @code{ftell} reports the file size
+before the first write.  On failure @code{fdopen} returns @code{NULL}
+and sets @code{errno} to @code{EBADF} when @var{fd} is not a valid
+descriptor, or to @code{EINVAL} when the mode does not match the
+descriptor's status flags.  The stream is closed with @code{fclose},
+which closes the descriptor.
+@end deftypefun
+
+@deftypefun int fseeko (FILE *@var{stream}, off_t @var{offset}, int @var{whence})
+@deftypefunx {off_t} ftello (FILE *@var{stream})
+The wide-offset positioning pair.  On this 64-bit target @code{off_t} is
+@code{long}, so they are identical to @code{fseek} and @code{ftell}.
+@end deftypefun
+
+@node Delimited Line Input
+
+@section Delimited Line Input
+@cindex @code{getline}
+@cindex @code{getdelim}
+
+@deftypefun ssize_t getline (char **restrict @var{lineptr}, size_t *restrict @var{n}, FILE *@var{stream})
+@deftypefunx ssize_t getdelim (char **restrict @var{lineptr}, size_t *restrict @var{n}, int @var{delim}, FILE *@var{stream})
+Read from @var{stream} up to and including the next newline
+(@code{getline}) or the next byte equal to @var{delim} (@code{getdelim})
+into the buffer @code{*@var{lineptr}} of @code{*@var{n}} bytes.  The
+buffer is allocated with @code{malloc} when @code{*@var{lineptr}} is
+@code{NULL} or @code{*@var{n}} is 0, and grown with @code{realloc} as
+needed; both pointers are updated, and the caller frees the buffer.  The
+text is always NUL terminated.  The return value is the number of bytes
+read, including the delimiter but not the NUL; a final line without a
+delimiter is returned as it is.  At end of file with nothing read, or on
+an error, the functions return @minus{}1 (@code{errno} is @code{EINVAL}
+for a null argument and @code{ENOMEM} when the buffer cannot grow).
+Declared in @code{<stdio.h>} when POSIX names are visible
+(@file{include/bits/posix_stdio.h}; @file{libc/src/posix/stdio/getline.c}).
+@end deftypefun
+
+@smallexample
+#define _DEFAULT_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void)
+@{
+    char *line = NULL;
+    size_t cap = 0;
+    ssize_t len;
+    while ((len = getline(&line, &cap, stdin)) != -1)
+        printf("%zd: %s", len, line);
+    free(line);
+    return 0;
+@}
+@end smallexample
+
+@noindent
+With the input @samp{alpha}, @samp{be} and an unterminated
+@samp{last-no-newline} this prints @samp{6: alpha}, @samp{3: be} and
+@samp{15: last-no-newline}, the same as with glibc.
+
+@node Formatted Output to Descriptors
+
+@section Formatted Output to Descriptors
+@cindex @code{dprintf}
+
+@deftypefun int dprintf (int @var{fd}, const char *@var{format}, ...)
+@deftypefunx int vdprintf (int @var{fd}, const char *@var{format}, va_list @var{ap})
+Write formatted output directly to a descriptor, bypassing any stream.
+Both return the number of bytes written, or @code{-1} on error.
+@end deftypefun
+
+@node Pipes and Processes
+
+@section Pipes and Processes
+@cindex @code{popen}
+@cindex @code{pclose}
+
+@deftypefun {FILE *} popen (const char *@var{command}, const char *@var{mode})
+Runs @var{command} with @code{/bin/sh -c} and returns a stream attached to
+its standard output (@code{"r"}) or standard input (@code{"w"}).  The
+child inherits the current environment, so a command such as
+@code{"printf '%s' \"$VAR\""} observes values set with @code{setenv}.
+The child's standard error is left attached to the parent's.
+@end deftypefun
+
+@deftypefun int pclose (FILE *@var{stream})
+Closes the stream, waits for the child and returns its raw @code{wait4}
+status: the exit code of a normal termination is @code{status >> 8}.
+Returns @code{-1} with @code{errno} set to @code{ECHILD} when
+@var{stream} was not returned by @code{popen}.
+@end deftypefun
+
+@node Memory Streams
+
+@section Memory Streams
+@cindex @code{fmemopen}
+@cindex @code{open_memstream}
+
+@deftypefun {FILE *} fmemopen (void *@var{buf}, size_t @var{size}, const char *@var{mode})
+Opens a stream that reads from or writes to the @var{size} bytes at
+@var{buf}.  In read mode the whole buffer is the read window; in write
+mode bytes land in user memory immediately and the position starts at zero
+(@code{"w"}) or at the string length (@code{"a"}).  In non-binary
+@code{"w"} mode the first byte is set to @code{NUL} so the buffer always
+holds a valid string.  When @var{buf} is @code{NULL} a buffer of
+@var{size} bytes is allocated and released by @code{fclose}.
+@end deftypefun
+
+@deftypefun {FILE *} open_memstream (char **@var{bufp}, size_t *@var{sizep})
+Opens a write-only stream whose data is exposed through @var{bufp} and
+@var{sizep}.  Output is staged internally and flushed to the caller's
+buffer in the background; after each successful flush @code{*@var{bufp}}
+points at the current buffer and @code{*@var{sizep}} holds the number of
+bytes written so far.  The buffer grows by reallocation as needed, so
+@code{*@var{bufp}} can move between observations, and it is always
+@code{NUL} terminated.  @code{ftell} gives the current length.  The
+caller frees the buffer after closing the stream.
+@end deftypefun
+
+@node Stream Locking
+
+@section Stream Locking
+@cindex @code{flockfile}
+@cindex stream locking
+@cindex unlocked functions
+
+Every stream carries a recursive lock.  Each public stdio entry point
+takes the lock of its stream for the duration of the call, so
+concurrent operations on one stream serialise instead of corrupting
+its buffer.  @code{flockfile} and @code{funlockfile} acquire and
+release that lock directly, and @code{ftrylockfile} attempts to acquire
+it without blocking, returning zero on success and nonzero when
+another thread holds it.  The lock is recursive: a thread that already
+holds a stream's lock can take it again (so @code{ftrylockfile}
+succeeds for the owning thread), and it must call @code{funlockfile}
+once for each successful acquisition.
+
+The unlocked fast paths (@code{getc_unlocked}, @code{getchar_unlocked},
+@code{putc_unlocked}, @code{putchar_unlocked}) skip the lock and are
+safe only when the caller already holds it or when the stream is used
+by a single thread.
+
+@node Environment Mutation
+
+@section Environment Mutation
+@cindex @code{setenv}
+@cindex @code{putenv}
+
+@deftypefun int setenv (const char *@var{name}, const char *@var{value}, int @var{overwrite})
+@deftypefunx int unsetenv (const char *@var{name})
+@deftypefunx int putenv (char *@var{string})
+Mutate the process environment.  @code{setenv} sets @var{name} to
+@var{value}, replacing it only when @var{overwrite} is non-zero; an empty
+@var{value} is legal.  @code{unsetenv} removes @var{name}; removing a
+name that is absent succeeds.  @code{putenv} takes ownership of
+@var{string}, which must have the form @code{name=value}; the string is
+not copied, so it must not be modified or freed while it is in the
+environment.  A name containing @code{=} or an empty name is rejected
+with @code{EINVAL}; a @var{string} without @code{=} removes that name
+from the environment, as glibc does.  The changes are visible
+to @code{getenv} and to child processes started by @code{popen}.
+@end deftypefun
+
+@node Temporary Files
+
+@section Temporary Files
+@cindex temporary files
+@cindex @code{mkstemp}
+
+@deftypefun int mkstemp (char *@var{template})
+@deftypefunx {char *} mkdtemp (char *@var{template})
+Replace the trailing @code{XXXXXX} of @var{template} with a random suffix
+drawn from the 62-character alphabet used by glibc and create the file
+(@code{O_RDWR|O_CREAT|O_EXCL}, mode @code{0600}) or the directory (mode
+@code{0700}).  @code{mkstemp} returns the descriptor; @code{mkdtemp}
+returns @var{template} itself on success.  On failure both return
+@code{-1} / @code{NULL} with @code{errno} set, and @var{template} is left
+unchanged after the failed attempt.  A template without six trailing
+@code{X} characters fails with @code{EINVAL}.
+@end deftypefun
+
+@node Canonical Paths
+
+@section Canonical Paths
+@cindex @code{realpath}
+
+@deftypefun {char *} realpath (const char *@var{path}, char *@var{resolved})
+Resolves @var{path} to an absolute canonical form: @code{.} and @code{..}
+components are processed textually, every component is checked for
+existence, and a component that @code{readlink} resolves is spliced in
+(up to 40 levels, then @code{ELOOP}).  A leading @code{..} at the root is
+ignored, as POSIX requires.  When @var{resolved} is @code{NULL} the result
+is placed in a @code{malloc}'d @code{PATH_MAX} buffer the caller must
+@code{free}; otherwise @var{resolved} must be at least @code{PATH_MAX}
+bytes and is returned on success.  On failure @code{NULL} is returned with
+@code{errno} set to @code{ENOENT}, @code{ELOOP}, @code{ENAMETOOLONG} or
+@code{ENOMEM}.
+@end deftypefun
+
+@node Aligned and Sized Allocation
+
+@section Aligned and Sized Allocation
+@cindex @code{posix_memalign}
+@cindex @code{reallocarray}
+
+@deftypefun int posix_memalign (void **@var{memptr}, size_t @var{alignment}, size_t @var{size})
+Allocates @var{size} bytes aligned to @var{alignment} and stores the
+pointer in @code{*@var{memptr}}, returning zero.  @var{alignment} must be
+a power of two and a multiple of @code{sizeof(void *)}; otherwise
+@code{EINVAL} is returned and the pointer is not touched.  With
+@var{size} of zero either @code{NULL} or a unique pointer is stored.
+@end deftypefun
+
+@deftypefun {void *} reallocarray (void *@var{ptr}, size_t @var{nmemb}, size_t @var{size})
+As @code{realloc(ptr, nmemb * size)} but fails cleanly with @code{NULL}
+and @code{ENOMEM} when the product overflows, instead of wrapping.
+@end deftypefun
+
+@node BSD Random Interface
+
+@section BSD Random Interface
+@cindex @code{srandom}
+@cindex @code{random}
+@cindex @code{rand_r}
+
+@deftypefun void srandom (unsigned @var{seed})
+@deftypefunx long random (void)
+@deftypefunx int rand_r (unsigned *@var{seedp})
+The BSD random interface.  @code{srandom}/@code{random} implement the
+glibc TYPE_3 additive-feedback generator (a ring of 31 words seeded by a
+Schrage linear-congruential pass, 310 outputs discarded), so sequences
+match glibc exactly for a given seed.  @code{rand_r} also matches
+glibc's reentrant generator: each call runs @emph{three} steps of the
+LCG @code{x = x*1103515245 + 12345} (modulo @code{2^32}) and combines
+the three quotients @code{x / 65536} into a 31-bit result --- the first
+taken modulo 2048 (11 bits), the next two modulo 1024 (10 bits each),
+each shifted left by ten and xor-ed in step order.  The final LCG state
+is written back to @code{*@var{seedp}}, so the sequence continues
+across calls.  (The single-step POSIX-sample variant --- one LCG step
+with the result taken from bits 16 to 30 --- is @emph{not} what glibc
+produces and is not used.)
+@end deftypefun
+
+@node Error and Signal Messages
+
+@section Error and Signal Messages
+@cindex @code{strerror}
+@cindex @code{strsignal}
+
+@deftypefun int strerror_r (int @var{errnum}, char *@var{buf}, size_t @var{buflen})
+The XSI variant: returns zero on success and stores the message in
+@var{buf}; returns @code{ERANGE} when @var{buflen} is too small; for an
+unknown @var{errnum} stores an ``Unknown error'' message and returns
+zero.  (The GNU variant returning @code{char *} is not provided.)
+@end deftypefun
+
+@deftypefun {char *} strsignal (int @var{signum})
+Returns the glibc wording of the signal description (for example
+@code{"Interrupt"} for @code{SIGINT}, @code{"User defined signal 1"} for
+@code{SIGUSR1}); for an unknown signal a non-empty fallback string.
+@end deftypefun
+
+@code{strerror} itself carries the full glibc message table for every
+error number the target's @code{errno.h} defines, in
+@file{libc/src/string/strerror.c}.
+
+@node POSIX Extension Limits
+
+@section POSIX Extension Limits
+@cindex limits, POSIX extensions
+@cindex divergences, POSIX extensions
+
+Reading past the end of a read-mode memory stream returns a clean
+end-of-file: @code{feof} becomes true and @code{ferror} stays clear.
+The POSIX stdio functions allocate their streams dynamically from the
+same allocator as @code{fopen}, so the number of streams they can open is
+limited only by the process's file-descriptor limit and by available
+memory; @code{FOPEN_MAX} (16) is a guaranteed minimum, not an upper
+limit.

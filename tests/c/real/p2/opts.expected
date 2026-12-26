@@ -1,0 +1,33 @@
+uniq count=0 skip=0:
+alpha
+beta
+gamma
+alpha
+delta
+one two three
+one two
+the end
+wc l=1 w=1 c=0: lines=11 words=15 
+wc l=1 w=0 c=1: lines=11 bytes=75 
+uniq count=0 skip=1:
+lpha
+eta
+amma
+lpha
+elta
+ne two three
+ne two
+he end
+uniq count=1 skip=2:
+     1 pha
+     3 ta
+     1 mma
+     1 pha
+     2 lta
+     1 e two three
+     1 e two
+     1 e end
+wc error: invalid option
+uniq error: option requires an argument
+sub uniq=0 wc=1 bogus=-1
+dashdash: ch=-2 optind=2

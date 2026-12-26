@@ -1,0 +1,359 @@
+[
+ {
+  "id": "stdc-version-default",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){printf(\"%ld\\n\", (long)__STDC_VERSION__);return 0;}\n"
+  },
+  "expect": "202311"
+ },
+ {
+  "id": "stdc-version-c17",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){printf(\"%ld\\n\", (long)__STDC_VERSION__);return 0;}\n",
+   "cflags": [
+    "-std=c17"
+   ]
+  },
+  "expect": "201710"
+ },
+ {
+  "id": "stdc-version-c11",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){printf(\"%ld\\n\", (long)__STDC_VERSION__);return 0;}\n",
+   "cflags": [
+    "-std=c11"
+   ]
+  },
+  "expect": "201112"
+ },
+ {
+  "id": "std-c99-rejected",
+  "probe": {
+   "src": "int main(void){return 0;}\n",
+   "cflags": [
+    "-std=c99"
+   ],
+   "expect_fail": true
+  },
+  "expect": ".*c99.*",
+  "docs": [
+   {
+    "files": [
+     "doc/standards.texi",
+     "doc/zh_CN/standards.texi"
+    ],
+    "forbid": [
+     "[Tt]here is no mode that selects an earlier revision",
+     "-std= (option )?has no effect"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "no-optional-feature-macros",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){\n#ifdef __STDC_NO_COMPLEX__\nputs(\"NO_COMPLEX\");\n#endif\n#ifdef __STDC_NO_THREADS__\nputs(\"NO_THREADS\");\n#endif\n#ifdef __STDC_NO_ATOMICS__\nputs(\"NO_ATOMICS\");\n#endif\n#ifdef __STDC_NO_VLA__\nputs(\"NO_VLA\");\n#endif\nputs(\"none-of-the-above\");return 0;}\n"
+  },
+  "expect": "none-of-the-above",
+  "docs": [
+   {
+    "files": [
+     "doc/*.texi",
+     "doc/zh_CN/*.texi",
+     "doc/*.1",
+     "doc/zh_CN/*.1"
+    ],
+    "forbid": [
+     "__STDC_NO_COMPLEX__ (Defined|is defined|defined to)",
+     "complex\\.h refuses",
+     "toolchain does not support complex types",
+     "__STDC_NO_THREADS__ (macro )?is defined",
+     "it defines __STDC_NO_ATOMICS__",
+     "__STDC_NO_ATOMICS__ is defined",
+     "thread_local objects are plain static objects",
+     "__STDC_NO_(COMPLEX|THREADS|ATOMICS)__\\W{0,8}(已定义|已被定义|被定义|定义为)",
+     "(?<!不)(?<!未)(?<!不预)(?<!未预)(?<!不再预)(?<!不会预)(?<!不会)定义了?\\W{0,4}__STDC_NO_(COMPLEX|THREADS|ATOMICS)__",
+     "complex\\.h\\W{0,8}(拒绝|报错)",
+     "thread_local\\W{0,8}对象(就是|只是)?普通(的)?静态对象"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "bitint-maxwidth",
+  "probe": {
+   "src": "#include <limits.h>\n#include <stdio.h>\nint main(void){printf(\"%d\\n\", BITINT_MAXWIDTH);return 0;}\n"
+  },
+  "expect": "65535",
+  "docs": [
+   {
+    "files": [
+     "doc/*.texi",
+     "doc/zh_CN/*.texi"
+    ],
+    "forbid": [
+     "BITINT_MAXWIDTH (is |= |value )?64\\b",
+     "BITINT_MAXWIDTH\\W{0,4}64\\b",
+     "valid for N up to 64\\b",
+     "N greater than 64 is rejected",
+     "[Bb]it-precise integer types wider than 64 bits",
+     "BITINT_MAXWIDTH\\D{0,12}\\b64\\b(?!\\d)",
+     "宽度(超过|大于) ?64 ?位的位精确整数"
+    ]
+   },
+   {
+    "files": [
+     "doc/impl-integers.texi",
+     "doc/impl-architecture.texi",
+     "doc/standards.texi"
+    ],
+    "require": [
+     "BITINT_MAXWIDTH\\W{0,12}65535"
+    ]
+   },
+   {
+    "files": [
+     "doc/zh_CN/impl-integers.texi",
+     "doc/zh_CN/impl-architecture.texi",
+     "doc/zh_CN/standards.texi"
+    ],
+    "require": [
+     "BITINT_MAXWIDTH\\D{0,16}65535"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "dfp-macro-c23",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){\n#ifdef __STDC_IEC_60559_DFP__\nprintf(\"%ld\\n\", (long)__STDC_IEC_60559_DFP__);\n#else\nputs(\"undefined\");\n#endif\nreturn 0;}\n"
+  },
+  "expect": "202311",
+  "docs": [
+   {
+    "files": [
+     "doc/standards.texi",
+     "doc/zh_CN/standards.texi"
+    ],
+    "require": [
+     "__STDC_IEC_60559_DFP__\\W.{0,80}202311L"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "dfp-macro-c17",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){\n#ifdef __STDC_IEC_60559_DFP__\nputs(\"defined\");\n#else\nputs(\"undefined\");\n#endif\nreturn 0;}\n",
+   "cflags": [
+    "-std=c17"
+   ]
+  },
+  "expect": "undefined"
+ },
+ {
+  "id": "iec559-macro",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){\n#ifdef __STDC_IEC_559__\nputs(\"defined\");\n#else\nputs(\"undefined\");\n#endif\nreturn 0;}\n"
+  },
+  "expect": "defined",
+  "docs": [
+   {
+    "files": [
+     "doc/standards.texi"
+    ],
+    "require": [
+     "__STDC_IEC_559__"
+    ],
+    "forbid": [
+     "__STDC_IEC_559__ __STDC_IEC_60559_BFP__ Not defined",
+     "conformance macros (themselves )?are left undefined",
+     "conformance macros of C23 are not defined"
+    ]
+   },
+   {
+    "files": [
+     "doc/zh_CN/standards.texi"
+    ],
+    "require": [
+     "__STDC_IEC_559__"
+    ],
+    "forbid": [
+     "__STDC_IEC_559__ __STDC_IEC_60559_BFP__ 未定义",
+     "一致性宏本身保持未定义",
+     "C23 的一致性宏未定义"
+    ]
+   },
+   {
+    "files": [
+     "doc/pp-macros.texi"
+    ],
+    "forbid": [
+     "__PTRDIFF_TYPE__, __STDC_IEC_559__"
+    ]
+   },
+   {
+    "files": [
+     "doc/zh_CN/pp-macros.texi"
+    ],
+    "forbid": [
+     "__PTRDIFF_TYPE__、__STDC_IEC_559__"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "iec60559-bfp-macro",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){\n#ifdef __STDC_IEC_60559_BFP__\nprintf(\"%ld\\n\", (long)__STDC_IEC_60559_BFP__);\n#else\nputs(\"undefined\");\n#endif\nreturn 0;}\n"
+  },
+  "expect": "202311",
+  "docs": [
+   {
+    "files": [
+     "doc/standards.texi"
+    ],
+    "require": [
+     "__STDC_IEC_60559_BFP__[^.]{0,200}202311L"
+    ]
+   },
+   {
+    "files": [
+     "doc/zh_CN/standards.texi"
+    ],
+    "require": [
+     "__STDC_IEC_60559_BFP__[^。]{0,200}202311L"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "iec60559-bfp-macro-c17",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){\n#ifdef __STDC_IEC_60559_BFP__\nputs(\"defined\");\n#else\nputs(\"undefined\");\n#endif\n#ifdef __STDC_IEC_559__\nputs(\"559\");\n#endif\nreturn 0;}\n",
+   "cflags": [
+    "-std=c17"
+   ]
+  },
+  "expect": "undefined\n559"
+ },
+ {
+  "id": "flt-rounds-dynamic",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <float.h>\n#include <fenv.h>\nint main(void){int a=FLT_ROUNDS; fesetround(FE_UPWARD); int b=FLT_ROUNDS; fesetround(FE_DOWNWARD); int c=FLT_ROUNDS; fesetround(FE_TOWARDZERO); int e=FLT_ROUNDS; fesetround(FE_TONEAREST); printf(\"%d %d %d %d\\n\",a,b,c,e); return 0;}\n"
+  },
+  "expect": "1 2 3 0",
+  "docs": [
+   {
+    "files": [
+     "doc/standards.texi",
+     "doc/impl-floating.texi",
+     "doc/libc-basic.texi",
+     "doc/impl-architecture.texi"
+    ],
+    "forbid": [
+     "FLT_ROUNDS to the constant 1",
+     "FLT_ROUNDS expands to the constant",
+     "does not track fesetround",
+     "not reflected at run time",
+     "The macro is a constant",
+     "FLT_ROUNDS 1 FLT_EVAL_METHOD"
+    ]
+   },
+   {
+    "files": [
+     "doc/zh_CN/standards.texi",
+     "doc/zh_CN/impl-floating.texi",
+     "doc/zh_CN/libc-basic.texi",
+     "doc/zh_CN/impl-architecture.texi"
+    ],
+    "forbid": [
+     "FLT_ROUNDS 定义为常量",
+     "FLT_ROUNDS 展开为常量",
+     "不跟踪 fesetround",
+     "不会反映到运行期",
+     "该宏是常量",
+     "FLT_ROUNDS 1 FLT_EVAL_METHOD"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "ldbl-is-iec60559",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <float.h>\nint main(void){printf(\"%d %d %d\\n\",FLT_IS_IEC_60559,DBL_IS_IEC_60559,LDBL_IS_IEC_60559);return 0;}\n"
+  },
+  "expect": "1 1 0",
+  "docs": [
+   {
+    "files": [
+     "doc/standards.texi",
+     "doc/impl-floating.texi",
+     "doc/libc-basic.texi",
+     "doc/impl-architecture.texi"
+    ],
+    "forbid": [
+     "LDBL_IS_IEC_60559, all defined to 1",
+     "LDBL_IS_IEC_60559 are all 1",
+     "All 1: every floating type is IEC 60559",
+     "LDBL_IS_IEC_60559 1 FLT_HAS_SUBNORM",
+     "All three formats are IEC 60559"
+    ]
+   },
+   {
+    "files": [
+     "doc/zh_CN/standards.texi",
+     "doc/zh_CN/impl-floating.texi",
+     "doc/zh_CN/libc-basic.texi",
+     "doc/zh_CN/impl-architecture.texi"
+    ],
+    "forbid": [
+     "LDBL_IS_IEC_60559[^。]{0,40}全部定义为 1",
+     "LDBL_IS_IEC_60559 均为 1",
+     "全部为 1：每种浮点类型都是 IEC 60559",
+     "LDBL_IS_IEC_60559 1 FLT_HAS_SUBNORM",
+     "三种格式都是 IEC 60559"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "lib-ext1",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){printf(\"%ld\\n\", (long)__STDC_LIB_EXT1__);return 0;}\n"
+  },
+  "expect": "201112"
+ },
+ {
+  "id": "complex-usable",
+  "probe": {
+   "src": "#include <complex.h>\n#include <stdio.h>\nint main(void){double complex z = 1.0 + 2.0*I; printf(\"%g %g\\n\", creal(z), cimag(z)); return 0;}\n"
+  },
+  "expect": "1 2",
+  "docs": [
+   {
+    "files": [
+     "doc/standards.texi",
+     "doc/c23-features.texi",
+     "doc/zh_CN/standards.texi",
+     "doc/zh_CN/c23-features.texi"
+    ],
+    "forbid": [
+     "Annex G \\(complex\\) does not apply",
+     "complex types are absent",
+     "complex types are not supported",
+     "Annex G\\W{0,8}(不适用|不支持)",
+     "(不支持|没有)复数类型",
+     "复数类型(不受支持|不可用)"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "thread-local-per-thread",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <threads.h>\nstatic thread_local int t = 7;\nstatic int f(void *a){(void)a; t = 9; return t;}\nint main(void){thrd_t th; int r; thrd_create(&th, f, 0); thrd_join(th, &r); printf(\"main=%d thread=%d\\n\", t, r); return 0;}\n"
+  },
+  "expect": "main=7 thread=9"
+ }
+]

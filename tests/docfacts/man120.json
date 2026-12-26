@@ -1,0 +1,78 @@
+[
+ {
+  "id": "man120-quickstart-dbg-vars",
+  "docs": [
+   {
+    "files": [
+     "doc/quickstart.texi"
+    ],
+    "forbid": [
+     "no variable\\s+descriptions",
+     "cannot print the values of local\\s+variables"
+    ]
+   },
+   {
+    "files": [
+     "doc/zh_CN/quickstart.texi"
+    ],
+    "forbid": [
+     "没有变量描述",
+     "无法打印局部变量"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "man120-dbg-external-linkage",
+  "docs": [
+   {
+    "files": [
+     "doc/invoke-debug.texi"
+    ],
+    "require": [
+     "DW_AT_external[^.]{0,160}external linkage"
+    ]
+   },
+   {
+    "files": [
+     "doc/zh_CN/invoke-debug.texi"
+    ],
+    "require": [
+     "DW_AT_external[^。]{0,80}外部链接"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "man120-dbg-comp-dir-absolute",
+  "docs": [
+   {
+    "files": [
+     "doc/invoke-debug.texi"
+    ],
+    "require": [
+     "DW_AT_comp_dir[^.]{0,160}absolute"
+    ]
+   },
+   {
+    "files": [
+     "doc/zh_CN/invoke-debug.texi"
+    ],
+    "require": [
+     "DW_AT_comp_dir[^。]{0,80}绝对"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "man120-stdarg-pre-c23-pedantic",
+  "probe": {
+   "src": "#include <stdarg.h>\nint f(int n, ...){ va_list a; va_start(a, n); int r = va_arg(a, int); va_end(a); return r; }\nint main(void){ return f(1, 0); }\n",
+   "cflags": [
+    "-std=c17",
+    "-pedantic-errors"
+   ]
+  },
+  "expect": ""
+ }
+]

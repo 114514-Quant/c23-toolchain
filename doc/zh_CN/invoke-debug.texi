@@ -1,0 +1,95 @@
+@c doc/zh_CN/invoke-debug.texi —— 中文版，译自 doc/invoke-debug.texi
+@node Debugging Options
+@section 调试选项
+@cindex 调试选项
+@cindex 调试信息
+@cindex DWARF
+@cindex 行号表
+@cindex 符号表
+
+给定 @option{-g} 选项时，c23cc 会向目标文件写入 DWARF 4 调试信息（@file{C23/Asm/Dwarf.lean}）。调试器可见的内容是一张完整的行号表、每个函数的子程序条目、变量和类型信息以及调用帧信息
+（@pxref{Limitations of the debug information}）。
+
+@table @code
+@item -g
+@opindex g
+生成 DWARF 4 调试节。驱动程序设置语言选项 @code{debug}（@file{C23/Core/LangOpts.lean}），前端随后为每条语句以及每个会生成代码的块作用域声明（已初始化的对象和变长数组）附加一个源位置，指令选择器把它一路携带到降级（lowering）中，代码生成器为每条语句打印一条 @code{.loc @var{file} @var{line} @var{col}} 指令，并为每个输入文件打印一条 @code{.file @var{n} "@var{name}"} 指令。函数的第一行在其序言之前发出，位于函数左花括号所在行，因此在函数名上设置的断点会落在第一条语句上；结语在可能的范围内归因于右花括号所在行。汇编器收集这些行，@code{Asm.Dwarf.buildDebugSections} 向目标文件追加六个不分配的节：
+
+@itemize @bullet
+@item
+@code{.debug_line} —— 一个 DWARF 4 行号程序，每条语句一行：该语句第一条指令的地址及其源行和列。行会去重（只有当地址、行、列或文件实际变化时才发出一行），地址单调不减，每个序列以一条覆盖整个节的 @code{end_sequence} 条目结束。
+
+@item
+@code{.debug_info} 和 @code{.debug_abbrev} —— 一个编译单元（@code{DW_TAG_compile_unit}），带有 @code{DW_AT_producer}、@code{DW_AT_language}（@code{DW_LANG_C11}）、@code{DW_AT_name}（主源文件）、@code{DW_AT_comp_dir}（编译时的绝对当前目录）、@code{.text} 节的 @code{low_pc} / @code{high_pc} 范围以及 @code{DW_AT_stmt_list}；每个函数还有一个叶子 @code{DW_TAG_subprogram}，带有其名字、@code{DW_AT_external}（仅出现在具有外部链接的子程序上，@code{static} 函数没有该属性）、@code{DW_AT_decl_file}/@code{DW_AT_decl_line} 及其 @code{low_pc}/@code{high_pc} 范围（high 为相对 low 的偏移）；以及变量和类型信息（@pxref{Debug information for variables and types}）。
+
+@item
+@code{.debug_str} —— DIE 引用的字符串。
+
+@item
+@code{.debug_aranges} —— 一个覆盖整个 @code{.text} 节的地址范围元组。
+
+@item
+@code{.debug_frame} —— 调用帧信息（@file{C23/Asm/Dwarf.lean}，@code{Asm.Dwarf.buildDebugFrame}）。代码生成器在每个函数的序言和结语周围打印 @code{.cfi_*} 指令（@file{C23/CG/Frame.lean}）：序言之前是 @code{.cfi_startproc}，@code{push %rbp} 之后是 @code{.cfi_def_cfa_offset}/@code{.cfi_offset}，@code{mov %rsp,%rbp} 之后是 @code{.cfi_def_cfa_register}，每个被保存的被调用者保存寄存器一条 @code{.cfi_offset}，每个结语处是 @code{.cfi_restore} 加 @code{.cfi_def_cfa}。有多个结语的函数用 @code{.cfi_remember_state} / @code{.cfi_restore_state} 包住函数体，使每条返回路径都恢复调用帧地址。汇编器把这些行变成一个公共信息条目（CIE）和每个函数一个帧描述条目（FDE）；FDE 的初始位置及其 CIE 指针是由链接器解析的重定位。没有 @code{.eh_frame}，因此 CFI 描述的是 DWARF 4 的 @code{.debug_frame} 格式，不能用于异常处理或 @code{backtrace(3)}。
+@end itemize
+
+对代码的每个引用都是针对节符号（@code{.text}、@code{.data}、@dots{}）的重定位（@code{R_X86_64_64}），每个跨节偏移（@code{R_X86_64_32}）也是如此：@code{DW_FORM_strp} 字符串引用、编译单元的 @code{debug_abbrev_offset} 和 @code{DW_AT_stmt_list}，以及 @code{.debug_aranges} 的 @code{debug_info_offset}。因此所有偏移都在目标文件链接时解析，多文件链接的每个编译单元都继续指向自己的字符串、缩写表和行号程序。链接器把可执行文件中的调试节与节头表和 @code{.symtab} 一起保留，这正是 @command{gdb} 读取的内容。
+
+@item -g0
+@opindex g0
+禁用调试信息；目标文件与不带任何 @option{-g} 选项时生成的完全相同。
+
+@item -g@var{n}, -ggdb, -gdwarf-@var{n}, @dots{}
+任何其他以 @option{-g} 开头的选项都被接受，行为如同 @option{-g}：级别（@option{-g1}、@option{-g3}）、格式（@option{-ggdb}、@option{-gdwarf-4}）和 split-dwarf 拼写都被识别，但只有一种调试信息风格，即 DWARF 4。这使得无条件传递这类标志的构建系统仍然可用。
+@end table
+
+@option{-g} 从不改变程序行为：带与不带该选项生成的机器码完全相同。调试信息也可以与 @option{-O1}/@option{-O2} 组合使用；在优化下，行表可能不够精确（多条语句可能共享一行，或被归因于外围语句的行），但它始终保持良构。
+
+@strong{调试器能使用什么。} 在目标文件中，@command{readelf --debug-dump=line,info,frames} 和 @command{objdump --dwarf=decodedline,frames} 显示行表、DIE 和调用帧信息。这些节是标准的 DWARF 4，因此像 @command{gdb} 这样的调试器可以在它们被链接进可执行文件后读取；生成的代码维护帧指针（每个序言中的 @code{push %rbp; mov %rsp,%rbp}，@file{C23/CG/Frame.lean}），因此回溯可以沿 @code{%rbp} 链工作，而 @code{.debug_frame} 调用帧信息让调试器能从任意指令地址展开（例如从序言内部、帧指针建立之前）。
+
+@node Debug information for variables and types
+@subsection Debug information for variables and types
+@cindex 调试信息，变量
+@cindex 调试信息，类型
+@cindex DWARF，变量 DIE
+
+给定 @option{-g} 时，调试信息还会描述变量、参数和类型（@file{C/Debug.lean}、@file{C/Asm/Dwarf.lean}）：
+
+@itemize @bullet
+@item
+每个具名局部变量和每个文件作用域对象一条 @code{DW_TAG_variable}，每个函数参数一条 @code{DW_TAG_formal_parameter}，各带有其名字、@code{DW_AT_decl_file}/@code{DW_AT_decl_line}、一个类型引用和一个 @code{DW_AT_location} 表达式。块作用域的 @code{static} 对象嵌在其声明函数的 @code{DW_TAG_subprogram} 内，并保留其源码名字。
+
+@item
+一条 @code{DW_AT_location} 表达式描述对象位于何处：静态对象用 @code{DW_OP_addr}，@code{thread_local} 对象用 TLS 地址计算（@code{DW_OP_const8u} 带一个 @code{dtpoff} 重定位，后跟 @code{DW_OP_GNU_push_tls_address}），栈上局部变量和参数用基寄存器表达式（@code{DW_OP_breg6}，即帧指针，加槽位偏移）；当帧被重新对齐时，表达式改用重新对齐后的基寄存器。没有 @code{.debug_loc} 节：每个位置都是单条 @code{DW_AT_location} 表达式，因此存储不连续或无法用单个表达式描述的对象没有位置。
+
+@item
+描述变量和参数类型的类型 DIE：@code{DW_TAG_base_type}、@code{DW_TAG_pointer_type}、@code{DW_TAG_structure_type}、@code{DW_TAG_union_type}、@code{DW_TAG_enumeration_type}、@code{DW_TAG_array_type}、@code{DW_TAG_typedef} 以及带限定的形式（@code{DW_TAG_const_type}、@code{DW_TAG_volatile_type}、@code{DW_TAG_restrict_type}、@code{DW_TAG_atomic_type}），并带有成员和枚举符子节点。
+
+@item
+每个被模块中具名对象实际使用的 @code{typedef} 一条 @code{DW_TAG_typedef}，带有 @code{DW_AT_name} 和 @code{DW_AT_type}（底层类型；typedef DIE 不带声明行）。用 typedef 名作声明说明符声明的变量、记录成员、形参或函数返回类型引用该 typedef 的 DIE，因此 @command{gdb} 这类调试器在 @code{whatis} 和 @code{ptype} 中报告 typedef 名。typedef 链（@code{typedef A B;}）让 @code{B} 的 DIE 指向 @code{A} 的 DIE，带 cv 限定符的使用把限定符链接在其上（@code{const my_size} 成为叠在 @code{DW_TAG_typedef} 上的 @code{DW_TAG_const_type}）；不同作用域中的两个同名 typedef 各有独立的 DIE，因此块作用域的 @code{typedef} 能正确遮蔽文件作用域的同名 typedef。没有被具名对象使用的 typedef 不会发出。
+
+@item
+用声明符从 typedef 派生的声明——@code{my_size *p}、@code{my_size a[4]}——不引用该 typedef：指针或数组类型按结构描述（叠在底层类型上的 @code{DW_TAG_pointer_type} 或 @code{DW_TAG_array_type}），与 @code{int *q} 的类型一样。
+
+@item
+匿名 struct/union 成员是没有 @code{DW_AT_name} 的 @code{DW_TAG_member} 子节点，其类型是一个匿名的 @code{DW_TAG_structure_type} 或 @code{DW_TAG_union_type}（同样没有 @code{DW_AT_name}），其中带有匿名成员。
+
+@item
+变长数组是一个 @code{DW_TAG_array_type}，其 @code{DW_TAG_subrange_type} 以运行时表达式携带 @code{DW_AT_count}（长度不是编译期常量），并且一个人工 @code{DW_TAG_variable}（@code{DW_AT_artificial}，名字为 @code{__vla_count}@var{n}）保存运行时元素个数。
+@end itemize
+
+@node Limitations of the debug information
+@subsection 调试信息的局限
+@cindex 调试信息，局限
+
+调试信息不能覆盖功能完整的调试器想要的一切：
+
+@itemize @bullet
+@item
+没有 @code{.eh_frame}：调用帧信息以仅 DWARF 的 @code{.debug_frame} 格式发出，因此不能用于异常处理或 @code{backtrace(3)}；调试器中的展开使用 CFI 或帧指针链。
+
+@item
+没有宏、内联调用或词法块信息；文件表每个 @code{.file} 指令（即输入文件）一个条目，没有包含目录结构。
+@end itemize
+
+@cindex 调试器的符号信息
+与 @option{-g} 无关，c23cc 写出的 ELF 文件带有符号信息：目标文件包含一个 @code{.symtab}，其中有节符号、局部对象（例如 @code{__func__} 字符串字面量）以及带大小的全局 @code{FUNC}/@code{OBJECT} 符号（@file{C23/Elf/Rel.lean}）；可执行文件列出每个符号及其虚拟地址和大小，因此即使在未带 @option{-g} 构建的文件中，@command{readelf} 和 @command{objdump} 也能把地址解析为函数名（@file{C23/Elf/Exec.lean}）。

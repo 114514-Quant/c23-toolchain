@@ -1,0 +1,7 @@
+fact       ok  (119 steps)
+fib        ok  (2306457 steps)
+gcd        ok  (42 steps)
+reverse    ok  (308 steps)
+collatz    ok  (2021 steps)
+sumsq      ok  (1309 steps)
+vm: 0 failures

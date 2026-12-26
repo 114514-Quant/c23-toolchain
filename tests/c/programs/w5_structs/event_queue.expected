@@ -1,0 +1,14 @@
+seeded 5 events
+[tick]t=1 tick +8 -> counter0=8
+[job]t=2 job slot=2 prio=3 work=40 (total 40)
+[signal]t=4 signal 5 on slot 1 (seen 1)
+[signal]t=4 signal 2 on slot 0 (seen 2)
+[tick]t=4 tick +4 -> counter0=12
+[job]t=4 job slot=2 prio=2 work=20 (total 60)
+[job]t=6 job slot=2 prio=1 work=10 (total 70)
+[tick]t=7 tick +2 -> counter0=14
+[job]t=9 job slot=1 prio=1 work=7 (total 77)
+[tick]t=10 tick +1 -> counter0=15
+== done ==
+counters: 15 7 7
+work=77 jobs=4 signals=2 seq=10

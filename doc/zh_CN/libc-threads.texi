@@ -1,0 +1,164 @@
+@c doc/libc-threads.texi -- 线程（中文版，译自 doc/libc-threads.texi）。
+@node Threads
+@chapter 线程
+@cindex 线程
+@cindex @code{<pthread.h>}
+@cindex 线程控制块
+
+头文件 @code{<pthread.h>} 声明了 C 库提供的 POSIX 风格线程接口。实现位于 @file{libc/src/thread/core/}（可移植逻辑）、@file{libc/arch/x86_64/tls.s}（线程指针访问）和 @file{libc/arch/x86_64/clone.s}（线程创建与拆除）。线程共享整个地址空间；每个线程携带一个@dfn{线程控制块}（TCB），它同时充当该线程的 TLS 块锚点。
+
+@menu
+* Thread Basics::          @code{pthread_self}、@code{pthread_equal}、@code{__c23_gettid}
+* Thread Creation::        @code{pthread_create}、@code{pthread_join}、@code{pthread_detach}
+* Thread Termination::     @code{pthread_exit} 与进程退出
+* Thread Attributes::      @code{pthread_attr_*}
+* Thread-Specific Data::   @code{pthread_key_*}、@code{pthread_getspecific}
+* Once-Only Initialization::  @code{pthread_once}
+* Scheduling Yield::       @code{sched_yield}
+* TLS ABI::                TLS 块与 TCB 的布局
+* Thread Limitations::     未实现的设施
+@end menu
+
+@node Thread Basics
+@section 线程基础
+@cindex @code{pthread_self}
+@cindex @code{__c23_gettid}
+
+@deftypefun pthread_t pthread_self (void)
+返回调用线程的句柄。句柄就是该线程 TCB 的地址，因此在所有@emph{存活}线程中是唯一的；在线程被 join 且其栈被解除映射之后，后来的线程可能复用同一地址。
+@end deftypefun
+
+@deftypefun int pthread_equal (pthread_t @var{t1}, pthread_t @var{t2})
+若 @var{t1} 与 @var{t2} 指向同一线程则返回非零。
+@end deftypefun
+
+@deftypefun int __c23_gettid (void)
+返回调用线程的内核线程 id（内核分配的 @code{tid}）。主线程的 id 就是进程 id。
+@end deftypefun
+
+@deftypefun volatile int __c23_threads_started
+进程中除主线程之外已启动线程的计数。它用于诊断，不属于 POSIX。
+@end deftypefun
+
+@node Thread Creation
+@section 线程创建
+@cindex 线程创建
+@cindex @code{pthread_create}
+
+@deftypefun int pthread_create (pthread_t *restrict @var{thread}, const pthread_attr_t *restrict @var{attr}, void *(*@var{start})(void *), void *restrict @var{arg})
+启动一个运行 @code{@var{start}(@var{arg})} 的新线程。成功时把新线程的句柄存入 @code{*@var{thread}} 并返回 0；失败时返回错误编号，且 @code{*@var{thread}} 的内容未定义：无法映射栈/TLS/TCB 区域时为 @code{ENOMEM}，线程本身无法创建时（例如达到系统线程数上限）为 @code{EAGAIN}。
+
+新线程的栈和 TLS 块从一个匿名 @code{mmap} 区域中划出，布局为：栈（最低地址）、TLS 块（从 @code{PT_TLS} 镜像复制并按 @code{p_memsz} 零扩展）和 TCB（最高地址）。默认栈大小为 2 MiB；@code{pthread_attr_setstacksize} 可选择其他大小，下界为 @code{PTHREAD_STACK_MIN}。除非 @var{attr} 另有规定，新线程是可结合的。
+@end deftypefun
+
+@deftypefun int pthread_join (pthread_t @var{thread}, void **@var{retval})
+等待 @var{thread} 终止，并在 @var{retval} 非空时把它的返回值存入 @code{*@var{retval}}。等待是对目标 @code{tid} 字段的 futex 睡眠，内核在线程退出时清零该字段（@code{CLONE_CHILD_CLEARTID}）。join 之后线程的栈和 TCB 已被解除映射，因此句柄失效。join 调用线程自身返回 @code{EDEADLK}；join 分离线程返回 @code{EINVAL}；空句柄返回 @code{ESRCH}。已被 join 过的句柄是无效的：线程的区域已被第一次 join 解除映射，再次使用是未定义的。
+@end deftypefun
+
+@deftypefun int pthread_detach (pthread_t @var{thread})
+把 @var{thread} 标记为分离的。分离的线程一退出就释放它的整个区域（栈、TLS、TCB），因此其句柄此后不得再被 join 或使用。
+@end deftypefun
+
+@node Thread Termination
+@section 线程终止
+@cindex 线程终止
+@cindex @code{pthread_exit}
+
+@deftypefun void pthread_exit (void *@var{retval})
+终止调用线程。首先运行线程特有数据的析构函数：最多 @code{PTHREAD_DESTRUCTOR_ITERATIONS} 轮，每轮中每个已设置且其键带有析构函数的值都会被传给析构函数并清空槽位，直到不再剩下符合析构条件的值。此后 @var{retval} 成为线程的 join 值；它@emph{不是}进程退出状态。当@emph{最后一个}线程终止时进程以状态 0 退出：把存活线程计数减到 0 的线程会调用 @code{exit(0)}，因此 @code{atexit} 处理函数会运行、stdio 会被刷新。如果主线程在其他线程仍在运行时调用 @code{pthread_exit}，只有主线程结束；其他线程继续运行，主栈保持映射。
+@end deftypefun
+
+从线程启动函数返回等价于用返回值调用 @code{pthread_exit}。当@emph{主}线程从 @code{main} 返回时，进程以 @code{main} 的返回值正常退出；在这条路径上 @code{atexit} 处理函数也会运行。
+
+@node Thread Attributes
+@section 线程属性
+@cindex 线程属性
+
+一个 @code{pthread_attr_t} 是不透明对象；库把它看作七个 @code{long} 字的数组。@code{pthread_attr_init} 设置默认值（可结合、默认栈大小），@code{pthread_attr_destroy} 是空操作，两种操作之后对象都可以复用。
+
+@deftypefun int pthread_attr_setstacksize (pthread_attr_t *@var{attr}, size_t @var{stacksize})
+设置用 @var{attr} 创建的线程使用的栈大小。低于 @code{PTHREAD_STACK_MIN} 的大小以 @code{EINVAL} 拒绝。
+@end deftypefun
+
+@deftypefun int pthread_attr_getstacksize (const pthread_attr_t *restrict @var{attr}, size_t *restrict @var{stacksize})
+把配置的栈大小存入 @code{*@var{stacksize}}；0 表示默认值。
+@end deftypefun
+
+@deftypefun int pthread_attr_setdetachstate (pthread_attr_t *@var{attr}, int @var{detachstate})
+选择 @code{PTHREAD_CREATE_JOINABLE}（默认）或 @code{PTHREAD_CREATE_DETACHED}；其他值都是 @code{EINVAL}。
+@end deftypefun
+
+@deftypefun int pthread_attr_getdetachstate (const pthread_attr_t *restrict @var{attr}, int *restrict @var{detachstate})
+存入当前的分离状态。
+@end deftypefun
+
+@node Thread-Specific Data
+@section 线程特有数据
+@cindex 线程特有数据
+@cindex @code{pthread_key_create}
+
+@deftypefun int pthread_key_create (pthread_key_t *@var{key}, void (*@var{destructor})(void *))
+从 @code{PTHREAD_KEYS_MAX} 个槽位的表中分配一个键并返回 0，表满时返回 @code{EAGAIN}。析构函数按 @code{pthread_exit} 下的描述在线程退出时调用。
+@end deftypefun
+
+@deftypefun int pthread_key_delete (pthread_key_t @var{key})
+释放一个键。它不运行析构函数，也不触及各线程的值。删除已失效或越界的键返回 @code{EINVAL}。
+@end deftypefun
+
+@deftypefun int pthread_setspecific (pthread_key_t @var{key}, const void *@var{value})
+在调用线程中把 @var{value} 与 @var{key} 关联。使用已删除的键返回 @code{EINVAL}。
+@end deftypefun
+
+@deftypefun void *pthread_getspecific (pthread_key_t @var{key})
+返回调用线程中 @var{key} 的值，未设置时返回空指针。
+@end deftypefun
+
+值存放在线程的 TCB 中，因此查找无需加锁；键表本身由基于 futex 的自旋锁保护，该锁由内部原子原语构成。
+
+@node Once-Only Initialization
+@section 一次性初始化
+@cindex 一次性初始化
+@cindex @code{pthread_once}
+
+@deftypefun int pthread_once (pthread_once_t *@var{once_control}, void (*@var{init_routine})(void))
+对给定的 @code{pthread_once_t}，@var{init_routine} 恰好被调用一次，即使多个线程并发调用也是如此。控制对象是一个小型状态机（未启动/运行中/已完成）；初始化运行期间，迟到的调用者在 futex 上睡眠。总是返回 0。
+@end deftypefun
+
+@node Scheduling Yield
+@section 调度让出
+@cindex 调度，让出处理器
+
+@deftypefun int sched_yield (void)
+通过 @code{sched_yield} 系统调用把处理器让给另一个可运行线程；成功返回 0，失败返回 @code{-1} 并设置 @code{errno}。
+@end deftypefun
+
+@node TLS ABI
+@section TLS ABI
+@cindex TLS，线程局部存储
+@cindex 线程指针
+
+TLS 模型是传统的基于 @code{fs} 的 x86-64 布局：线程指针（以 @code{%fs:0} 访问）指向 TCB，TLS 块位于其@emph{下方}（相对线程指针的负偏移），与 @file{libc/src/internal/thread.h} 所用 ABI 的 @code{TLS_DTV_AT_TP} 变体一致。
+
+@itemize @bullet
+@item
+启动时 @code{__libc_start_main}（@file{libc/src/process/start.c}）遍历辅助向量寻找 @code{AT_PHDR}/@code{AT_PHENT}/@code{AT_PHNUM}，找到 @code{PT_TLS} 程序头，并把 TLS 镜像地址、文件大小、内存大小和对齐记录到 @code{__c23_tls_image}/@code{__c23_tls_filesz}/@code{__c23_tls_memsz}/@code{__c23_tls_align}。
+@item
+主线程的块是一次 @code{mmap}，大小为 TLS 块加 @code{PTHREAD_TCB_SIZE}；TCB 放在顶部，其第一个字存放它自己的地址。@code{PT_TLS} 镜像被复制进去，其余清零，@code{tid} 用 @code{set_tid_address} 取得，线程指针用 @code{arch_prctl(ARCH_SET_FS)} 安装。
+@item
+@code{pthread_create} 为每个新线程构建相同的布局，并把 TCB 地址连同 @code{CLONE_SETTLS} 传给 @code{clone}。
+@end itemize
+
+语言层面的线程局部存储建立在这个布局之上：@code{thread_local}（或 @code{__thread}）变量位于 @code{PT_TLS} 段中，因此主线程和每个 @code{pthread_create} 线程都各自看到自己的副本，从段镜像初始化。
+
+链接器侧符号 @code{__init_array_start}/@code{__init_array_end} 和 @code{__fini_array_start}/@code{__fini_array_end} 在 @file{libc/arch/x86_64/crt1.s} 中被声明为弱符号；在链接器提供强定义之前这些范围为空，因此 @code{.init_array} 构造器不会运行，也没有注册 @code{.fini_array} 运行器。
+
+@node Thread Limitations
+@section 线程限制
+@cindex 线程，限制
+
+@itemize @bullet
+@item
+@code{pthread_detach} 与线程退出竞争时可能泄漏线程的区域而不是解除映射；分离一个正在退出的线程之后不得再使用其句柄。
+@item
+栈地址属性（@code{pthread_attr_getstack} 等）、每线程信号掩码和取消（@code{pthread_cancel}）未实现。
+@end itemize

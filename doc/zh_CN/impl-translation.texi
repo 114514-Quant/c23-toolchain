@@ -1,0 +1,33 @@
+@c doc/impl-translation.texi -- DOC-IMPL-CORE
+@node Translation implementation
+@section 翻译实现
+@cindex 翻译阶段
+@cindex 诊断，格式
+@cindex 空白，翻译阶段 3 中
+
+@itemize @bullet
+@item
+@cite{诊断如何被标识（3.13、5.1.1.3）。}
+
+诊断写入标准错误，每行一条，格式为
+
+@smallexample
+@var{file}:@var{line}:@var{column}: @var{severity}: @var{message}
+@end smallexample
+
+@noindent
+其中 @var{file} 是命令行上给出的源文件名，@var{line} 和 @var{column} 是出错构造所在的行号和列号（从 1 开始编号，值为 0 表示位置未知），@var{severity} 是 @code{error}、@code{warning} 或 @code{note} 之一（@file{C23/Core/Basic.lean}）。诊断的严重级别由其源位置和消息文本标识；本实现不分配诊断标识符或数字代码。由驱动程序自身在翻译之前或之后检测到的失败，不带源位置地报告为 @samp{c23cc: error: @var{message}}（@file{C23/Driver/Main.lean}）。
+
+只要产生了任何严重级别为 @code{error} 的诊断，编译器就以状态 1 退出；否则以状态 0 退出。
+
+严重级别为 @code{warning} 的诊断由 @option{-W} 选项控制（@file{C23/Core/LangOpts.lean}）。每个警告对应一个标志名（不带 @option{-W}）；按照该警告在警告表中所处的分组，它或者默认开启，或者由 @option{-Wall} 或 @option{-Wextra} 开启，或者只能由显式的 @option{-W@var{flag}} 开启。未知的 @option{-W@var{flag}} 本身会作为一条警告报告。@option{-w} 抑制所有警告；@option{-Werror}（或 @option{-Werror=@var{flag}}）把已启用的警告报告为错误，从而使编译失败。编译器产生的警告来自预处理器（@code{#warning} 指令，归入 @code{cpp} 标志）、语义分析器（例如 @code{implicit-function-declaration} 和未知的 @code{__attribute__} 名称），以及来自分析成功之后运行的 lint 遍（未使用的变量、形参、函数和标号，@code{return-type}、@code{implicit-fallthrough}、格式字符串检查，以及 @code{uninitialized} 系列）。ISO 一致性诊断使用 @code{pedantic} 标志：默认静默，加 @option{-pedantic} 时报告为警告，加 @option{-pedantic-errors} 时报告为错误。
+@end itemize
+
+@itemize @bullet
+@item
+@cite{在翻译阶段 3 中，除换行符之外的每个非空空白字符序列是保留，还是被替换为一个空格字符（5.1.1.2）。}
+
+在翻译阶段 3 中，除换行符之外的每个非空空白字符序列（空格、水平制表符、回车、换页和垂直制表符）都被替换为一个空格字符，不保留其原始形式。按照标准的要求，注释同样被替换为一个空格字符。换行符则被保留：它们终止逻辑行，而逻辑行正是识别预处理指令所依据的单位（@file{C23/Lex/PPTok.lean}）。
+
+在用 @option{-E} 产生的预处理输出中，原来出现空白序列或注释的每个位置都写入一个空格；此外，在相邻的两个预处理记号之间会插入一个额外的分隔空格，否则这两个记号在读回时会构成单个记号（@file{C23/PP/Print.lean}）。
+@end itemize

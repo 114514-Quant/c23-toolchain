@@ -1,0 +1,449 @@
+@c doc/zh_CN/quickstart.texi —— 中文版，译自 doc/quickstart.texi（PH2-DOC-QUICKSTART）
+@node Getting Started
+@chapter 快速入门
+
+@cindex 快速入门
+@cindex 教程
+@cindex 第一个程序
+
+本章完整地走一遍 lean-c23 的第一次使用会话：从源码构建工具链，编译并运行一个小程序，把程序拆分成多个文件，选择语言标准，启用警告，进行优化和调试，以及从一个静态库构建程序。本章假设你已经检出仓库并安装了 Lean 4.15（@pxref{Building the Toolchain and the C Library}）；它不假设还存在其他工具，因为 @command{c23cc} 在单个进程中运行整条流水线（@pxref{What Is lean-c23}）。
+
+本章是一篇教程，只展示最常用的选项；完整的选项文档见 @ref{Invoking c23cc}，归档器的文档见 @ref{Invoking c23ar}。
+
+@menu
+* Toolchain Contents::          构建了哪些东西，安装到哪里。
+* Building from Source::        @command{lake build} 与 C 库 sysroot。
+* Your First Program::          编译、运行与各种输出模式。
+* Multi-File Programs::         分文件编译与链接。
+* Standards and Warnings::      @option{-std=}、@option{-Wall}、@option{-Werror}、@option{-pedantic}。
+* Optimization and Debugging::  @option{-O1}、@option{-O2} 与 @option{-g}。
+* Static Libraries::            @command{c23ar} 与 @option{-l} 选项。
+* Build Systems::               在 @command{make} 和 CMake 中使用 @command{c23cc}。
+* What Is Not Supported::       共享库与其他限制。
+* If Something Goes Wrong::     第一次使用时常见的失败。
+@end menu
+
+@node Toolchain Contents
+@section 工具链的组成
+
+@cindex 工具链的组成
+@cindex 可执行文件，列表
+@cindex sysroot 布局
+
+构建 lean-c23 会在 @file{.lake/build/bin/} 下产生四个可执行文件（@pxref{Toolchain Components}）：
+
+@table @command
+@item c23cc
+编译器驱动。一次调用即可在单个进程内完成预处理、编译、汇编和链接；它从不启动另一个程序。本章通篇使用的就是这条命令。
+
+@item c23-objdump
+ELF64 目标文件与可执行文件的反汇编器（@pxref{The Assembler}）。
+
+@item c23ar
+归档器，在 @ref{Static Libraries} 中用它构建静态库（@pxref{Invoking c23ar}）。
+
+@item c23-unit
+项目的单元测试运行器；不属于正常编译流程的一部分。
+@end table
+
+@cindex C 库，安装布局
+C 库和标准头文件被安装到一个 @dfn{sysroot}（系统根）目录中，默认为 @file{build/sysroot}：
+
+@smallexample
+build/sysroot/
+  include/        standard headers: stdio.h, stdlib.h, stdint.h, @dots{}
+  lib/            crt1.o, libc.a, libm.a, libpthread.a, @dots{}
+@end smallexample
+
+@noindent
+@file{include/} 存放从仓库的 @file{include/} 目录复制来的头文件，@file{lib/} 存放编译好的启动文件 @file{crt1.o} 和各个静态库。用 @command{c23cc} 构建的程序在运行时不需要其他任何东西：它只依赖 Linux 内核的系统调用接口（@pxref{Self-Contained Executables}）。
+
+@node Building from Source
+@section 从源码构建
+
+@cindex 从源码构建
+@cindex lake build
+@cindex PATH，把工具链加入
+
+两条命令即可从仓库根目录构建全部内容：
+
+@smallexample
+$ lake build
+$ python3 scripts/build_libc.py --cc c23cc
+@end smallexample
+
+@noindent
+第一条命令编译工具链本身，并把可执行文件留在 @file{.lake/build/bin/} 中；第二条命令用 @command{c23cc} 编译 @file{libc/src/} 下的库源码，并把头文件和库安装到 @file{build/sysroot}（@pxref{Building the Toolchain and the C Library}）。
+
+@cindex PATH
+把可执行文件加入 shell 的搜索路径，这样下面的示例就可以直接输入 @command{c23cc}，而不必输入更长的名字：
+
+@smallexample
+$ export PATH="$PWD/.lake/build/bin:$PATH"
+$ c23cc --version
+c23cc (lean-c23) 0.1
+There is NO WARRANTY, to the extent permitted by law.
+@end smallexample
+
+@cindex sysroot，如何找到
+@cindex C23_SYSROOT
+@cindex --sysroot
+@command{c23cc} 会自动找到 sysroot：如果 @option{--sysroot=@var{dir}} 给出了目录则使用它，否则使用环境变量 @env{C23_SYSROOT} 指定的目录，否则使用 @command{c23cc} 可执行文件所在位置向上三层的 @file{build/sysroot}（@pxref{Sysroot Selection and Layout}）。在仓库检出中不需要设置任何东西。@option{-v} 选项会打印驱动最终选定的 sysroot：
+
+@smallexample
+$ c23cc -v hello.c -o hello
+c23cc: sysroot: @dots{}/lean-c23/build/sysroot
+@end smallexample
+
+@noindent
+当 sysroot 位于其他位置时（例如把 @file{build/sysroot} 复制到某个安装前缀之后），使用 @option{--sysroot=} 或 @env{C23_SYSROOT}。目录控制选项的完整集合见 @ref{Directory Options}。
+
+@node Your First Program
+@section 第一个程序
+
+@cindex hello world
+@cindex 编译程序
+
+把下面的内容放进 @file{hello.c}：
+
+@smallexample
+#include <stdio.h>
+
+int main(void) @{
+    printf("hello, world\n");
+    return 0;
+@}
+@end smallexample
+
+@noindent
+一条命令即可完成编译、汇编和链接；@option{-o @var{file}} 选项指定输出的名字：
+
+@smallexample
+$ c23cc hello.c -o hello
+$ ./hello
+hello, world
+@end smallexample
+
+@noindent
+不带 @option{-o} 时，可执行文件被命名为 @file{a.out}。不需要任何包含路径、库路径或库名：驱动会自行添加 sysroot 的 @file{include/} 目录来查找头文件，并从 sysroot 的 @file{lib/} 目录链接 @file{crt1.o} 和 @file{libc.a}（@pxref{Linking the C Library}）。
+
+@cindex 诊断，形式
+诊断遵循惯用的 @samp{@var{file}:@var{line}:@var{column}: @var{severity}: @var{message}} 形式，编译失败时驱动以状态 1 退出。例如，缺少头文件时会报告为：
+
+@smallexample
+hello.c:1:1: error: 'stdio.h' file not found
+@end smallexample
+
+@node Multi-File Programs
+@section 多文件程序
+
+@cindex 分离编译
+@cindex -c 选项
+@cindex 目标文件
+
+较大的程序一次编译一个文件：@option{-c} 选项在代码生成之后停止并写出一个目标文件；随后把目标文件交给驱动，在第二步中完成链接：
+
+@smallexample
+$ c23cc -c main.c -o main.o
+$ c23cc -c add.c -o add.o
+$ c23cc main.o add.o -o addprog
+$ ./addprog
+2 + 3 = 5
+@end smallexample
+
+@noindent
+其中 @file{main.c} 为
+
+@smallexample
+#include <stdio.h>
+
+int add(int a, int b);
+
+int main(void) @{
+    printf("2 + 3 = %d\n", add(2, 3));
+    return 0;
+@}
+@end smallexample
+
+@noindent
+而 @file{add.c} 为
+
+@smallexample
+int add(int a, int b) @{
+    return a + b;
+@}
+@end smallexample
+
+@noindent
+驱动接受 @file{.c}、@file{.s}、@file{.o} 和 @file{.a} 输入，并根据文件名后缀决定如何处理（@pxref{Input File Types}）；两步形式是构建系统所使用的形式，当单次 @command{c23cc} 调用会导致每次编辑后重新编译所有文件时，就应当采用这种形式。
+
+@cindex -S 选项
+@cindex -E 选项
+@cindex -fsyntax-only 选项
+还有三个选项可以让流水线提前停止（@pxref{Overall Options}）。@option{-S} 输出汇编代码而不是目标文件：
+
+@smallexample
+$ c23cc -S hello.c -o hello.s
+$ head hello.s
+.text
+.globl main
+.type main,@@function
+main:
+  pushq %rbp
+  movq %rsp, %rbp
+@dots{}
+@end smallexample
+
+@noindent
+@option{-E} 输出经过预处理的翻译单元，此时所有 @code{#include} 和 @code{#define} 指令都已展开：
+
+@smallexample
+$ c23cc -E hello.c | head
+typedef unsigned long size_t;
+typedef __builtin_va_list va_list;
+@dots{}
+@end smallexample
+
+@noindent
+而 @option{-fsyntax-only} 只检查程序而不写出任何输出；程序没有错误时它以状态 0 退出，适合用作编辑器或持续集成任务中的快速检查。
+
+@node Standards and Warnings
+@section 语言标准与警告
+
+@cindex 语言标准，选择
+@cindex -std 选项
+@cindex __STDC_VERSION__
+
+默认方言是 @code{gnu23}：@code{__STDC_VERSION__} 为 @code{202311L}，且不定义 @code{__STRICT_ANSI__}。@option{-std=} 选项选择其他方言（@pxref{C Dialect Options}）；下面的程序会报告它编译时所用的设置：
+
+@smallexample
+#include <stdio.h>
+int main(void) @{
+#ifdef __STDC_VERSION__
+    printf("__STDC_VERSION__ = %ld\n", (long)__STDC_VERSION__);
+#endif
+#ifdef __STRICT_ANSI__
+    printf("__STRICT_ANSI__ defined\n");
+#else
+    printf("__STRICT_ANSI__ not defined\n");
+#endif
+    return 0;
+@}
+@end smallexample
+
+@smallexample
+$ c23cc std.c -o stdprog && ./stdprog
+__STDC_VERSION__ = 202311
+__STRICT_ANSI__ not defined
+$ c23cc -std=c23 std.c -o stdprog && ./stdprog
+__STDC_VERSION__ = 202311
+__STRICT_ANSI__ defined
+@end smallexample
+
+@noindent
+@option{-std=c23}、@option{-std=c17} 和 @option{-std=c11} 选择这些标准的 ISO 方言（分别为 @code{202311L}、@code{201710L} 和 @code{201112L}，并定义 @code{__STRICT_ANSI__}）；@code{gnu} 变体则保留默认方言的 GNU 扩展。@option{-pedantic} 会对所选标准不允许的构造发出警告，@option{-pedantic-errors} 把这些警告变成错误。
+
+@cindex 警告，启用
+@cindex -Wall 选项
+@cindex -Wextra 选项
+@cindex -Werror 选项
+@option{-Wall} 启用常用警告；@option{-Wextra} 增加其余有用的警告，例如关于未使用的函数形参的警告。对于一个含有三处不同错误的文件，
+
+@smallexample
+#include <stdio.h>
+
+int main(void) @{
+    int x;
+    int y = 0;
+    if (y = 1) @{
+        printf("y is 1\n");
+    @}
+    return 0;
+@}
+@end smallexample
+
+@noindent
+@option{-Wall} 会报告全部三处，而编译仍然成功：
+
+@smallexample
+$ c23cc -Wall warn.c -o warnprog
+warn.c:4:9: warning: unused variable 'x' [-Wunused-variable]
+warn.c:5:9: warning: variable 'y' set but not used [-Wunused-but-set-variable]
+warn.c:6:11: warning: suggest parentheses around assignment used as truth value [-Wparentheses]
+@end smallexample
+
+@noindent
+加上 @option{-Werror} 会把每条警告都变成错误，使编译失败：
+
+@smallexample
+$ c23cc -Wall -Werror warn.c -o warnprog
+warn.c:4:9: error: unused variable 'x' [-Werror=unused-variable]
+warn.c:5:9: error: variable 'y' set but not used [-Werror=unused-but-set-variable]
+warn.c:6:11: error: suggest parentheses around assignment used as truth value [-Werror=parentheses]
+@end smallexample
+
+@noindent
+警告选项的完整集合见 @ref{Warning Options}。
+
+@node Optimization and Debugging
+@section 优化与调试
+
+@cindex 优化，启用
+@cindex -O1 选项
+@cindex -O2 选项
+@cindex -O0 选项
+@cindex -O 选项
+
+@option{-O@var{level}} 选项控制优化（@pxref{Optimize Options}）。@option{-O0}（默认）编译最快，并让生成的代码贴近源码；@option{-O1} 启用基本优化；@option{-O2} 启用全部开销较低的优化，是发布代码的常用选择。差异在汇编代码中清晰可见：对于 @code{square} 这个 static 函数只在 @code{f} 内部使用的文件，
+
+@smallexample
+static int square(int x) @{ return x * x; @}
+int f(int n) @{ return square(n) + square(n + 1); @}
+@end smallexample
+
+@noindent
+@option{-O0} 会生成两次对 @code{square} 的 @code{call}，而 @option{-O2} 会把两个调用内联，函数随之消失：
+
+@smallexample
+$ c23cc -O0 -S inl.c -o inl-O0.s
+$ c23cc -O2 -S inl.c -o inl-O2.s
+$ grep -c call inl-O0.s inl-O2.s
+inl-O0.s:2
+inl-O2.s:0
+@end smallexample
+
+@cindex -g 选项
+@cindex 调试信息
+@cindex gdb
+@cindex DWARF
+@option{-g} 选项把调试信息加入目标文件和可执行文件，采用 DWARF 4 格式（@pxref{Debugging Information}）：一张每个语句一行的行号表、带有声明行和地址范围的子程序条目，以及 @code{.debug_frame} 节中的调用帧信息。每次编译都会维护帧指针，因此回溯可以工作：
+
+@smallexample
+$ c23cc -g dbg.c -o dbgprog
+$ gdb ./dbgprog
+(gdb) break main
+(gdb) run
+(gdb) next
+(gdb) bt
+@end smallexample
+
+@noindent
+@command{gdb} 输出的确切措辞取决于 @command{gdb} 的版本；工具链的贡献是 DWARF 信息，它可以在没有调试器的情况下检查：
+
+@smallexample
+$ readelf --debug-dump=decodedline dbgprog
+@end smallexample
+
+@noindent
+调试信息还会描述变量、参数和类型，因此 @command{gdb} 可以打印和监视局部变量（见 @ref{Debug information for variables and types}）；调试信息的其余局限见 @ref{Limitations of the debug information}。
+
+@node Static Libraries
+@section 静态库
+
+@cindex 静态库
+@cindex 归档
+@cindex c23ar
+@cindex -l 选项
+@cindex -L 选项
+
+静态库是一个由目标文件构成的 @file{ar} 归档。先构建目标文件，再用 @command{c23ar rcs} 把它们归档（@pxref{Invoking c23ar}），然后通过 @option{-L@var{dir}}（添加搜索目录）和 @option{-l@var{name}}（链接 @file{lib@var{name}.a}）把库交给驱动：
+
+@smallexample
+$ c23cc -c util.c -o util.o
+$ c23ar rcs libutil.a util.o
+$ c23ar t libutil.a
+util.o
+$ c23cc use.c -L. -lutil -o useprog
+$ ./useprog
+triple(14) = 42
+@end smallexample
+
+@noindent
+这里 @file{util.c} 定义了 @code{int triple(int x) @{ return 3 * x; @}}，而 @file{use.c} 声明并调用它。驱动会在 @option{-L} 目录中、然后在 sysroot 的 @file{lib/} 目录中搜索 @file{libutil.a}（@pxref{Link Options}）；只有能解析未定义符号的归档成员才会被复制进可执行文件（@pxref{Linker Archive Extraction}）。
+
+@node Build Systems
+@section 构建系统
+
+@cindex 构建系统
+@cindex make
+@cindex CC，编译器变量
+@cindex CMake
+
+@command{c23cc} 的驱动方式与其他任何 C 编译器相同。@command{make} 项目只需把它的编译器变量指向驱动，既可以在 @file{Makefile} 中：
+
+@smallexample
+CC = c23cc
+CFLAGS = -Wall -O2
+
+hello: hello.o
+	$(CC) hello.o -o hello
+@end smallexample
+
+@noindent
+也可以在命令行上给出，命令行上的设置会覆盖 @file{Makefile}：
+
+@smallexample
+$ make CC=c23cc
+@end smallexample
+
+@cindex CMake，未知编译器
+CMake 项目以同样的方式选择驱动，即在配置时通过 @code{CC} 环境变量：
+
+@smallexample
+$ CC=c23cc cmake -B build
+$ cmake --build build
+@end smallexample
+
+@noindent
+CMake 无法把 @command{c23cc} 识别为它已知的编译器之一，因此会把它当作未知编译器对待：@code{CMAKE_C_STANDARD} 和 @code{CMAKE_C_STANDARD_REQUIRED} 设置会被静默忽略，必须改为通过编译器标志请求语言标准：
+
+@smallexample
+$ CC=c23cc cmake -B build -DCMAKE_C_FLAGS="-std=c23"
+@end smallexample
+
+@node What Is Not Supported
+@section 不支持的功能
+
+@cindex 共享库，不支持
+@cindex -shared 选项
+@cindex -fPIC 选项
+@cindex 位置无关代码
+
+本工具链构建的是@strong{静态链接}的可执行文件：用 @command{c23cc} 链接的程序包含它的全部代码（包括 C 库），运行时只依赖 Linux 内核的系统调用接口（@pxref{Self-Contained Executables}）。可执行文件保持静态：@command{c23cc} 不能生成位置无关可执行文件或动态链接的程序，用 @command{c23cc} 链接的程序在运行时也不能加载共享对象。
+
+@option{-shared} 选项构建共享对象而不是可执行文件（@pxref{Shared Libraries}）：输出是一个宿主动态加载器可以映射的 @code{ET_DYN} 映像，因此用
+
+@smallexample
+$ c23cc -fPIC -shared util.c -o libutil.so
+@end smallexample
+
+@noindent
+构建的库可以被由其他工具链链接的程序加载，例如在启动时通过 glibc 的 @command{ld.so}，或者用 @command{dlopen(3)}。共享对象自身不携带 C 库：它没有定义的符号由加载它的程序解析。输入必须是位置无关代码，@option{-shared} 隐含了这一点。以后要由其他工具链链接的目标文件也可以单独用 @option{-fPIC} 编译为位置无关代码：
+
+@smallexample
+$ c23cc -fPIC -c util.c -o util-pic.o
+@end smallexample
+
+@noindent
+位置无关代码的当前状态见 @ref{Position-Independent Code and Shared Libraries}，而用 @command{c23cc} 链接的程序仍然期望 sysroot 中有 @file{crt1.o} 和静态库（@pxref{Known Limitations}）。
+
+@node If Something Goes Wrong
+@section 出问题时的排查
+
+@cindex 故障排查
+@cindex 错误消息，常见
+
+@cindex sysroot，找不到
+@table @emph
+@item error: '@file{stdio.h}' file not found
+没有找到 sysroot。检查 @file{build/sysroot} 是否存在（它由 @file{scripts/build_libc.py} 创建，@pxref{Building from Source}），确认 @command{c23cc} 就是刚构建的那个，并用 @option{-v} 打印驱动使用的 sysroot。当 sysroot 在别处时，设置 @option{--sysroot=} 或 @env{C23_SYSROOT}（@pxref{Sysroot Selection and Layout}）。
+
+@item undefined reference to '@code{main}' or to a library symbol
+启动文件和 C 库是从 sysroot 链接的；一个 @file{lib/} 目录不完整的 sysroot 会产生链接错误。用 @file{scripts/build_libc.py} 重新构建它，并对照 @ref{Link Options} 检查 @option{-L} 和 @option{-l} 标志。
+
+@item 选项被以 @samp{unsupported option} 拒绝
+驱动接受 GCC 兼容的选项子集（@pxref{Option Summary}）。它能识别但无法满足的选项会被拒绝，并报出指名该选项的错误，例如 @samp{c23cc: error: unsupported option '-m32' (only the 64-bit x86-64 target is supported)}；无法识别的 @option{-f}、@option{-m} 和 @option{-W} 选项则以警告报告，其余情况下被忽略。
+
+@item 结果错误或诊断错误
+检查该情形是否已列在 @ref{Known Limitations} 或测试套件的已知失败区域中；如果没有，按 @ref{Reporting Bugs} 中的说明报告它。
+@end table

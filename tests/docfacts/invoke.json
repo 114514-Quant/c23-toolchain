@@ -1,0 +1,531 @@
+[
+ {
+  "id": "trigraphs-translated",
+  "probe": {
+   "src": "??=include <stdio.h>\n??=define FOO 7\nint main(void){printf(\"%d\\n\", FOO); return 0;}\n",
+   "cflags": [
+    "-std=c11",
+    "-trigraphs"
+   ]
+  },
+  "expect": "7",
+  "docs": [
+   {
+    "files": [
+     "doc/invoke-dialect.texi"
+    ],
+    "require": [
+     "Translate the nine ISO trigraph sequences",
+     "default in the strict ISO dialects"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "trigraphs-strict-c11",
+  "probe": {
+   "src": "??=include <stdio.h>\n??=define FOO 7\nint main(void){printf(\"%d\\n\", FOO); return 0;}\n",
+   "cflags": [
+    "-std=c11"
+   ]
+  },
+  "expect": "7",
+  "docs": [
+   {
+    "files": [
+     "doc/invoke-dialect.texi"
+    ],
+    "require": [
+     "-std=c11"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "trigraphs-default-off",
+  "probe": {
+   "src": "??=include <stdio.h>\n??=define FOO 7\nint main(void){printf(\"%d\\n\", FOO); return 0;}\n",
+   "expect_fail": true
+  },
+  "expect": ".*error: expected declaration specifiers.*",
+  "docs": [
+   {
+    "files": [
+     "doc/invoke-dialect.texi"
+    ],
+    "require": [
+     "trigraph",
+     "off by default"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "dialect-shared-static",
+  "probe": {
+   "src": "int main(void){return 0;}\n",
+   "cflags": [
+    "-std=c23",
+    "-shared",
+    "-static"
+   ],
+   "expect_fail": true
+  },
+  "expect": ".*",
+  "docs": [
+   {
+    "files": [
+     "doc/invoke-dialect.texi",
+     "doc/invoke-link.texi"
+    ],
+    "require": [
+     "-static"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "x-assembler-rejects-c",
+  "probe": {
+   "src": "int main(void){return 0;}\n",
+   "cflags": [
+    "-x",
+    "assembler"
+   ],
+   "expect_fail": true
+  },
+  "expect": ".*"
+ },
+ {
+  "id": "fsyntax-only-no-output",
+  "probe": {
+   "src": "int x;\n",
+   "cflags": [
+    "-fsyntax-only"
+   ],
+   "run": false
+  },
+  "expect": ""
+ },
+ {
+  "id": "dep-rule-default-target",
+  "probe": {
+   "src": "int x;\n",
+   "cflags": [
+    "-M",
+    "-MF",
+    "/dev/stdout"
+   ],
+   "run": false
+  },
+  "expect": "(?s).*probe: \\\\\n\\s*/.*probe\\.c",
+  "docs": [
+   {
+    "files": [
+     "doc/invoke-preprocessor.texi"
+    ],
+    "require": [
+     "The dependency-generation options"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "unknown-warn-flag",
+  "probe": {
+   "src": "int main(void){return 0;}\n",
+   "cflags": [
+    "-Wfrobnicate"
+   ],
+   "run": false
+  },
+  "expect": ".*unknown warning option '-Wfrobnicate'.*",
+  "docs": [
+   {
+    "files": [
+     "doc/invoke.texi"
+    ],
+    "require": [
+     "unknown warning option"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "O-invalid",
+  "probe": {
+   "src": "int main(void){return 0;}\n",
+   "cflags": [
+    "-Ofoo"
+   ],
+   "expect_fail": true
+  },
+  "expect": ".*"
+ },
+ {
+  "id": "m32-error",
+  "probe": {
+   "src": "int main(void){return 0;}\n",
+   "cflags": [
+    "-m32"
+   ],
+   "expect_fail": true
+  },
+  "expect": ".*"
+ },
+ {
+  "id": "march-native-error",
+  "probe": {
+   "src": "int main(void){return 0;}\n",
+   "cflags": [
+    "-march=native"
+   ],
+   "expect_fail": true
+  },
+  "expect": ".*"
+ },
+ {
+  "id": "tls-model-error",
+  "probe": {
+   "src": "__thread int v;\nint main(void){return v;}\n",
+   "cflags": [
+    "-ftls-model=banana"
+   ],
+   "expect_fail": true
+  },
+  "expect": ".*"
+ },
+ {
+  "id": "fno-pic-accepted",
+  "probe": {
+   "src": "int main(void){return 0;}\n",
+   "cflags": [
+    "-fno-PIC"
+   ]
+  },
+  "expect": ".*",
+  "docs": [
+   {
+    "files": [
+     "doc/invoke-codegen.texi"
+    ],
+    "require": [
+     "-fno-PIC"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "stack-protector-warning",
+  "probe": {
+   "src": "void f(const char *s){char buf[8]; __builtin_memcpy(buf, s, 16);}\nint main(void){return 0;}\n",
+   "cflags": [
+    "-fstack-protector"
+   ],
+   "run": false
+  },
+  "expect": ".*warning: unrecognized command-line option '-fstack-protector'.*",
+  "docs": [
+   {
+    "files": [
+     "doc/invoke-codegen.texi"
+    ],
+    "require": [
+     "unrecognized command-line option",
+     "and is ignored"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "mtune-warning",
+  "probe": {
+   "src": "int main(void){return 0;}\n",
+   "cflags": [
+    "-mtune=skylake"
+   ],
+   "run": false
+  },
+  "expect": ".*warning.*"
+ },
+ {
+  "id": "fallthrough-warning",
+  "probe": {
+   "src": "#include <stdio.h>\nvoid f(int x){switch(x){case 1: printf(\"one\\n\"); case 2: printf(\"two\\n\"); break; default: break;}}\nint main(void){f(1); return 0;}\n",
+   "cflags": [
+    "-Wextra"
+   ],
+   "run": false
+  },
+  "expect": ".*warning: unannotated fall-through between switch labels.*",
+  "files_docs": null,
+  "docs": [
+   {
+    "files": [
+     "doc/invoke-warning.texi"
+    ],
+    "require": [
+     "-Wimplicit-fallthrough",
+     "Included in -Wextra"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "uninitialized-warning",
+  "probe": {
+   "src": "int main(void){int x; return x;}\n",
+   "cflags": [
+    "-Wall"
+   ],
+   "run": false
+  },
+  "expect": ".*warning.*uninitialized.*",
+  "docs": [
+   {
+    "files": [
+     "doc/invoke-warning.texi"
+    ],
+    "require": [
+     "-Wunused-variable"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "discarded-qualifiers",
+  "probe": {
+   "src": "int main(void){const char *p = 0; char *q = p; return q != 0;}\n",
+   "run": false
+  },
+  "expect": ".*warning: initialization discards 'const' qualifier from pointer target type.*"
+ },
+ {
+  "id": "undefined-reference-location",
+  "probe": {
+   "src": "void undefined_fn(void);\nint main(void){ undefined_fn(); return 0; }\n",
+   "expect_fail": true
+  },
+  "expect": ".*:0:0: error: undefined reference to `undefined_fn'.*",
+  "docs": [
+   {
+    "files": [
+     "doc/link.texi"
+    ],
+    "require": [
+     "undefined reference to"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "fmax-errors-keeps-warnings",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){int u; int u1 = undeclared_id; return 0;}\n",
+   "cflags": [
+    "-Wall",
+    "-fmax-errors=1"
+   ],
+   "expect_fail": true
+  },
+  "expect": "(?s).*unused variable 'u'.*error: use of undeclared identifier.*",
+  "docs": [
+   {
+    "files": [
+     "doc/invoke-diagnostics.texi"
+    ],
+    "require": [
+     "-fmax-errors",
+     "warnings that precede that error are kept"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "link-cannot-find-lib",
+  "probe": {
+   "src": "int main(void){return 0;}\n",
+   "cflags": [
+    "-lnope"
+   ],
+   "expect_fail": true
+  },
+  "expect": ".*cannot find -lnope.*"
+ },
+ {
+  "id": "link-weak-undef",
+  "probe": {
+   "src": "#include <stdio.h>\nextern int missing_var __attribute__((weak));\nint main(void){printf(\"%d\\n\", &missing_var == 0 ? 1 : 0); return 0;}\n"
+  },
+  "expect": "1",
+  "docs": [
+   {
+    "files": [
+     "doc/link.texi"
+    ],
+    "require": [
+     "weak undefined reference",
+     "resolves to address 0"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "link-soname-passthrough",
+  "probe": {
+   "src": "int main(void){return 0;}\n",
+   "cflags": [
+    "-Wl,-soname,libfoo.so.1"
+   ]
+  },
+  "expect": ".*",
+  "docs": [
+   {
+    "files": [
+     "doc/invoke-link.texi"
+    ],
+    "require": [
+     "-soname"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "link-rdynamic",
+  "probe": {
+   "src": "int main(void){return 0;}\n",
+   "cflags": [
+    "-rdynamic"
+   ],
+   "run": false,
+   "expect_fail": true
+  },
+  "expect": ".*unknown option '-rdynamic'.*",
+  "docs": [
+   {
+    "files": [
+     "doc/invoke-link.texi"
+    ],
+    "require": [
+     "simply an unknown option"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "bitint-maxwidth-65535",
+  "probe": {
+   "src": "#include <limits.h>\n#include <stdio.h>\nint main(void){printf(\"%d\\n\", (int)BITINT_MAXWIDTH); return 0;}\n"
+  },
+  "expect": "65535",
+  "docs": [
+   {
+    "files": [
+     "doc/target.texi"
+    ],
+    "require": [
+     "BITINT_MAXWIDTH",
+     "65535"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "bitint-128-limbs",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){unsigned _BitInt(128) v = 1; for(int i=0;i<100;i++) v*=3; printf(\"%d %d\\n\", (int)(v%10), (int)sizeof(v)); return 0;}\n"
+  },
+  "expect": "1 16",
+  "docs": [
+   {
+    "files": [
+     "doc/target.texi"
+    ],
+    "require": [
+     "8-byte limbs in little-endian order"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "bitint-signed-min2",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){signed _BitInt(2) s = -2; printf(\"%d\\n\", (int)s); return 0;}\n"
+  },
+  "expect": "-2",
+  "docs": [
+   {
+    "files": [
+     "doc/target.texi"
+    ],
+    "require": [
+     "a signed _BitInt requires N of at least 2"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "bool-bitfield-8bit",
+  "probe": {
+   "src": "#include <stdio.h>\nstruct S { _Bool b:1; };\nint main(void){struct S s = {1}; printf(\"%d %d\\n\", (int)s.b, (int)sizeof(struct S)); return 0;}\n"
+  },
+  "expect": "1 1",
+  "docs": [
+   {
+    "files": [
+     "doc/target.texi"
+    ],
+    "require": [
+     "_Bool",
+     "wider than 1 bit"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "enum-nonneg-unsigned",
+  "probe": {
+   "src": "#include <stdio.h>\nenum E { A = 1 };\nint main(void){enum E e = A; printf(\"%d\\n\", (int)(e - 2 < 0)); return 0;}\n"
+  },
+  "expect": "0",
+  "docs": [
+   {
+    "files": [
+     "doc/target.texi"
+    ],
+    "require": [
+     "enum"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "abi-varargs-movapd",
+  "docs": [
+   {
+    "files": [
+     "doc/target-abi.texi"
+    ],
+    "require": [
+     "movapd"
+    ],
+    "forbid": [
+     "movsd stores"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "syscall-sigaction-impl",
+  "docs": [
+   {
+    "files": [
+     "doc/target-syscall.texi"
+    ],
+    "require": [
+     "sigaction.c"
+    ]
+   }
+  ]
+ }
+]

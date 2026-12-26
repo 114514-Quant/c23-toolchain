@@ -1,0 +1,274 @@
+@c doc/impl-floating.texi -- DOC-IMPL-FLOAT
+@node Floating point implementation
+@section Floating point implementation
+@cindex implementation-defined behavior, floating point
+@cindex floating point accuracy
+@cindex floating point formats
+@cindex IEEE 754
+@cindex IEC 60559
+
+The toolchain provides three real floating types.  @code{float} is IEEE
+binary32 and @code{double} is IEEE binary64; both are computed with SSE2
+scalar instructions.  @code{long double} is the x87 80-bit
+extended-precision format: it occupies 16 bytes of storage with 10
+significant bytes used and has a 64-bit significand
+(@file{include/float.h}, @file{docs/DESIGN.md}).  @code{float} and
+@code{double} are IEC 60559 (IEEE 754-2008) formats:
+@code{FLT_IS_IEC_60559} and @code{DBL_IS_IEC_60559} are @code{1};
+@code{long double} is the x87 extended-precision format, which is not an
+IEC 60559 interchange format, so @code{LDBL_IS_IEC_60559} is @code{0}.
+@code{FLT_RADIX} is @code{2}.
+
+Arithmetic on @code{float} and @code{double} compiles to single SSE2
+scalar instructions (@code{addss}/@code{addsd},
+@code{subss}/@code{subsd}, @code{mulss}/@code{mulsd},
+@code{divss}/@code{divsd}); arithmetic on @code{long double} compiles to
+x87 instructions, with every value held in a 16-byte stack slot and
+moved through the x87 stack, which is kept empty between instructions
+(@file{C23/CG/ISelFloat.lean}).  The optimizer never folds, reassociates
+or reorders floating-point arithmetic: it folds integer operations only
+(@file{C23/Opt/Fold.lean}), so a floating expression always executes at
+run time in the type of its operands.
+
+There is no excess precision; complex arithmetic is provided
+(@pxref{Complex Arithmetic Header}).  In addition to the three binary
+floating types the implementation provides the decimal floating types
+@code{_Decimal32}, @code{_Decimal64} and @code{_Decimal128} (C23
+6.2.5), encoded in the binary-integer-decimal (BID) form of IEEE
+754-2008 (@pxref{Decimal Floating Library}).
+
+@itemize @bullet
+@item
+@cite{The accuracy of the floating-point operations and of the library functions in <math.h> and <complex.h> that return floating-point results (5.2.5.3.3).}
+
+The arithmetic operators on the three floating types are compiled to
+hardware instructions that round each result once, correctly, to its own
+format under the current rounding mode: SSE2 scalar instructions for
+@code{float} and @code{double}, x87 instructions for @code{long double}
+(@file{C23/CG/ISelFloat.lean}).  Comparisons and conversions follow IEEE
+754 semantics, including the unordered-comparison rules for NaN operands
+(@code{ucomiss}/@code{ucomisd} with parity-flag handling,
+@code{fucomip} for x87).
+
+In @code{<math.h>}, the algebraic functions are exact-integer software
+implementations under @file{libc/src/math/exact/}: @code{sqrt} is
+correctly rounded (@file{libc/src/math/exact/sqrt.c}), @code{fma} has a
+single rounding (@file{libc/src/math/exact/fma.c}), @code{fmod},
+@code{remainder} and @code{remainderf}/@code{remainderl} and
+@code{remquo} are computed by exact integer reduction of the
+significands (@file{libc/src/math/exact/fmod.c}), and the rounding,
+manipulation, minimum/maximum and classification helpers are exact.
+The transcendental functions (the @code{exp}, @code{log} and @code{pow}
+families, the trigonometric and hyperbolic functions, @code{erf},
+@code{tgamma} and @code{lgamma}) are derived from the FDLIBM/msun
+algorithms (FreeBSD origin comments in the sources under
+@file{libc/src/math/trans/}); their @code{double} versions are verified
+by the test suite (@file{tests/c/libc/w5_math1}, @file{tests/c/libc/w5_math2}) to
+be within 1--2 ulp of the correctly rounded value, but they are not
+guaranteed correctly rounded.  The @code{float} variants are computed in
+@code{double} and rounded once to @code{float}
+(@file{libc/src/math/trans/float_variants.c}); the @code{long double}
+variants are computed in @code{double} precision, so they carry only
+binary64 accuracy (@file{libc/src/math/trans/longdouble_variants.c}).
+
+@item
+@cite{The accuracy of the conversions between floating-point internal representations and string representations performed by the library functions in <stdio.h>, <stdlib.h>, and <wchar.h> (5.2.5.3.3).}
+
+The @code{strtod}, @code{strtof} and @code{strtold} functions (and
+@code{atof}) are correctly rounded: the decimal or hexadecimal input is
+built as an exact fraction of two arbitrary-precision integers and
+rounded once, roundTiesToEven, to the target format
+(@file{libc/src/conv/strtod.c}).  They set @code{errno} to
+@code{ERANGE} on overflow (the result is an infinity) and on inexact
+underflow (the result is subnormal or zero).  The wide-character
+conversions @code{wcstod}, @code{wcstof} and @code{wcstold} narrow the
+input to a multibyte string and call the same code
+(@file{libc/src/wchar/wconv.c}).
+
+The @code{printf} family is exact: @code{%f}, @code{%e} and @code{%g}
+expand the binary value into its full decimal digit string with
+arbitrary-precision arithmetic and round half-to-even at the requested
+digit, which matches glibc for every input, including subnormals,
+@code{1e300} and @code{long double}; @code{%a} and @code{%A} print the
+exact hexadecimal representation of the value
+(@file{libc/src/printf/core.c}).  @code{strfromd}, @code{strfromf} and
+@code{strfroml} are exact and correctly rounded the same way
+(@file{libc/src/conv/strfrom.c}).
+
+The @code{scanf} family parses floating fields directly instead of
+calling @code{strtod}: it accumulates the field into a 64-bit
+significand that keeps the first 19 decimal digits (16 hexadecimal
+digits) with a sticky bit for the remainder, and then scales it in
+@code{long double} arithmetic and rounds once to @code{double}
+(@file{libc/src/scanf/scanf.c}).  Values with more significant digits
+than the accumulator keeps are therefore not guaranteed correctly
+rounded.
+
+@item
+@cite{The rounding behaviors characterized by non-standard values of FLT_ROUNDS (5.2.5.3.3).}
+
+@code{FLT_ROUNDS} expands to a dynamic expression that reports the
+current rounding mode (@file{include/float.h}): it is @code{1}
+(roundTiesToEven) after program startup and changes to @code{2}
+(toward infinity), @code{3} (toward negative infinity) or @code{0}
+(toward zero) as @code{fesetround} selects the corresponding mode.  No
+non-standard rounding behaviors beyond these four directions exist.
+
+@item
+@cite{The evaluation methods characterized by non-standard negative values of FLT_EVAL_METHOD (5.2.5.3.3).}
+
+@code{FLT_EVAL_METHOD} expands to the constant @code{0}
+(@file{include/float.h}): every floating operation and constant is
+evaluated in the type of its operands, with no excess precision.
+@code{float_t} is @code{float} and @code{double_t} is @code{double}
+(@file{include/math.h}).  Negative (non-standard) values never occur.
+
+@item
+@cite{The evaluation methods characterized by non-standard negative values of DEC_EVAL_METHOD (5.2.5.3.4).}
+
+@code{DEC_EVAL_METHOD} is defined as @code{__DEC_EVAL_METHOD__} and
+expands to @code{0}: decimal arithmetic is performed in software with
+exact intermediate results, so there is no excess precision and no
+non-standard negative evaluation method.
+
+@item
+@cite{If decimal floating types are supported (6.2.5).}
+
+They are supported.  The type names @code{_Decimal32},
+@code{_Decimal64} and @code{_Decimal128} and the literal suffixes
+@code{df}, @code{dd} and @code{dl} (and their uppercase forms) are
+recognized by the compiler; the types have the IEEE 754-2008
+characteristics (@code{DEC32_MANT_DIG} = 7, @code{DEC64_MANT_DIG} = 16,
+@code{DEC128_MANT_DIG} = 34) and use the BID encoding, which the
+predefined macro @code{__DECIMAL_BID_FORMAT__} announces.  All decimal
+arithmetic is compiled to calls into the software runtime in
+@file{libc/src/dfp/}; the rounding direction of decimal operations is
+controlled separately from the binary mode through
+@code{fe_dec_setround} and queried with @code{fe_dec_getround}
+(@pxref{Decimal Floating Library}).
+
+@item
+@cite{The direction of rounding when an integer is converted to a floating-point number that cannot exactly represent the original value (6.3.1.4).}
+
+The conversion rounds to the nearest representable value, ties to even,
+under the current rounding mode.  Conversions to @code{float} or
+@code{double} use the SSE conversion instructions
+@code{cvtsi2ss}/@code{cvtsi2sd}, which round according to the current
+SSE rounding mode: roundTiesToEven at program startup, or the mode
+selected by the most recent @code{fesetround} call
+(@file{C23/CG/ISelFloat.lean}).  Unsigned 64-bit values are converted
+through an exact split at @code{2^63} followed by a single rounding add.
+Conversions to @code{long double} use the x87 @code{fild} instruction
+and are exact: the 64-bit significand of the x87 format represents every
+@code{uint64_t} value.
+
+@item
+@cite{The direction of rounding when a floating-point number is converted to a narrower floating-point number (6.3.1.5).}
+
+Conversions from @code{double} to @code{float} use @code{cvtsd2ss} and
+round according to the current SSE rounding mode (roundTiesToEven unless
+@code{fesetround} changed it).  Conversions from @code{long double} to
+@code{double} or @code{float} are performed by an x87 store
+(@code{fstp}), which rounds according to the x87 control word; the
+floating-point environment functions keep the x87 control word in sync
+with the SSE rounding mode (@file{libc/src/fenv/fenv.c}), so the mode
+selected by @code{fesetround} applies to them as well.
+
+@item
+@cite{How the nearest representable value or the larger or smaller representable value immediately adjacent to the nearest representable value is chosen for certain floating constants (6.4.4.3).}
+
+Every floating constant, decimal or hexadecimal, is parsed at
+translation time into its exact value (an arbitrary-precision rational)
+and rounded once, roundTiesToEven, to the target format: binary32 for
+the @code{f} suffix, binary64 without a suffix, x87 80-bit extended for
+the @code{l} suffix (@file{C23/Lex/Literal/Round.lean}).  A constant
+whose magnitude exceeds the finite range of the type becomes an infinity
+of the appropriate sign; a constant whose magnitude underflows becomes a
+zero with the sign of the constant.  The rounding is fixed at translation
+time and does not depend on any run-time rounding mode.
+
+@item
+@cite{Whether and how floating expressions are contracted when not disallowed by the FP_CONTRACT pragma (6.5.1).}
+
+The @code{FP_CONTRACT} pragma is recognized: @code{#pragma STDC
+FP_CONTRACT} accepts @code{ON}, @code{OFF} and @code{DEFAULT}, and the
+equivalent @code{_Pragma("STDC FP_CONTRACT @dots{}")} operator is
+honored; an invalid argument is a hard error.  The effective default
+state is the standard default OFF for the whole program.  Floating
+expressions are never contracted: the code generator has no fused
+multiply-add instruction, @code{a * b + c} is emitted as a separate
+multiply and add (@code{mulss}/@code{mulsd} followed by
+@code{addss}/@code{addsd}, or x87 @code{fmulp} followed by
+@code{faddp} for @code{long double}), each rounding once
+(@file{C23/CG/ISelFloat.lean}).  A fused multiply-add with a single
+rounding is available only as the @code{<math.h>} function
+@code{fma} (@file{libc/src/math/exact/fma.c}).
+
+@item
+@cite{The default state for the FENV_ACCESS pragma (7.6.1).}
+
+The @code{FENV_ACCESS} pragma is recognized: @code{#pragma STDC
+FENV_ACCESS} accepts @code{ON}, @code{OFF} and @code{DEFAULT}, and the
+equivalent @code{_Pragma} operator is honored; an invalid argument is a
+hard error.  The effective default state is the standard default OFF
+for the whole program.  The implementation never performs a
+transformation that would require the state to be ON: floating-point
+expressions are not folded, reassociated or reordered, so the
+floating-point status flags and rounding modes behave exactly as
+written in the source.
+
+@item
+@cite{Additional floating-point exceptions, rounding modes, environments, and classifications, and their macro names (7.6, 7.12).}
+
+None beyond the standard IEC 60559 set are provided.
+
+@itemize @minus
+@item
+Exceptions: the five standard flags @code{FE_INVALID},
+@code{FE_DIVBYZERO}, @code{FE_OVERFLOW}, @code{FE_UNDERFLOW} and
+@code{FE_INEXACT} (values @code{0x01}, @code{0x04}, @code{0x08},
+@code{0x10} and @code{0x20}); @code{FE_ALL_EXCEPT} is @code{0x3D}.  The
+x87 denormal-operand flag is not exposed.  The flag state is the union
+of the SSE MXCSR exception bits, the x87 status-word exception bits and
+a software overlay that the exact software math routines raise through
+@code{__c23_fenv_raise} (@file{libc/src/fenv/fenv.c}).
+@code{feraiseexcept(FE_OVERFLOW)} and @code{feraiseexcept(FE_UNDERFLOW)}
+also raise @code{FE_INEXACT}, as IEC 60559 requires.
+
+@item
+Rounding modes: the four standard directions @code{FE_TONEAREST},
+@code{FE_DOWNWARD}, @code{FE_UPWARD} and @code{FE_TOWARDZERO}.
+@code{fegetround} and @code{fesetround} control the rounding used by
+@code{float} and @code{double} (MXCSR bits 13--14) and, because the
+x87 control word is kept in sync, the rounding of @code{long double}
+arithmetic as well (@file{libc/src/fenv/fenv.c}).
+
+@item
+Environments: no additional environment handles beyond
+@code{FE_DFL_ENV} and the C23 @code{FE_DFL_MODE}.  @code{fenv_t} is a
+48-byte image of the x87 control word, the x87 status word and the MXCSR
+(@file{include/fenv.h}); @code{femode_t} carries the rounding control
+only.
+
+@item
+Floating-point classification: the standard C23 macros
+@code{fpclassify}, @code{iscanonical}, @code{iszero},
+@code{issubnormal}, @code{isnormal}, @code{isfinite}, @code{isinf},
+@code{isnan}, @code{issignaling} and @code{signbit}, plus the comparison
+macros of 7.12.14 and @code{iseqsig}; no additional classifications.
+@end itemize
+
+@code{math_errhandling} is @code{(MATH_ERRNO | MATH_ERREXCEPT)}
+(@file{include/math.h}): the transcendental functions set @code{errno}
+to @code{EDOM} on domain errors and to @code{ERANGE} on pole errors,
+overflow and underflow, and raise the corresponding flags; the exact
+software routines under @file{libc/src/math/exact/} raise the flags but
+do not set @code{errno}.
+
+@item
+@cite{The default state for the FP_CONTRACT pragma (7.12.2).}
+
+The @code{FP_CONTRACT} pragma is recognized and validated (see the
+@code{FP_CONTRACT} item above).  The effective default state is OFF: no
+contraction is ever performed, regardless of the pragma state.
+@end itemize

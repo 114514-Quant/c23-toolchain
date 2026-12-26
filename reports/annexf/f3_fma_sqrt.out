@@ -1,0 +1,23 @@
+fma(a,b,-1) = 0x1p-51, a*b+c = 0x1p-51
+PASS fma single rounding
+PASS a*b+c same here (no double-rounding visible)
+fma(x,y,z) = 0x1p-54, x*y+z = 0x0p+0
+PASS fma(x,y,z) exact single rounding
+PASS x*y+z double-rounding path gives 0 (differs from fma)
+PASS fma overflow -> inf
+PASS fma overflow raises FE_OVERFLOW
+PASS fma underflow -> 0
+PASS fma underflow raises FE_UNDERFLOW
+sqrt(2) = 0x1.6a09e667f3bcdp+0 (expect 0x1.6a09e667f3bcdp+0)
+PASS sqrt(2) correctly rounded
+PASS sqrt(3) is the nearest double
+1/7 nearest=0x1.2492492492492p-3 down=0x1.2492492492492p-3 up=0x1.2492492492493p-3 zero=0x1.2492492492492p-3
+PASS division honors FE_DOWNWARD
+PASS division honors FE_UPWARD
+PASS division honors FE_TOWARDZERO
+PASS division honors FE_TONEAREST
+sqrt(2) upward=0x1.6a09e667f3bcdp+0 nearest=0x1.6a09e667f3bcdp+0
+NOTE sqrt ignores rounding mode (hardware sqrtsd)
+fma upward=0x1.0000000000001p-51 nearest=0x1p-51
+NOTE fma honors rounding mode
+F.3 fma/sqrt probe done: 0 failures

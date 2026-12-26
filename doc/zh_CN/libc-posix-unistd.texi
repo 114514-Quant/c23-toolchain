@@ -1,0 +1,309 @@
+@c doc/libc-posix-unistd.texi -- POSIX Unistd（中文版）。
+@node POSIX Unistd
+@chapter POSIX Unistd（unistd 接口）
+@cindex unistd.h
+@cindex @code{unistd.h}
+@cindex POSIX
+@cindex system calls
+
+本章记录由 @code{<unistd.h>}、@code{<sys/types.h>}、@code{<sys/syscall.h>}
+和 @code{<getopt.h>} 提供的 POSIX 子集：基本的文件描述符 I/O 与文件系统
+操作、进程创建与执行函数族、选项解析器、配置查询接口，以及绕过封装、
+直接发起原始系统调用的通道。这些设施不属于 ISO C；只有当翻译单元处于
+对 POSIX 可见的方言时（@pxref{C Dialect Options}）才会声明它们——默认
+在编译器自身的模式下可见，而在严格的 ISO 模式下，需要先定义
+@code{_POSIX_C_SOURCE}、@code{_DEFAULT_SOURCE} 或 @code{_GNU_SOURCE}。
+
+实现位于 @file{libc/src/posix/unistd/}（@file{unistd_io.c}、
+@file{unistd_fs.c}、@file{unistd_proc.c}、@file{getopt.c}），
+声明在 @file{include/unistd.h} 和 @file{include/getopt.h} 中。
+
+@menu
+* Process Identity and Environment::
+* Basic File Descriptor I/O::
+* File System Operations::
+* Process Creation and Execution::
+* Sleeping and Alarms::
+* sysconf and System Limits::
+* The syscall Interface::
+* getopt and getopt_long::
+@end menu
+
+@node Process Identity and Environment
+@section 进程标识与环境
+@cindex process identity
+@cindex @code{getpid}
+@cindex @code{environ}
+
+@deftypefun pid_t getpid (void)
+返回调用进程的进程 ID。进程 ID 在启动时从内核取得并缓存。
+@end deftypefun
+
+@deftypefun pid_t getppid (void)
+返回调用进程的父进程的进程 ID。
+@end deftypefun
+
+@deftypefun uid_t getuid (void)
+@deftypefunx uid_t geteuid (void)
+@deftypefunx gid_t getgid (void)
+@deftypefunx gid_t getegid (void)
+返回调用进程的实际或有效用户 ID / 组 ID。
+@end deftypefun
+
+@deftypefun int setuid (uid_t @var{uid})
+@deftypefunx int setgid (gid_t @var{gid})
+设置实际（以及在有特权时，有效）用户或组 ID。成功时返回 @code{0}，
+失败时返回 @code{-1}。
+@end deftypefun
+
+@deftypefun pid_t getpgrp (void)
+@deftypefunx int setpgid (pid_t @var{pid}, pid_t @var{pgid})
+@deftypefunx pid_t getpgid (pid_t @var{pid})
+查询或修改调用进程（或进程 @var{pid}）的进程组。
+@end deftypefun
+
+@deftypefun pid_t setsid (void)
+@deftypefunx pid_t getsid (pid_t @var{pid})
+创建新会话（调用者成为该会话的首进程），或返回进程 @var{pid} 的
+会话 ID。
+@end deftypefun
+
+@deftypevar {char **} environ
+进程环境字符串组成的、以 NULL 结尾的数组，每个元素形如
+@code{"NAME=VALUE"}。它在 @code{<unistd.h>} 中声明，由进程启动代码填充。
+@end deftypevar
+
+@node Basic File Descriptor I/O
+@section 基本文件描述符 I/O
+@cindex file descriptors
+@cindex @code{read}
+@cindex @code{write}
+
+@deftypefun ssize_t read (int @var{fd}, void *@var{buf}, size_t @var{n})
+@deftypefunx ssize_t write (int @var{fd}, const void *@var{buf}, size_t @var{n})
+从描述符 @var{fd} 读入至多 @var{n} 个字节到 @var{buf}，或把 @var{buf}
+中至多 @var{n} 个字节写到 @var{fd}。两者都返回传输的字节数，读操作在
+文件结束时返回 @code{0}，出错时返回 @code{-1}。
+@end deftypefun
+
+@deftypefun off_t lseek (int @var{fd}, off_t @var{off}, int @var{whence})
+按 @code{SEEK_SET}、@code{SEEK_CUR} 或 @code{SEEK_END} 重新定位
+@var{fd} 的文件偏移，返回新的绝对偏移，出错时返回 @code{-1}。
+@end deftypefun
+
+@deftypefun ssize_t pread (int @var{fd}, void *@var{buf}, size_t @var{n}, off_t @var{off})
+@deftypefunx ssize_t pwrite (int @var{fd}, const void *@var{buf}, size_t @var{n}, off_t @var{off})
+在绝对偏移 @var{off} 处读或写，而不移动文件偏移。
+@end deftypefun
+
+@deftypefun int dup (int @var{fd})
+@deftypefunx int dup2 (int @var{fd}, int @var{fd2})
+@deftypefunx int dup3 (int @var{fd}, int @var{fd2}, int @var{flags})
+复制一个描述符。@code{dup2} 在必要时先关闭 @var{fd2} 并返回
+@var{fd2}；@code{dup3} 还会应用 @var{flags}（例如 @code{O_CLOEXEC}）。
+@end deftypefun
+
+@deftypefun int pipe (int @var{fds}[2])
+@deftypefunx int pipe2 (int @var{fds}[2], int @var{flags})
+创建一个单向数据通道：@var{fds[0]} 是读端，@var{fds[1]} 是写端。
+@code{pipe2} 以原子方式应用 @var{flags}（例如 @code{O_NONBLOCK}）。
+@end deftypefun
+
+@deftypefun int fsync (int @var{fd})
+@deftypefunx int fdatasync (int @var{fd})
+把 @var{fd} 的缓冲数据（@code{fsync} 还包括元数据）刷写到底层存储。
+@end deftypefun
+
+@deftypefun int close (int @var{fd})
+关闭描述符 @var{fd}。
+@end deftypefun
+
+@node File System Operations
+@section 文件系统操作
+@cindex file system
+@cindex @code{unlink}
+@cindex @code{getcwd}
+
+@deftypefun int unlink (const char *@var{path})
+@deftypefunx int rmdir (const char *@var{path})
+删除名为 @var{path} 的文件（或空目录）。
+@end deftypefun
+
+@deftypefun int link (const char *@var{old}, const char *@var{new})
+@deftypefunx int symlink (const char *@var{old}, const char *@var{new})
+创建名为 @var{new}、指向 @var{old} 的硬链接或符号链接。
+@end deftypefun
+
+@deftypefun ssize_t readlink (const char *@var{path}, char *@var{buf}, size_t @var{n})
+读出符号链接 @var{path} 的目标并存入 @var{buf}，不追加 NUL 终止符；
+返回值是写入 @var{buf} 的字节数。
+@end deftypefun
+
+@deftypefun int access (const char *@var{path}, int @var{mode})
+按 @code{F_OK}、@code{R_OK}、@code{W_OK} 或 @code{X_OK} 检查调用者对
+@var{path} 的访问权限；允许访问时返回 @code{0}。
+@end deftypefun
+
+@deftypefun int chown (const char *@var{path}, uid_t @var{u}, gid_t @var{g})
+@deftypefunx int fchown (int @var{fd}, uid_t @var{u}, gid_t @var{g})
+@deftypefunx int lchown (const char *@var{path}, uid_t @var{u}, gid_t @var{g})
+改变文件的属主；@code{lchown} 不跟随符号链接。
+@end deftypefun
+
+@deftypefun int truncate (const char *@var{path}, off_t @var{len})
+@deftypefunx int ftruncate (int @var{fd}, off_t @var{len})
+把文件截短（或延长）到 @var{len} 字节。
+@end deftypefun
+
+@deftypefun char *getcwd (char *@var{buf}, size_t @var{n})
+把当前工作目录的绝对路径复制进 @var{buf}（至少 @var{n} 字节）并返回
+@var{buf}，出错时返回 @code{NULL}。
+@end deftypefun
+
+@deftypefun int chdir (const char *@var{path})
+@deftypefunx int fchdir (int @var{fd})
+改变当前工作目录。
+@end deftypefun
+
+@node Process Creation and Execution
+@section 进程创建与执行
+@cindex @code{fork}
+@cindex @code{exec}
+@cindex @code{execvp}
+
+@deftypefun pid_t fork (void)
+创建一个作为调用者副本的新进程。在父进程中函数返回子进程的进程 ID，
+在子进程中返回 @code{0}，失败时返回 @code{-1}。
+@end deftypefun
+
+@deftypefun pid_t vfork (void)
+创建一个子进程，它在调用 @code{exec} 或 @code{_exit} 之前与父进程共享
+地址空间；在此之前父进程被挂起。
+@end deftypefun
+
+@deftypefun void _exit (int @var{status})
+立即终止调用进程，不刷新缓冲区，也不运行 @code{atexit} 处理函数。
+@end deftypefun
+
+@deftypefun int execve (const char *@var{path}, char *const @var{argv}[], char *const @var{envp}[])
+@deftypefunx int execv (const char *@var{path}, char *const @var{argv}[])
+@deftypefunx int execle (const char *@var{path}, char *const @var{arg}, ...)
+@deftypefunx int execl (const char *@var{path}, char *const @var{arg}, ...)
+@deftypefunx int execlp (const char *@var{file}, char *const @var{arg}, ...)
+@deftypefunx int execvp (const char *@var{file}, char *const @var{argv}[])
+@deftypefunx int execvpe (const char *@var{file}, char *const @var{argv}[], char *const @var{envp}[])
+替换当前进程映像。@code{v} 形式以数组传递实参向量，@code{l} 形式以
+NULL 结尾的实参列表传递；@code{e} 形式传递显式给出的环境，其余形式
+继承 @code{environ}。@code{p} 形式在 @code{PATH} 环境变量列出的目录中
+搜索 @var{file}（@code{execvp} 使用当前环境的 @code{PATH}，
+@code{execvpe} 使用传入环境的 @code{PATH}），并对以 @code{#!} 开头的
+文件回退为用 @code{/bin/sh} 解释执行。成功时这些函数都不返回；失败时
+返回 @code{-1}。
+@end deftypefun
+
+@node Sleeping and Alarms
+@section 睡眠、闹钟与终端查询
+@cindex @code{sleep}
+@cindex @code{pause}
+
+@deftypefun unsigned int sleep (unsigned int @var{s})
+@deftypefunx int usleep (useconds_t @var{us})
+把调用者挂起（至少）@var{s} 秒或 @var{us} 微秒；@code{sleep} 被中断时
+返回剩余的秒数，@code{usleep} 成功时返回 @code{0}。
+@end deftypefun
+
+@deftypefun int pause (void)
+挂起调用者，直到有信号送达；它总是返回 @code{-1} 并把 @code{errno}
+置为 @code{EINTR}。
+@end deftypefun
+
+@deftypefun unsigned int alarm (unsigned int @var{s})
+安排在 @var{s} 秒后送达 @code{SIGALRM}，并返回此前设置的闹钟剩余的
+秒数。
+@end deftypefun
+
+@deftypefun int isatty (int @var{fd})
+当 @var{fd} 指向终端时返回 @code{1}，否则返回 @code{0}。
+@end deftypefun
+
+@deftypefun char *ttyname (int @var{fd})
+返回连接在 @var{fd} 上的终端的名字，出错时返回 @code{NULL}。
+@end deftypefun
+
+@deftypefun int gethostname (char *@var{buf}, size_t @var{n})
+把主机名（以 NUL 结尾，截断到 @var{n} 字节）复制进 @var{buf}。
+@end deftypefun
+
+@deftypefun int getpagesize (void)
+返回一个页面的字节数（通常为 4096）。
+@end deftypefun
+
+@node sysconf and System Limits
+@section sysconf 与系统限制
+@cindex @code{sysconf}
+@cindex @code{PATH_MAX}
+
+@deftypefun long sysconf (int @var{name})
+返回可配置系统变量 @var{name} 的值，值未知时返回 @code{-1}。支持的
+查询包括 @code{_SC_PAGESIZE}、@code{_SC_CLK_TCK}、@code{_SC_OPEN_MAX}、
+@code{_SC_NPROCESSORS_ONLN}、@code{_SC_NPROCESSORS_CONF}、
+@code{_SC_NGROUPS_MAX}、@code{_SC_JOB_CONTROL}、@code{_SC_SAVED_IDS}、
+@code{_SC_VERSION} 和 @code{_SC_ARG_MAX}。@code{_SC_VERSION} 返回
+@code{_POSIX_VERSION}，本实现将其定义为 @code{200809L}。
+@end deftypefun
+
+头文件 @file{include/bits/posix_limits.h} 定义了固定的路径名与管道
+限制：@code{PATH_MAX}（4096）、@code{NAME_MAX}（255）、
+@code{PIPE_BUF}（4096）、@code{IOV_MAX}（1024）、
+@code{HOST_NAME_MAX}（64）、@code{LINE_MAX}（2048）、
+@code{NGROUPS_MAX} 和 @code{SSIZE_MAX}。
+
+@node The syscall Interface
+@section syscall 接口
+@cindex @code{syscall}
+@cindex raw system calls
+
+@deftypefun long syscall (long @var{number}, ...)
+以最多六个整数或指针实参发起内核系统调用 @var{number}，返回内核的
+返回值；出错时内核的负错误码被转换为 @code{-1} 并设置 @code{errno}。
+@file{<sys/syscall.h>} 为内核头文件暴露的每个系统调用定义了
+@code{SYS_*} 常量，因此库未封装的功能仍可直接访问，例如：
+
+@example
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/syscall.h>
+
+int fd = (int) syscall (SYS_openat, AT_FDCWD, "/tmp/f", 0x41L, 0644L);
+@end example
+@end deftypefun
+
+@node getopt and getopt_long
+@section getopt 与 getopt_long
+@cindex @code{getopt}
+@cindex @code{getopt.h}
+@cindex command line options
+
+@deftypefun int getopt (int @var{argc}, char *const @var{argv}[], const char *@var{optstring})
+按 POSIX 的描述解析命令行选项。每次调用返回 @var{argv} 中的下一个
+选项字符，选项列表耗尽时返回 @code{-1}。带实参的选项（在
+@var{optstring} 中其后跟 @code{:}）的实参放在全局 @code{optarg} 中；
+未知选项产生 @code{?}，并把出错的字符放在 @code{optopt} 中。全局
+@code{optind} 指向下一个要检查的 @var{argv} 元素，@code{opterr} 置为
+@code{0} 时抑制诊断信息。非选项实参会被移到 @var{argv} 的末尾，因此
+当 @code{getopt} 返回 @code{-1} 时，@code{optind} 指向第一个操作数，
+且各操作数保持原有的相对顺序。
+@end deftypefun
+
+@deftypefun int getopt_long (int @var{argc}, char *const @var{argv}[], const char *@var{optstring}, const struct option *@var{longopts}, int *@var{longindex})
+@deftypefunx int getopt_long_only (int @var{argc}, char *const @var{argv}[], const char *@var{optstring}, const struct option *@var{longopts}, int *@var{longindex})
+在 @code{<getopt.h>} 中声明的 GNU 扩展。它们识别 @var{longopts} 中
+列出的、形如 @code{--name} 或 @code{--name=@var{value}} 的长选项；
+@code{getopt_long_only} 还接受 @code{-name}。长选项返回其 @code{val}
+（或在设置了 @code{flag}/@code{val} 时返回 @code{0}），把
+@code{optarg} 设为取值部分，并在 @var{longindex} 非 @code{NULL} 时把
+匹配项的下标存入其中。只要没有歧义，缩写形式也会被接受。
+@code{struct option} 的字段有 @code{name}、@code{has_arg}
+（@code{no_argument}、@code{required_argument} 或
+@code{optional_argument}）、@code{flag} 和 @code{val}。
+@end deftypefun

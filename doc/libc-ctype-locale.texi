@@ -1,0 +1,422 @@
+@c doc/libc-ctype-locale.texi -- DOC-LIBC-CTYPE
+@node Character Handling and Localization
+@section Character Handling and Localization
+
+@cindex character classification
+@cindex wide-character classification
+@cindex case mapping
+@cindex locale
+
+This section documents the character-handling and locale facilities of the
+C library: the header @code{<ctype.h>} declares the narrow classification
+and case-mapping functions, the header @code{<wctype.h>} declares their
+wide counterparts, and the header @code{<locale.h>} declares the locale
+facilities.
+
+The library supports exactly one locale, @samp{"C"}, whose multibyte
+encoding is UTF-8 (@file{docs/DESIGN.md}).  In this locale exactly the
+7-bit ASCII characters (the basic Latin set, code points 0x00 through
+0x7F) belong to any character class, and case mapping is the ASCII
+@code{A-Z} / @code{a-z} shift.  Code points outside basic Latin belong to
+no class and map to themselves.  None of the functions documented in this
+section sets @code{errno}; the only failure indications are the
+null-pointer return of @code{setlocale} and the zero returns of
+@code{wctype} and @code{wctrans} described below.
+
+@menu
+* Narrow Character Classification Functions::
+* Narrow Character Case Mapping Functions::
+* Wide Character Classification Functions::
+* Wide Character Class Descriptors::
+* Wide Character Case Mapping Functions::
+* Locale Selection and Numeric Formatting::
+@end menu
+
+@node Narrow Character Classification Functions
+@subsection Narrow Character Classification Functions
+
+@cindex narrow character classification
+@cindex character class membership, narrow
+
+The header @code{<ctype.h>} (@file{include/ctype.h}) declares fourteen
+functions: the twelve classification functions below, plus @code{tolower}
+and @code{toupper} (@pxref{Narrow Character Case Mapping Functions}).  All
+of them are real functions defined in @file{libc/src/ctype/ctype.c}; the
+header declares no macros and no types, and it does not define
+@code{EOF}.
+
+Per C23 clause 7.4 the argument of every classification function must be
+an @code{int} whose value is representable as @code{unsigned char} (0
+through 255) or equal to @code{EOF}; other values are undefined.  This
+implementation nevertheless handles every @code{int} argument without
+faulting (@file{libc/src/ctype/ctype.c}): values outside that domain
+classify as none of the classes, and the case-mapping functions return
+them unchanged.  The class membership below is therefore exactly the
+membership over 0 through 255.  It is verified by the tests in
+@file{tests/c/libc/ctype} and @file{tests/c/libc/w5_ctype}, whose
+@code{.expected} files are validated reference results; the class sizes
+quoted with each function are checked by the @code{t_cnt_*} tests there.
+
+@table @code
+@item int isalnum(int c)
+True for the 62 characters for which @code{isalpha} or @code{isdigit} is
+true: the digits @code{0}--@code{9} and the basic letters
+@code{A}--@code{Z} and @code{a}--@code{z}.
+
+@item int isalpha(int c)
+True for the 52 characters for which @code{islower} or @code{isupper} is
+true: the basic letters @code{A}--@code{Z} and @code{a}--@code{z}.
+
+@item int isblank(int c)
+True for exactly 2 characters: the space character @code{0x20} and the
+horizontal tab @code{0x09}.
+
+@item int iscntrl(int c)
+True for exactly 33 characters: the control characters @code{0x00}
+through @code{0x1F} and @code{0x7F} (DEL).
+
+@item int isdigit(int c)
+True for exactly the 10 decimal digits @code{0}--@code{9}.
+
+@item int isgraph(int c)
+True for the 94 printing, non-space characters @code{0x21} through
+@code{0x7E}.
+
+@item int islower(int c)
+True for exactly the 26 basic lowercase letters @code{a}--@code{z}.
+
+@item int isprint(int c)
+True for the 95 printing characters @code{0x20} (space) through
+@code{0x7E}.
+
+@item int ispunct(int c)
+True for the 32 characters for which @code{isgraph} is true and
+@code{isalnum} is false: the printing characters that are neither letters
+nor digits.
+
+@item int isspace(int c)
+True for exactly 6 characters: the space @code{0x20} and the five
+whitespace characters @code{0x09}--@code{0x0D} (tab, newline, vertical
+tab, form feed, carriage return).
+
+@item int isupper(int c)
+True for exactly the 26 basic uppercase letters @code{A}--@code{Z}.
+
+@item int isxdigit(int c)
+True for exactly 22 characters: the decimal digits @code{0}--@code{9} and
+the hexadecimal letters @code{A}--@code{F} and @code{a}--@code{f}.
+@end table
+
+The classification functions are defined in terms of each other exactly as
+C23 specifies: @code{isalnum} is @code{isalpha(c) || isdigit(c)},
+@code{isalpha} is @code{islower(c) || isupper(c)}, and @code{ispunct} is
+@code{isgraph(c) && !isalnum(c)} (@file{libc/src/ctype/ctype.c}).  At the
+class boundaries the behavior is: @code{0x00} and @code{0x1F} are control
+characters only, @code{0x20} is space, blank, and printing but not
+graphical, @code{0x7E} is printing and graphical (punctuation) but not a
+control character, and @code{0x7F} is again a control character only.
+
+@node Narrow Character Case Mapping Functions
+@subsection Narrow Character Case Mapping Functions
+
+@cindex narrow character case mapping
+@cindex tolower
+@cindex toupper
+
+@table @code
+@item int tolower(int c)
+If @code{isupper(c)}, returns @code{c - 'A' + 'a'}; otherwise returns
+@code{c} unchanged.  In particular @code{tolower(EOF)} is @code{EOF}, and
+every value in 0x80 through 0xFF maps to itself.
+
+@item int toupper(int c)
+If @code{islower(c)}, returns @code{c - 'a' + 'A'}; otherwise returns
+@code{c} unchanged.  The same out-of-domain behavior applies: values
+outside 0 through 255, including @code{EOF}, are returned unchanged.
+@end table
+
+Both functions are defined in @file{libc/src/ctype/ctype.c} and are real
+functions, not macros.  Applying the opposite mapping after a mapping
+never changes the result of the first one: @code{toupper(tolower(c))}
+equals @code{toupper(c)} and @code{tolower(toupper(c))} equals
+@code{tolower(c)} for every argument.  Outside their own case classes
+both functions are the identity: @code{tolower} leaves every
+non-uppercase value unchanged and @code{toupper} leaves every
+non-lowercase value unchanged (checked by
+@file{tests/c/libc/w5_ctype}).
+
+@node Wide Character Classification Functions
+@subsection Wide Character Classification Functions
+
+@cindex wide character classification
+@cindex wint_t
+@cindex WEOF
+@cindex wctype_t
+
+The header @code{<wctype.h>} (@file{include/wctype.h}) declares the
+types and macro below; @code{wint_t} and @code{WEOF} are also defined by
+@code{<wchar.h>}, and both headers spell them identically.  @code{wchar_t}
+is a signed @code{int} holding a UTF-32 code point, and @code{wint_t} is
+its unsigned counterpart.
+
+@table @code
+@item wint_t
+An @code{unsigned int} capable of holding any UTF-32 code point.
+
+@item WEOF
+The wide end-of-file value, @code{((wint_t)0xffffffffu)}.  It is in no
+character class.
+
+@item wctype_t
+An @code{unsigned long} that identifies a character class; produced by
+@code{wctype} and consumed by @code{iswctype}.
+
+@item wctrans_t
+An @code{unsigned long} that identifies a case mapping; produced by
+@code{wctrans} and consumed by @code{towctrans}.
+@end table
+
+The eighteen functions of @code{<wctype.h>} are all real functions defined
+in @file{libc/src/wctype/wctype.c}: the twelve classification functions
+below, @code{iswctype} and @code{wctype}
+(@pxref{Wide Character Class Descriptors}), and the four case-mapping
+functions @code{towlower}, @code{towupper}, @code{towctrans}, and
+@code{wctrans} (@pxref{Wide Character Case Mapping Functions}).
+
+In this implementation every @code{wint_t} outside 0 through 127 ---
+including @code{WEOF} and every code point at or above @code{0x80}, such
+as @code{0xE9} or @code{0x1F600} --- is in no class and maps to itself
+(@file{libc/src/wctype/wctype.c}; tested by
+@file{tests/c/libc/w5_wctype/t28_high_codepoints.c} and
+@file{tests/c/libc/ctype/w_weof.c}).  For each narrow function there is a
+wide counterpart with the same class membership over 0 through 127; the
+agreement is checked by @file{tests/c/libc/w5_wctype/t30_vs_narrow.c} and
+@file{tests/c/libc/w5_wctype/t31_tow_vs_narrow.c}.
+
+@table @code
+@item int iswalnum(wint_t wc)
+True for the 62 code points for which @code{iswalpha} or @code{iswdigit}
+is true.
+
+@item int iswalpha(wint_t wc)
+True for the 52 code points for which @code{iswlower} or @code{iswupper}
+is true.
+
+@item int iswblank(wint_t wc)
+True for the space @code{0x20} and the horizontal tab @code{0x09}.
+
+@item int iswcntrl(wint_t wc)
+True for code points below @code{0x20} and for @code{0x7F}.  Since
+@code{wint_t} is unsigned, no negative value can occur; @code{WEOF} is not
+a control character.
+
+@item int iswdigit(wint_t wc)
+True for the decimal digits @code{0}--@code{9}.
+
+@item int iswgraph(wint_t wc)
+True for the printing, non-space code points @code{0x21} through
+@code{0x7E}.
+
+@item int iswlower(wint_t wc)
+True for the basic lowercase letters @code{a}--@code{z}.
+
+@item int iswprint(wint_t wc)
+True for the printing code points @code{0x20} through @code{0x7E}.
+
+@item int iswpunct(wint_t wc)
+True for code points for which @code{iswgraph} is true and @code{iswalnum}
+is false.
+
+@item int iswspace(wint_t wc)
+True for the space @code{0x20} and the five whitespace code points
+@code{0x09}--@code{0x0D}.
+
+@item int iswupper(wint_t wc)
+True for the basic uppercase letters @code{A}--@code{Z}.
+
+@item int iswxdigit(wint_t wc)
+True for the decimal digits and the hexadecimal letters
+@code{A}--@code{F} and @code{a}--@code{f}.
+@end table
+
+@node Wide Character Class Descriptors
+@subsection Wide Character Class Descriptors
+
+@cindex wctype
+@cindex iswctype
+@cindex character class descriptor
+
+@table @code
+@item wctype_t wctype(const char *property)
+Returns a @code{wctype_t} descriptor for the character class named by
+@var{property}, or zero if the name is not recognized.  The recognized
+names are exactly the twelve strings @code{"alnum"}, @code{"alpha"},
+@code{"blank"}, @code{"cntrl"}, @code{"digit"}, @code{"graph"},
+@code{"lower"}, @code{"print"}, @code{"punct"}, @code{"space"},
+@code{"upper"}, and @code{"xdigit"}; matching is case-sensitive and
+exact, so @code{"ALNUM"}, @code{"alnumx"}, and @code{"alnum "} all return
+zero, as do the empty string and a null pointer
+(@file{tests/c/libc/w5_wctype/t17_wctype_names.c} and
+@file{tests/c/libc/w5_wctype/t18_wctype_invalid.c}).
+
+@item int iswctype(wint_t wc, wctype_t desc)
+Tests @var{wc} against the class described by @var{desc} and returns the
+same value as the corresponding @code{isw...} function.  The descriptors
+returned by @code{wctype} are single-bit codes: @code{1 << 0} for
+@code{alnum}, @code{1 << 1} for @code{alpha}, @code{1 << 2} for
+@code{upper}, @code{1 << 3} for @code{lower}, @code{1 << 4} for
+@code{digit}, @code{1 << 5} for @code{xdigit}, @code{1 << 6} for
+@code{blank}, @code{1 << 7} for @code{cntrl}, @code{1 << 8} for
+@code{graph}, @code{1 << 9} for @code{print}, @code{1 << 10} for
+@code{punct} and @code{1 << 11} for @code{space}, so they are
+pairwise distinct; this representation is implementation-defined and the
+program must not rely on it.  A @var{desc} value that did not come from
+@code{wctype} --- including zero --- is undefined in C23; this
+implementation returns zero for it
+(@file{libc/src/wctype/wctype.c}).
+@end table
+
+@node Wide Character Case Mapping Functions
+@subsection Wide Character Case Mapping Functions
+
+@cindex wide character case mapping
+@cindex towlower
+@cindex towupper
+@cindex wctrans
+@cindex towctrans
+
+@table @code
+@item wint_t towlower(wint_t wc)
+If @code{iswupper(wc)}, returns @code{wc + 'a' - 'A'}; otherwise returns
+@code{wc} unchanged.  @code{WEOF} and every code point at or above
+@code{0x80} map to themselves.
+
+@item wint_t towupper(wint_t wc)
+If @code{iswlower(wc)}, returns @code{wc - 'a' + 'A'}; otherwise returns
+@code{wc} unchanged.
+
+@item wctrans_t wctrans(const char *property)
+Returns a @code{wctrans_t} descriptor for the case mapping named by
+@var{property}, or zero if the name is not recognized.  The recognized
+names are exactly @code{"tolower"} (descriptor @code{1}) and
+@code{"toupper"} (descriptor @code{2}); the empty string, a null pointer,
+and any other name return zero
+(@file{tests/c/libc/w5_wctype/t24_wctrans.c} and
+@file{tests/c/libc/w5_wctype/t25_wctrans_invalid.c}).
+
+@item wint_t towctrans(wint_t wc, wctrans_t desc)
+Applies the mapping described by @var{desc}: the descriptor from
+@code{wctrans("tolower")} acts like @code{towlower}, and the descriptor
+from @code{wctrans("toupper")} acts like @code{towupper}.  A @var{desc}
+value that did not come from @code{wctrans} is undefined in C23; this
+implementation returns @var{wc} unchanged for it
+(@file{libc/src/wctype/wctype.c}).
+@end table
+
+@node Locale Selection and Numeric Formatting
+@subsection Locale Selection and Numeric Formatting
+
+@cindex locale selection
+@cindex setlocale
+@cindex localeconv
+@cindex struct lconv
+
+The header @code{<locale.h>} (@file{include/locale.h}) declares the
+locale category macros, the type @code{struct lconv}, and the functions
+@code{setlocale} and @code{localeconv}, implemented in
+@file{libc/src/locale/locale.c}.  The library supports exactly one
+locale, @samp{"C"}; every category always holds @samp{"C"}, and there is
+no mechanism to install another locale.
+
+The category macros are @code{LC_ALL} 0, @code{LC_COLLATE} 1,
+@code{LC_CTYPE} 2, @code{LC_MONETARY} 3, @code{LC_NUMERIC} 4, and
+@code{LC_TIME} 5.  Selecting any category with @code{"C"} succeeds and
+has no other observable effect: the library provides no collation,
+monetary, or time-formatting functions that would consult
+@code{LC_COLLATE}, @code{LC_MONETARY}, or @code{LC_TIME}, and the
+classification functions of @code{<ctype.h>} and @code{<wctype.h>} do not
+depend on @code{LC_CTYPE}.
+
+@code{char *setlocale(int category, const char *locale)} selects the
+portion of the locale named by @var{locale} for the categories in
+@var{category}.  The accepted values of @var{locale} are:
+
+@table @code
+@item "C"
+Selects the @samp{"C"} locale for @var{category} and returns the string
+@samp{"C"}.
+
+@item "POSIX"
+Also selects the @samp{"C"} locale: POSIX requires @samp{"POSIX"} to be
+an alias of @samp{"C"}, and glibc likewise answers @samp{"C"} for it.
+It returns @samp{"C"}.
+
+@item "C.UTF-8" or "C.utf8"
+Also selects the @samp{"C"} locale: the only locale here already uses
+the UTF-8 multibyte encoding, so these names (both spellings are
+accepted, as glibc accepts them) name the same locale.  They return
+@samp{"C"}.
+
+@item ""
+Also selects the @samp{"C"} locale: the empty string requests the
+environment's default locale, which is always @samp{"C"} here.  It
+returns @samp{"C"}.
+
+@item NULL
+Queries the current setting without changing it and returns @samp{"C"}.
+
+@item any other string
+Returns a null pointer and leaves the current locale unchanged
+(@file{tests/c/libc/w5_locale/t008_invalid_locale.c} and
+@file{tests/c/libc/w5_locale/t030_fail_keeps_locale.c}).
+@end table
+
+A @var{category} value outside the six macros --- for example @code{-1}
+or @code{1000000} --- also returns a null pointer; C23 leaves that case
+undefined, and the tests require the null return
+(@file{tests/c/libc/w5_locale/t009_badcat_neg.c} and
+@file{tests/c/libc/w5_locale/t010_badcat_big.c}).  The string returned by
+@code{setlocale} refers to static storage, must not be modified by the
+program, and is the same object for every category; passing it back as
+the @var{locale} argument restores the @samp{"C"} locale.
+
+@code{struct lconv *localeconv(void)} returns a pointer to a static
+@code{struct lconv} filled in with the
+@samp{"C"} locale values of C23 clause 7.11.2.1: @code{decimal_point} is
+@code{"."}, every other string member is the empty string @code{""}, and
+every @code{char} member is @code{CHAR_MAX} from @code{<limits.h>}.  All
+string members are valid (non-null) pointers, the call never fails, and
+neither the pointed-to object nor the strings it refers to may be
+modified (@file{libc/src/locale/locale.c}; exercised by
+@file{tests/c/libc/w5_locale/t011_conv_decimal.c} through
+@file{tests/c/libc/w5_locale/t021_conv_stable.c}).
+
+The members of @code{struct lconv} and their fixed values are:
+
+@multitable @columnfractions 0.45 0.55
+@headitem Member @tab Value in the @samp{"C"} locale
+@item @code{decimal_point} @tab @code{"."}
+@item @code{thousands_sep} @tab @code{""}
+@item @code{grouping} @tab @code{""}
+@item @code{int_curr_symbol} @tab @code{""}
+@item @code{currency_symbol} @tab @code{""}
+@item @code{mon_decimal_point} @tab @code{""}
+@item @code{mon_thousands_sep} @tab @code{""}
+@item @code{mon_grouping} @tab @code{""}
+@item @code{positive_sign} @tab @code{""}
+@item @code{negative_sign} @tab @code{""}
+@item @code{int_frac_digits} @tab @code{CHAR_MAX}
+@item @code{int_p_cs_precedes} @tab @code{CHAR_MAX}
+@item @code{int_p_sep_by_space} @tab @code{CHAR_MAX}
+@item @code{int_n_cs_precedes} @tab @code{CHAR_MAX}
+@item @code{int_n_sep_by_space} @tab @code{CHAR_MAX}
+@item @code{int_p_sign_posn} @tab @code{CHAR_MAX}
+@item @code{int_n_sign_posn} @tab @code{CHAR_MAX}
+@item @code{frac_digits} @tab @code{CHAR_MAX}
+@item @code{p_cs_precedes} @tab @code{CHAR_MAX}
+@item @code{n_cs_precedes} @tab @code{CHAR_MAX}
+@item @code{p_sep_by_space} @tab @code{CHAR_MAX}
+@item @code{n_sep_by_space} @tab @code{CHAR_MAX}
+@item @code{p_sign_posn} @tab @code{CHAR_MAX}
+@item @code{n_sign_posn} @tab @code{CHAR_MAX}
+@end multitable

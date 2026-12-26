@@ -1,0 +1,406 @@
+@c doc/zh_CN/libc-stdlib.texi -- 通用工具（stdlib.h）简体中文版，译自 doc/libc-stdlib.texi
+@node General Utilities
+@section 通用工具
+@cindex general utilities
+@cindex memory management
+@cindex program termination
+@cindex environment access
+@cindex integer arithmetic
+@cindex searching and sorting
+@cindex pseudo-random numbers
+
+本节记录头文件 @file{include/stdlib.h} 声明的通用工具：内存管理、程序
+终止、与环境的通信、整数算术、搜索与排序，以及伪随机序列生成。同一
+头文件声明的数值字符串转换函数（@code{atof}、@code{atoi}、
+@code{strtol} 等）记录于 @ref{Numeric Conversion Functions}；多字节与
+宽字符转换工具记录于 @ref{Wide Character and Unicode Utilities}。
+
+这里记录的所有函数都在库中实现：内存管理函数位于
+@file{libc/src/malloc/malloc.c}，终止函数位于
+@file{libc/src/process/exit.c}，@code{getenv} 位于
+@file{libc/src/process/env.c}，@code{system} 位于
+@file{libc/src/posix/proc/system.c}，搜索与排序函数位于
+@file{libc/src/stdlib/sort.c}，伪随机数函数位于
+@file{libc/src/stdlib/rand.c}，整数算术函数位于
+@file{libc/src/stdlib/intmath.c}。本节记录的函数都不设置
+@code{errno}；失败时它们通过返回值报告该情况。
+
+@menu
+* Declared Types and Macros::    <stdlib.h> 中的类型与宏。
+* Memory Management::            malloc、calloc、realloc、free。
+* Aligned Allocation::           aligned_alloc 与 memalignment。
+* Sized Deallocation::           free_sized 与 free_aligned_sized。
+* Exit Handlers and Termination:: atexit、at_quick_exit、exit、_Exit、quick_exit、abort。
+* Environment Access::           environ、getenv 与 system。
+* Integer Arithmetic::           abs、labs、llabs、div、ldiv、lldiv。
+* Searching and Sorting Utilities:: qsort 与 bsearch。
+* Pseudo-Random Sequence Generation:: rand 与 srand。
+@end menu
+
+@node Declared Types and Macros
+@subsection 声明的类型与宏
+@cindex stdlib.h types and macros
+
+除本节记录的函数之外，头文件 @file{include/stdlib.h} 还定义了以下类型
+和宏。
+
+@table @code
+@item div_t
+结构类型，成员为 @code{int quot} 和 @code{int rem}，由 @code{div}
+返回。
+
+@item ldiv_t
+结构类型，成员为 @code{long quot} 和 @code{long rem}，由 @code{ldiv}
+返回。
+
+@item lldiv_t
+结构类型，成员为 @code{long long quot} 和 @code{long long rem}，由
+@code{lldiv} 返回。
+
+@item EXIT_SUCCESS
+展开为常量 @code{0}。当传给 @code{exit} 或 @code{_Exit}，或从
+@code{main} 返回时，该状态值请求成功终止。
+
+@item EXIT_FAILURE
+展开为常量 @code{1}。当传给 @code{exit} 或 @code{_Exit} 时，该状态值
+请求不成功终止。
+
+@item RAND_MAX
+展开为常量表达式 @code{0x7fffffff}（即 2147483647，2^31 - 1），是
+@code{rand} 返回值的上界。
+
+@item NULL
+展开为 @code{((void *)0)}，即空指针常量。按照 C23 7.19p1，该头文件还
+把 @code{size_t} 定义为 @code{unsigned long}，把 @code{wchar_t} 定义为
+@code{int}，因此它是自包含的，可以在 @file{include/stddef.h} 之前或
+之后包含。
+
+@item MB_CUR_MAX
+展开为 @code{((size_t)4)}：多字节字符的最大字节数。本库只支持以 UTF-8
+作为多字节编码的 @code{"C"} 区域设置；使用它的转换函数记录于
+@ref{Wide Character and Unicode Utilities}。
+@end table
+
+@node Memory Management
+@subsection 内存管理
+@cindex heap allocation
+@cindex allocator design
+@cindex slab allocator
+
+@file{libc/src/malloc/malloc.c} 中的分配器以不同方式服务小块和大块。
+小块（用户大小至多 4080 字节）从用匿名 @code{mmap} 系统调用向内核获取
+的 64 KiB @dfn{slab}（大板）中切出，@code{mmap} 失败时回退到
+@code{brk}（@file{libc/src/malloc/malloc.c}）。每块 slab 被划分为
+16 字节粒度的某一尺寸类别的固定大小槽位，一个类别的空闲槽位构成一条
+单链表形式的空闲链表，其链接存放在槽位的前 8 个字节中。大块各自通过
+一次专用映射获得，释放时用 @code{munmap} 归还内核。每个块在用户指针
+紧前携带一个 16 字节的头部，记录用户大小和块的类别。分配器是单线程
+的，不执行任何加锁。
+
+@cindex malloc
+@deftypefn Function {void *} malloc (size_t @var{size})
+分配一块至少 @var{size} 字节的未初始化存储，并返回指向它的指针；若
+请求无法满足则返回 @code{NULL}。返回的指针按 16 字节对齐，适合任何
+@code{max_align_t} 类型的对象（最大基本对齐，在 x86_64 System V 上为
+16，见 @file{include/stddef.h}），因而适合任何基本类型。大小为 0 的
+请求按 1 字节的请求处理，因此空请求仍会返回一个可传给 @code{free} 的
+唯一指针。失败时不设置 @code{errno}。
+@end deftypefn
+
+@cindex calloc
+@deftypefn Function {void *} calloc (size_t @var{nmemb}, size_t @var{size})
+分配一块 @var{nmemb} 乘 @var{size} 字节的内存，并把其中每个字节初始化
+为零。如果乘积 @var{nmemb} 乘 @var{size} 会上溢 @code{size_t}，函数
+不做分配，直接返回 @code{NULL}；上溢用 @code{__builtin_mul_overflow}
+检测（@file{libc/src/malloc/malloc.c}）。
+@end deftypefn
+
+@cindex realloc
+@deftypefn Function {void *} realloc (void *@var{ptr}, size_t @var{size})
+把 @var{ptr} 处的块的大小改为 @var{size} 字节，并返回指向（可能已
+移动的）块的指针。内容保留到新旧大小中较小者为止。若 @var{ptr} 为
+@code{NULL}，@code{realloc} 的行为如同 @code{malloc}；若 @var{size}
+为零，块被释放并返回 @code{NULL}。当新大小能放进现有块时，块在原处
+收缩并返回同一指针；否则分配新块，复制旧内容，并释放旧块。失败时返回
+@code{NULL}，原块保持不变。
+@end deftypefn
+
+@cindex free
+@deftypefn Function void free (void *@var{ptr})
+释放 @var{ptr} 处的块。若 @var{ptr} 为 @code{NULL}，调用没有效果。
+小块被回收进其尺寸类别的空闲链表；大块用 @code{munmap} 归还内核。若
+@var{ptr} 不是由 @code{malloc}、@code{calloc}、@code{realloc} 或
+@code{aligned_alloc} 返回的指针，或该块已被释放，行为未定义。
+@end deftypefn
+
+@code{free} 返回之后，被释放的块不得再次使用；本实现把被释放的小槽位
+的前几个字节回收为空闲链表链接，因此即使在释放后读取该块，也不保证
+还能观察到旧内容。
+
+@node Aligned Allocation
+@subsection 对齐分配
+@cindex aligned allocation
+@cindex alignment
+
+@cindex aligned_alloc
+@deftypefn Function {void *} aligned_alloc (size_t @var{alignment}, size_t @var{size})
+分配一块至少 @var{size} 字节、地址为 @var{alignment} 的倍数的内存，
+失败时返回 @code{NULL}。@var{alignment} 必须是 2 的非零幂；其他值在
+C23 中是未定义行为，本实现对它们返回 @code{NULL}。与某些其他实现
+不同，@var{size} 不要求是 @var{alignment} 的倍数。@var{alignment} 至多
+16 字节且 @var{size} 至多 4080 字节的请求由普通 @code{malloc} 路径
+服务；更大的对齐或大小会获得一块专用映射，其基址按页对齐，其用户指针
+向上取整到 @var{alignment} 的倍数
+（@file{libc/src/malloc/malloc.c}）。
+@end deftypefn
+
+@cindex memalignment
+@deftypefn Function size_t memalignment (const void *@var{ptr})
+返回指针值 @var{ptr} 本身的对齐：能整除该地址的最大的 2 的幂。对
+@code{NULL}，函数返回零。对本分配器交出的每个块，报告的值至少为 16
+（对来自 @code{malloc}、@code{calloc} 和 @code{realloc} 的块），对来自
+@code{aligned_alloc} 的块至少为请求的 @var{alignment}；当块的地址
+碰巧比请求的更对齐时，该值可以更大（@file{libc/src/malloc/malloc.c}）。
+@end deftypefn
+
+@node Sized Deallocation
+@subsection 按大小释放
+@cindex sized deallocation
+
+C23 提供 @code{free} 的两个变体，它们把块大小（或大小与对齐）作为
+提示传入。本实现不需要该提示，因为每个块都在自己的头部记录了大小，
+所以这两个函数的行为与 @code{free} 完全一致
+（@file{libc/src/malloc/malloc.c}）。
+
+@cindex free_sized
+@deftypefn Function void free_sized (void *@var{ptr}, size_t @var{size})
+释放 @var{ptr} 处的块，该块必须是用 @code{malloc}、@code{calloc} 或
+@code{realloc} 分配的、大小为 @var{size} 的块。@var{size} 实参仅为
+C23 兼容而接受，不作其他用途；该调用等价于 @code{free (@var{ptr})}。
+若 @var{ptr} 为 @code{NULL}，调用没有效果。
+@end deftypefn
+
+@cindex free_aligned_sized
+@deftypefn Function void free_aligned_sized (void *@var{ptr}, size_t @var{alignment}, size_t @var{size})
+释放 @var{ptr} 处的块，该块必须是用 @code{aligned_alloc} 以对齐
+@var{alignment}、大小 @var{size} 分配的。两个实参仅为 C23 兼容而
+接受，不作其他用途；该调用等价于 @code{free (@var{ptr})}。若
+@var{ptr} 为 @code{NULL}，调用没有效果。
+@end deftypefn
+
+
+@node Exit Handlers and Termination
+@subsection 退出处理程序与终止
+@cindex exit handlers
+@cindex program termination
+@cindex termination status
+@cindex exit status
+
+终止函数实现于 @file{libc/src/process/exit.c}。程序通过从 @code{main}
+返回或调用 @code{exit} 正常终止；通过调用 @code{abort} 异常终止。从
+@code{main} 返回等价于用返回值调用 @code{exit}：@file{libc/src/process/start.c}
+中的启动代码在从进程环境块设置好 @code{environ} 之后调用
+@code{exit (main (argc, argv, envp))}。
+
+@cindex exit handlers, registering
+@deftypefn Function int atexit (void (*@var{func}) (void))
+把 @var{func} 注册为在正常终止时运行的处理程序，即当程序通过
+@code{exit} 或从 @code{main} 返回而终止时。处理程序按注册的逆序运行：
+最后注册的处理程序最先运行。终止期间由另一个处理程序注册的处理程序
+也会运行。实现至多保留 32 个处理程序；函数成功时返回 @code{0}，表满
+时返回 @code{-1}。当程序通过 @code{quick_exit}、@code{_Exit} 或
+@code{abort} 终止时，处理程序不运行。
+@end deftypefn
+
+@cindex quick exit handlers, registering
+@deftypefn Function int at_quick_exit (void (*@var{func}) (void))
+把 @var{func} 注册为当程序通过 @code{quick_exit} 终止时运行的处理
+程序。该处理程序表与 @code{atexit} 表相互独立，同样至多容纳 32 个
+条目；函数成功时返回 @code{0}，表满时返回 @code{-1}。处理程序按注册
+的逆序运行。
+@end deftypefn
+
+@deftypefn Function void exit (int @var{status})
+以状态 @var{status} 正常终止程序。所有 @code{atexit} 处理程序按注册
+的逆序运行，然后每个打开的输出流被刷新（通过 @code{__c23_flush_all}，
+定义于 @file{libc/src/stdio/stdio.c}），最后进程如同调用了
+@code{_Exit} 一样终止。如果某个处理程序自身调用了 @code{exit}，剩余
+的处理程序先运行，程序以新的状态值终止。
+@end deftypefn
+
+@deftypefn Function void _Exit (int @var{status})
+以状态 @var{status} 立即终止程序：发出 @code{exit_group} 系统调用，
+内核销毁进程。不运行任何处理程序，也不刷新任何流。状态值原样传给
+内核；按照 Linux 的惯例，父进程观察到该值的低八位作为退出状态。
+@end deftypefn
+
+@deftypefn Function void quick_exit (int @var{status})
+不刷新流、不运行 @code{atexit} 处理程序地终止程序：@code{at_quick_exit}
+处理程序按注册的逆序运行，然后进程如同调用了 @code{_Exit (@var{status})}
+一样终止。
+@end deftypefn
+
+@deftypefn Function void abort (void)
+异常终止程序。所有打开的输出流先被刷新（@code{abort} 是否刷新流在
+C23 中由实现定义；本实现会刷新），@code{SIGABRT} 被解除阻塞并引发，
+从而运行为它安装的用户处理程序；如果该处理程序返回，处置方式被重置为
+@code{SIG_DFL} 并再次引发信号，因此进程死于 @code{SIGABRT}，退出状态
+为 128 + @code{SIGABRT} = 134 并带有核心转储。@code{atexit} 和
+@code{at_quick_exit} 处理程序不运行。
+@end deftypefn
+
+@node Environment Access
+@subsection 环境访问
+@cindex environment variables
+@cindex getenv
+@cindex system command
+
+本节中的函数操作 @code{environ} 数组；@code{getenv} 实现于
+@file{libc/src/process/env.c}，@code{system} 实现于
+@file{libc/src/posix/proc/system.c}。
+
+@cindex environ
+@deftypevr Variable {char **} environ
+进程环境：一个以 @code{NULL} 结尾的字符串数组，元素形如
+@code{"name=value"}。它由 @code{__libc_start_main} 从进程环境块初始
+化，此后绝不被修改，因为本库不提供任何改变环境的函数。@code{environ}
+由本库定义，但未在 @file{include/stdlib.h} 中声明；使用它的程序必须
+自行声明 @code{extern char **environ;}。
+@end deftypevr
+
+@deftypefn Function {char *} getenv (const char *@var{name})
+在环境中搜索形如 @code{"@var{name}=@var{value}"} 的字符串，并返回指向
+@var{value} 部分（@code{=} 之后的字符）的指针。对 @var{name} 的匹配
+是精确且区分大小写的。若 @var{name} 为 @code{NULL} 或空字符串、环境
+为空，或不存在匹配的条目，函数返回 @code{NULL}；不设置 @code{errno}。
+返回的指针指向环境块内部，并在程序的剩余时间里保持有效，因为环境绝
+不被修改；程序不得通过它修改该字符串。
+@end deftypefn
+
+@deftypefn Function int system (const char *@var{string})
+把 @var{string} 作为 shell 命令运行：实现派生一个子进程执行
+@code{/bin/sh -c @var{string}} 并等待其结束
+（@file{libc/src/posix/proc/system.c}）。子进程运行期间，父进程忽略
+@code{SIGINT} 和 @code{SIGQUIT}，事后恢复原先的处置方式；父进程对这两
+个信号之一设有处理程序的子进程，在执行 shell 之前把它重置为
+@code{SIG_DFL}，而继承来的 @code{SIG_IGN} 保持忽略。返回值是子进程的
+原始等待状态，应当用 @code{<sys/wait.h>} 的 @code{W*} 宏解码：例如以
+状态 42 退出的命令产生 @code{42 << 8 = 10752}。无法创建子进程时函数
+返回 @code{-1}。@code{system (NULL)} 报告命令处理器是否可用：
+@code{/bin/sh} 存在且可执行时返回非零值，否则返回 0。
+@end deftypefn
+
+@node Integer Arithmetic
+@subsection 整数算术
+@cindex integer arithmetic
+@cindex absolute value
+@cindex division with remainder
+
+本节的函数实现于 @file{libc/src/stdlib/intmath.c}。
+
+@cindex abs
+@deftypefn Function int abs (int @var{j})
+@deftypefnx Function long labs (long @var{j})
+@deftypefnx Function {long long} llabs (long long @var{j})
+返回 @var{j} 的绝对值。若结果无法表示，行为未定义；这恰好发生在
+@var{j} 为相应类型最负值时。
+@end deftypefn
+
+@cindex div
+@deftypefn Function div_t div (int @var{numer}, int @var{denom})
+@deftypefnx Function ldiv_t ldiv (long @var{numer}, long @var{denom})
+@deftypefnx Function {lldiv_t} lldiv (long long @var{numer}, long long @var{denom})
+一次运算同时计算 @var{numer} / @var{denom} 和 @var{numer} % @var{denom}，
+并把两者放入结果结构的 @code{quot} 和 @code{rem} 成员返回。商向零
+截断，因此余数与被除数同号，恒等式
+@code{@var{numer} == quot * @var{denom} + rem} 在每个可表示的情形下
+成立。除以零是未定义的，与 @code{/} 运算符一样。
+
+作为一种实现特定的行为，@var{numer} 为该类型最负值且 @var{denom} 为
+@code{-1} 的上溢情形不会出错：函数不执行会陷入陷阱的硬件除法，而是
+返回 @code{quot = @var{numer}} 和 @code{rem = 0}
+（@file{libc/src/stdlib/intmath.c}）。
+@end deftypefn
+
+@node Searching and Sorting Utilities
+@subsection 搜索与排序工具
+@cindex sorting
+@cindex searching
+@cindex binary search
+
+@deftypefn Function void qsort (void *@var{base}, size_t @var{nmemb}, size_t @var{size}, int (*@var{compar}) (const void *, const void *))
+把从 @var{base} 开始的 @var{nmemb} 个元素（每个 @var{size} 字节）按
+@var{compar} 确定的升序排序。比较函数接收两个指向元素的指针，若第一个
+元素排在第二个之前必须返回负值，若两个元素相等返回零，若第一个元素
+排在第二个之后返回正值。
+
+@file{libc/src/stdlib/sort.c} 中的实现是一种 @dfn{introsort}（内省
+排序）：基于显式栈的非递归快速排序，采用三者取中选取枢轴，深度限制为
+元素个数以 2 为底的对数的两倍。耗尽深度限制的分区回退到堆排序，从而
+把最坏情况限制在 O(@var{n} log @var{n})；不超过 16 个元素的区间用
+插入排序收尾。元素逐字节移动，因此任何元素大小都可以。该排序不稳定：
+比较相等的元素的相对次序未作规定。@var{nmemb} 为 0 或 1、@var{size}
+为零或 @var{base} 为 @code{NULL} 的调用不执行任何操作。
+@end deftypefn
+
+@deftypefn Function {void *} bsearch (const void *@var{key}, const void *@var{base}, size_t @var{nmemb}, size_t @var{size}, int (*@var{compar}) (const void *, const void *))
+在 @var{base} 处的数组中搜索与 @code{*@var{key}} 比较相等的元素。数组
+必须已经按 @var{compar} 排序，次序与 @code{qsort} 产生的相同。比较
+函数以 @code{@var{compar} (@var{key}, @var{element})} 的形式调用。
+函数返回指向匹配元素的指针；若没有元素匹配则返回 @code{NULL}。当多个
+元素比较相等时，返回其中哪个未作规定；@file{libc/src/stdlib/sort.c}
+中的实现是朴素的二分搜索，返回剩余区间的中间元素。空数组（@var{nmemb}
+为零）总是产生 @code{NULL}。
+@end deftypefn
+
+例如，把一个 @code{int} 数组按升序排序：
+
+@smallexample
+static int cmp_int(const void *a, const void *b)
+@{
+    int x = *(const int *)a;
+    int y = *(const int *)b;
+    return (x > y) - (x < y);
+@}
+
+qsort(values, n, sizeof(values[0]), cmp_int);
+@end smallexample
+
+@node Pseudo-Random Sequence Generation
+@subsection 伪随机序列生成
+@cindex pseudo-random numbers
+@cindex random numbers
+
+@cindex rand
+@deftypefn Function int rand (void)
+返回闭区间 [0, @code{RAND_MAX}] 中的下一个伪随机整数。该序列是一个
+64 位线性同余生成器，本 libc 把它固定为 @code{rand} 的确切契约：锁定
+测试 @file{tests/c/libc/stdlib_mem/t_rand_lcg.c} 逐值验证它。（它不是
+C23 7.24.2.2 的示例生成器，后者乘以 @code{1103515245} 并加上
+@code{12345}。）生成器状态是一个 64 位无符号整数 @code{state}，按
+
+@smallexample
+state = state * 6364136223846793005 + 1442695040888963407
+@end smallexample
+
+@noindent
+更新，按 2^64 取模回绕（C 的无符号算术按定义就是这样做的），每次
+@code{rand} 调用返回 @code{(int)((state >> 32) & 0x7fffffff)}，即新
+状态的高 31 位。乘数模 4 与 1 同余，增量是奇数，因此状态具有完整的
+周期 2^64：2^64 个可能状态中的每一个都会在序列重复之前被访问到，并且
+各值在高位上均匀分布。
+@end deftypefn
+
+@cindex srand
+@deftypefn Function void srand (unsigned int @var{seed})
+把生成器状态初始化为 @var{seed}，使得后续 @code{rand} 调用返回的值
+序列对相同的种子相同：用相同的种子调用 @code{srand} 两次会重现相同的
+序列。
+
+如 C23 7.24.2.2 所要求，在任何 @code{srand} 调用之前调用
+@code{rand} 产生的序列与 @code{srand (1)} 相同：生成器状态被初始化
+为 1，恰好如同程序在启动时调用过 @code{srand (1)}
+（@file{libc/src/stdlib/rand.c}）。@code{srand (0)}、
+@code{srand (1)}、@code{srand (2)} 和 @code{srand (42)} 的序列由
+@file{tests/c/libc/stdlib_mem/t_rand_lcg.c} 固定。
+@end deftypefn

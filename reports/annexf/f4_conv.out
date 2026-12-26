@@ -1,0 +1,36 @@
+PASS (int)3.9 == 3
+PASS (int)-3.9 == -3 (truncates)
+PASS (long)3.99 == 3
+PASS (int)2^31 saturates to INT_MIN (cvttsd2si)
+(int)1e100 = -2147483648
+PASS (int)1e100 -> INT_MIN indefinite pattern
+(int)NaN = -2147483648
+PASS (int)NaN -> INT_MIN indefinite pattern
+flags after (int)1e100: invalid=1
+NOTE (int) overflow raises FE_INVALID
+PASS inexact (int)3.9 raises only FE_INEXACT
+PASS exact (int)3.0 raises no flags
+PASS (double)0.1f exact
+PASS (float)DBL_MAX*2-ulp -> +inf
+PASS (float)0x1.8p-127 -> subnormal
+PASS (float)2^-150 -> 0 (tie between 0 and 2^-149, even wins)
+PASS (float)2^-151 -> 0
+PASS (float)2^24+1 rounds to 2^24
+PASS (double)2^24+1 exact
+PASS (double)2^64-1 rounds to 2^64
+PASS (float)2^64-1
+PASS fromfp(2.5,DOWNWARD) == 2
+PASS fromfp(2.5,UPWARD) == 3
+PASS fromfp(2.5,TOWARDZERO) == 2
+PASS fromfp(2.5,TONEAREST) == 2 (ties even)
+PASS fromfp(3.5,TONEAREST) == 4
+PASS fromfp(2.5,NEARESTFROMZERO) == 3
+PASS ufromfp(-1) == 0 (out of range)
+PASS fromfpx(2.5,UPWARD) == 3
+PASS fromfpx(2.5,DOWNWARD) == 2
+PASS fromfpx inexact raises FE_INEXACT
+PASS fromfp exact
+PASS fromfp exact raises nothing
+PASS roundeven ties-to-even
+PASS roundeven tiny -> 0
+conversions probe done: 0 failures

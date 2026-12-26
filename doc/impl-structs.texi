@@ -1,0 +1,120 @@
+@c doc/impl-structs.texi -- DOC-IMPL-CORE
+@node Structures unions enumerations and bit-fields implementation
+@section Structures, Unions, Enumerations, and Bit-Fields
+@cindex structures, layout of
+@cindex bit-fields, allocation of
+@cindex unions, layout of
+@cindex enumerations, compatible type of
+
+@itemize @bullet
+@item
+@cite{Whether a "plain" int bit-field is treated as a signed int bit-field or as an unsigned int bit-field (6.7.3, 6.7.3.2).}
+
+A ``plain'' @code{int} bit-field is treated as a @code{signed int} bit-field.  For
+example, after @code{struct @{ int f:4; @} s; s.f = 19;}, the value of
+@code{s.f} is 3, the value of 19 reduced modulo 16 into the range of a
+signed 4-bit field (@file{b05_bitfield_signed.c} in
+@file{tests/c/lang/struct/}).  The signedness used when loading and
+storing the field is taken from the declared type of the bit-field
+(@file{C23/IR/LowerExpr.lean}).
+@end itemize
+
+@itemize @bullet
+@item
+@cite{Allowable bit-field types other than bool, signed int, unsigned int, and bit-precise integer types (6.7.3.2).}
+
+All other integer types are allowed as bit-field types: @code{char},
+@code{signed char}, @code{unsigned char}, @code{short}, @code{unsigned
+short}, @code{long}, @code{unsigned long}, @code{long long}, @code{unsigned
+long long}, and enumerated types.  A bit-field must have an integer type;
+declaring a bit-field with a pointer, floating-point, or other non-integer
+type is diagnosed with @samp{bit-field has non-integer type}
+(@file{C23/Sema/Decl.lean}).
+@end itemize
+
+@itemize @bullet
+@item
+@cite{Whether atomic types are permitted for bit-fields (6.7.3.2).}
+
+Atomic types are provided.  @code{__STDC_NO_ATOMICS__} is not predefined,
+and @code{<stdatomic.h>} undefines it if it is set
+(@file{include/stdatomic.h}).  An @code{_Atomic}-qualified lvalue is
+accessed atomically: reads lower to an atomic load, simple assignment to
+an atomic store, and compound assignment or @code{++}/@code{--} on
+integer and pointer types to an atomic read-modify-write; the remaining
+operators on atomic objects use a compare-and-exchange loop.  All atomic
+operations are sequentially consistent; memory-order arguments to the
+@code{<stdatomic.h>} functions are evaluated and otherwise ignored.
+Atomic types are permitted as bit-field types: a bit-field declared with
+an @code{_Atomic}-qualified integer type is accepted and allocated like
+the corresponding unqualified integer type.  Objects of sizes 1, 2, 4,
+and 8 bytes are all always lock-free
+(@file{C23/IR/LowerAtomic.lean}, @file{C23/CG/Atomic.lean}).  Atomic
+floating-point types fall back to the ordinary (non-atomic) access path.
+@end itemize
+
+@itemize @bullet
+@item
+@cite{Whether a bit-field can straddle a storage-unit boundary (6.7.3.2).}
+
+A bit-field never straddles a storage-unit boundary.  A bit-field of
+declared type @var{T} is allocated within a storage unit of
+@code{sizeof(@var{T})} bytes; the storage unit is aligned on a
+@code{sizeof(@var{T})}-byte boundary.  If the field does not fit in the
+remaining bits of the current storage unit, allocation continues in a
+new storage unit of the declared type, started at the next
+@code{sizeof(@var{T})}-byte boundary.  A zero-width bit-field of type @var{T} advances the
+current position to the next @code{sizeof(@var{T})}-byte boundary and
+contributes nothing to the alignment of the structure
+(@file{C23/Sema/Layout.lean}; checked by @file{tests/c/lang/struct/b02_bitfield_cross_unit.c}
+and @file{tests/c/lang/struct/b03_bitfield_zero_width.c}).
+@end itemize
+
+@itemize @bullet
+@item
+@cite{The order of allocation of bit-fields within a unit (6.7.3.2).}
+
+Bit-fields are allocated within a storage unit starting from the
+least-significant bit, and members are allocated in declaration order.
+For example, in @code{struct @{ unsigned a:1; unsigned b:2; @} s;},
+@code{a} occupies bit 0 of the storage unit and @code{b} occupies bits 1
+and 2 (@file{b01_bitfield_basic.c} in @file{tests/c/lang/struct/}).
+@end itemize
+
+@itemize @bullet
+@item
+@cite{The alignment of non-bit-field members of structures (6.7.3.2).}
+
+Non-bit-field members are aligned on their natural alignment: the
+alignment required by their type under the System V AMD64 ABI, or the
+alignment specified by an @code{_Alignas} specifier if that is larger.
+The GCC @code{packed} attribute is honored: when it appears on a
+structure or union definition, or on an individual member, the natural
+alignment of the affected members is lowered to 1 (an explicit
+@code{aligned} requirement is still honored if it asks for more than the
+packed alignment).  The alignment of a structure is the largest
+alignment of its members (including anonymous members and, for unions,
+all members, which all start at offset 0); the size of a structure or
+union is rounded up to a multiple of its alignment.  A flexible array
+member contributes the alignment of its element type but no size
+(@file{C23/Sema/Layout.lean}; checked by @file{tests/c/lang/struct/al01_alignas_member.c}
+and the other @file{tests/c/lang/struct/} layout tests).
+@end itemize
+
+@itemize @bullet
+@item
+@cite{The integer type compatible with each enumerated type without fixed underlying type (6.7.3.3).}
+
+For an enumerated type without a fixed underlying type, the compatible
+type is chosen the same way GCC chooses it: if every enumerator value is
+non-negative and all fit in @code{unsigned int}, the compatible type is
+@code{unsigned int}; otherwise it is the first of @code{int}, @code{long},
+@code{unsigned long}, @code{long long}, and @code{unsigned long long}
+that can represent all enumerator values (with the unsigned type
+considered only when every value is non-negative); if none of them can,
+the implementation reports @samp{enumerator value out of range}.  The
+size and alignment of the enumerated type are those of the chosen integer
+type.  For an enumerated type with a fixed underlying type
+(@code{enum E : T}), the compatible type is exactly @var{T}, and
+@var{T} must be an integer type (@file{C23/Sema/Decl.lean}).
+@end itemize

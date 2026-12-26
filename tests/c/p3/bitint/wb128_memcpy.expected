@@ -1,0 +1,4 @@
+b 0123456789abcdef deadbeefcafebabe
+c 0123456789abcdef deadbeefcafebabe
+cmp 1
+zero 1

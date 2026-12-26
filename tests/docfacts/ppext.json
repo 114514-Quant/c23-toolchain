@@ -1,0 +1,413 @@
+[
+ {
+  "id": "attr-packed-sizeof-align",
+  "probe": {
+   "src": "#include <stdio.h>\nstruct __attribute__((packed)) P { char c; int i; };\nint main(void){printf(\"%lu %lu\\n\", (unsigned long)sizeof(struct P), (unsigned long)_Alignof(struct P));return 0;}\n"
+  },
+  "expect": "5 1",
+  "docs": [
+   {
+    "files": [
+     "doc/ext-attributes.texi"
+    ],
+    "require": [
+     "packed"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "attr-aligned16-sizeof-align",
+  "probe": {
+   "src": "#include <stdio.h>\nstruct __attribute__((aligned(16))) A { char c; };\nint main(void){printf(\"%lu %lu\\n\", (unsigned long)sizeof(struct A), (unsigned long)_Alignof(struct A));return 0;}\n"
+  },
+  "expect": "16 16",
+  "docs": [
+   {
+    "files": [
+     "doc/ext-attributes.texi"
+    ],
+    "require": [
+     "aligned"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "attr-packed-aligned8",
+  "probe": {
+   "src": "#include <stdio.h>\nstruct __attribute__((packed, aligned(8))) P { char c; int i; };\nint main(void){printf(\"%lu %lu\\n\", (unsigned long)sizeof(struct P), (unsigned long)_Alignof(struct P));return 0;}\n"
+  },
+  "expect": "8 8",
+  "docs": [
+   {
+    "files": [
+     "doc/ext-attributes.texi"
+    ],
+    "require": [
+     "packed"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "attr-cleanup-reverse-order",
+  "probe": {
+   "src": "#include <stdio.h>\nstatic void cb(int *p){printf(\"cleanup %d\\n\", *p);}\nstatic void f(void){int a __attribute__((cleanup(cb))) = 1; int b __attribute__((cleanup(cb))) = 2; printf(\"body\\n\");}\nint main(void){f();return 0;}\n"
+  },
+  "expect": "body\\ncleanup 2\\ncleanup 1",
+  "docs": [
+   {
+    "files": [
+     "doc/ext-attributes.texi"
+    ],
+    "require": [
+     "cleanup"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "attr-ctor-dtor-order",
+  "probe": {
+   "src": "#include <stdio.h>\n__attribute__((constructor)) static void ctor(void){puts(\"ctor\");}\n__attribute__((destructor)) static void dtor(void){puts(\"dtor\");}\nint main(void){puts(\"main\");return 0;}\n"
+  },
+  "expect": "ctor\\nmain\\ndtor",
+  "docs": [
+   {
+    "files": [
+     "doc/ext-attributes.texi"
+    ],
+    "require": [
+     "constructor"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "attr-weak-undefined-nil",
+  "probe": {
+   "src": "#include <stdio.h>\nvoid missing(void) __attribute__((weak));\nint main(void){printf(\"%p\\n\", (void *)missing);return 0;}\n"
+  },
+  "expect": "\\(nil\\)",
+  "docs": [
+   {
+    "files": [
+     "doc/ext-attributes.texi"
+    ],
+    "require": [
+     "weak"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "attr-unknown-attribute-warning",
+  "probe": {
+   "src": "__attribute__((frobnicate)) static int v;\nint main(void){return 0;}\n",
+   "cflags": [
+    "-Wall"
+   ],
+   "run": false
+  },
+  "expect": "(?s).*frobnicate.*attribute directive ignored.*",
+  "docs": [
+   {
+    "files": [
+     "doc/ext-attributes.texi"
+    ],
+    "require": [
+     "attribute directive ignored"
+    ],
+    "forbid": [
+     "attribute directive rejected"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "attr-cleanup-not-function-diag",
+  "probe": {
+   "src": "static int v;\nint main(void){int x __attribute__((cleanup(v)));return 0;}\n",
+   "run": false,
+   "expect_fail": true
+  },
+  "expect": "(?s).*cleanup argument not a function.*",
+  "docs": [
+   {
+    "files": [
+     "doc/ext-attributes.texi"
+    ],
+    "require": [
+     "cleanup"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "extasm-empty-operand-lists",
+  "probe": {
+   "src": "int main(void){__asm__(\"nop\" : : : );return 0;}\n"
+  },
+  "expect": "(?s).*",
+  "docs": [
+   {
+    "files": [
+     "doc/ext-asm.texi"
+    ],
+    "require": [
+     "extended asm"
+    ],
+    "forbid": [
+     "with operand colons is rejected"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "pp-embed-limit-self",
+  "probe": {
+   "src": "#include <stdio.h>\nstatic const unsigned char d[] = {\n#embed \"probe.c\" limit(4)\n};\nint main(void){printf(\"%d,%d,%d,%d\\n\", d[0], d[1], d[2], d[3]);return 0;}\n"
+  },
+  "expect": "35,105,110,99",
+  "docs": [
+   {
+    "files": [
+     "doc/pp.texi",
+     "doc/zh_CN/pp.texi"
+    ],
+    "require": [
+     "#embed"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "pp-macro-paste-cat",
+  "probe": {
+   "src": "#include <stdio.h>\n#define CAT(a, b) a##b\nint main(void){int CAT(x, 1) = 5; printf(\"%d %d\\n\", x1, CAT(1, 2));return 0;}\n"
+  },
+  "expect": "5 12",
+  "docs": [
+   {
+    "files": [
+     "doc/pp-macros.texi"
+    ],
+    "require": [
+     "##"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "pp-va-opt-logging",
+  "probe": {
+   "src": "#include <stdio.h>\n#define LOG(fmt, ...) printf(fmt __VA_OPT__(,) __VA_ARGS__)\nint main(void){LOG(\"x %d\", 1);putchar(10);LOG(\"y\");putchar(10);return 0;}\n"
+  },
+  "expect": "x 1\\ny",
+  "docs": [
+   {
+    "files": [
+     "doc/pp-macros.texi"
+    ],
+    "require": [
+     "__VA_OPT__"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "asm-shift-one-operand-diag",
+  "probe": {
+   "src": "void f(void){__asm__(\"shlq %rax\");}\n",
+   "run": false,
+   "expect_fail": true
+  },
+  "expect": "(?s).*invalid assembly.*",
+  "docs": [
+   {
+    "files": [
+     "doc/asm-insns.texi"
+    ],
+    "require": [
+     "invalid assembly"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "ext-overflow-add",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <limits.h>\nint main(void){int r; _Bool o = __builtin_add_overflow(INT_MAX, 1, &r); printf(\"%d %d\\n\", (int)o, r);return 0;}\n"
+  },
+  "expect": "1 -2147483648",
+  "docs": [
+   {
+    "files": [
+     "doc/extensions.texi"
+    ],
+    "require": [
+     "__builtin_add_overflow"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "ext-bitops-bswap-clz-popcount-ffs",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){printf(\"%x %d %d %d\\n\", (unsigned)__builtin_bswap32(0x11223344u), __builtin_clz(1ul), __builtin_popcount(255u), __builtin_ffs(0x40));return 0;}\n"
+  },
+  "expect": "44332211 31 8 7",
+  "docs": [
+   {
+    "files": [
+     "doc/extensions.texi"
+    ],
+    "require": [
+     "__builtin_bswap16"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "ext-types-compatible-p",
+  "probe": {
+   "src": "#include <stdio.h>\nenum E { A };\nenum F : int { B };\nint main(void){printf(\"%d %d %d\\n\", __builtin_types_compatible_p(int, const int), __builtin_types_compatible_p(char *, const char *), __builtin_types_compatible_p(enum F, int));return 0;}\n"
+  },
+  "expect": "1 0 1",
+  "docs": [
+   {
+    "files": [
+     "doc/extensions.texi"
+    ],
+    "require": [
+     "__builtin_types_compatible_p"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "ext-choose-expr-lvalue",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){int x = 0, y = 0; __builtin_choose_expr(1, x, y) = 3; printf(\"%d\\n\", x);return 0;}\n"
+  },
+  "expect": "3",
+  "docs": [
+   {
+    "files": [
+     "doc/extensions.texi"
+    ],
+    "require": [
+     "__builtin_choose_expr"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "ext-constant-p",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){int v = 1; printf(\"%d %d\\n\", __builtin_constant_p(5), __builtin_constant_p(v));return 0;}\n"
+  },
+  "expect": "1 0",
+  "docs": [
+   {
+    "files": [
+     "doc/extensions.texi"
+    ],
+    "require": [
+     "__builtin_constant_p"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "ext-va-start-one-arg",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <stdarg.h>\nstatic int f(int n, ...){va_list ap; va_start(ap); int s = 0; for (int i = 0; i < n; i++) s += va_arg(ap, int); va_end(ap); return s;}\nint main(void){printf(\"%d\\n\", f(3, 1, 2, 3));return 0;}\n"
+  },
+  "expect": "6",
+  "docs": [
+   {
+    "files": [
+     "doc/extensions.texi"
+    ],
+    "require": [
+     "__builtin_va_start"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "ext-va-list-24-bytes",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <stdarg.h>\nint main(void){printf(\"%lu %lu\\n\", (unsigned long)sizeof(va_list), (unsigned long)_Alignof(va_list));return 0;}\n"
+  },
+  "expect": "24 8",
+  "docs": [
+   {
+    "files": [
+     "doc/extensions.texi"
+    ],
+    "require": [
+     "__builtin_va_list"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "ext-offsetof-diag",
+  "probe": {
+   "src": "struct S { int a; };\nint main(void){return (int)__builtin_offsetof(struct S, nosuch);}\n",
+   "run": false,
+   "expect_fail": true
+  },
+  "expect": "(?s).*invalid __builtin_offsetof.*",
+  "docs": [
+   {
+    "files": [
+     "doc/extensions.texi"
+    ],
+    "require": [
+     "invalid __builtin_offsetof"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "ext-unknown-builtin-diag",
+  "probe": {
+   "src": "int main(void){__builtin_apply(0, 0, 0);return 0;}\n",
+   "run": false,
+   "expect_fail": true
+  },
+  "expect": "(?s).*unknown builtin '__builtin_apply'.*",
+  "docs": [
+   {
+    "files": [
+     "doc/extensions.texi"
+    ],
+    "require": [
+     "__builtin_apply"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "pp-has-include-stdio",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){\n#if __has_include(<stdio.h>)\nputs(\"has-stdio\");\n#else\nputs(\"no-stdio\");\n#endif\nreturn 0;}\n"
+  },
+  "expect": "has-stdio",
+  "docs": [
+   {
+    "files": [
+     "doc/pp.texi",
+     "doc/zh_CN/pp.texi"
+    ],
+    "require": [
+     "__has_include"
+    ]
+   }
+  ]
+ }
+]

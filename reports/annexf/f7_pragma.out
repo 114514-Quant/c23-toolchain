@@ -1,0 +1,13 @@
+program compiled with #pragma STDC FENV_ACCESS ON / FP_CONTRACT ON
+(if this line prints, the pragmas were accepted or silently ignored)
+FLT_ROUNDS at start = 1
+FLT_ROUNDS after fesetround(FE_UPWARD) = 2 (want 2)
+NOTE FLT_ROUNDS tracks the dynamic mode
+__builtin_nanf("0x1234") bits = 7fc00000
+NOTE payload string IGNORED (default qNaN)
+nan("tag") bits = 7ff8000000000000
+NOTE nan() payload IGNORED
+__builtin_nan("0x1") bits = 7ff8000000000000
+sNaN*1: signaling=0 isnan=1
+a*b+c = 0x1p-51
+pragma probe done: 0 failures

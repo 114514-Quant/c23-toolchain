@@ -1,0 +1,156 @@
+@c doc/zh_CN/standards.texi —— 中文版，译自 doc/standards.texi（ZH-STD）
+@node Standards
+@chapter 标准
+@cindex 标准
+@cindex ISO C 标准
+@cindex 一致性
+
+本章描述工具链实现的是 C 的哪个方言、它如何向程序宣告该方言、标准中的哪些可选特性被提供，以及如何对照标准检查该实现。编译器和库是一起开发的，因此二者被描述为一个实现：预处理器在 @file{C23/PP/Types.lean} 中定义的内容与 @file{include/} 中头文件声明的内容属于同一份契约。
+
+@menu
+* C23 Language Features::
+@end menu
+
+@section 已实现的标准
+@cindex ISO C 9899:2024
+@cindex C23
+@cindex C17
+@cindex C11
+@cindex __STDC_VERSION__
+@cindex __STRICT_ANSI__
+
+工具链实现 ISO/IEC 9899:2024（非正式名称 C23），以及之前的两个修订版 ISO/IEC 9899:2018（C17）和 ISO/IEC 9899:2011（C11）。修订版用 @option{-std=} 选择；默认是 @option{-std=gnu23}，即带有 @ref{C Extensions} 中所述 GNU 扩展的 C23。所有可接受的写法见 @xref{C Dialect Options}。
+
+@multitable @columnfractions 0.46 0.27 0.27
+@headitem 选项 @tab @code{__STDC_VERSION__} @tab @code{__STRICT_ANSI__}
+@item @option{-std=c23}、@option{-std=c2x}、@option{-std=iso9899:2024} @tab @code{202311L} @tab 定义
+@item @option{-std=gnu23}、@option{-std=gnu2x}（默认） @tab @code{202311L} @tab 未定义
+@item @option{-std=c17}、@option{-std=c18}、@option{-std=iso9899:2017}、@option{-std=iso9899:2018} @tab @code{201710L} @tab 定义
+@item @option{-std=gnu17}、@option{-std=gnu18} @tab @code{201710L} @tab 未定义
+@item @option{-std=c11}、@option{-std=c1x}、@option{-std=iso9899:2011} @tab @code{201112L} @tab 定义
+@item @option{-std=gnu11}、@option{-std=gnu1x} @tab @code{201112L} @tab 未定义
+@end multitable
+
+@noindent
+@code{__STDC__} 在所有模式下都是 @code{1}（@file{C23/PP/Types.lean}，@code{predefinedMacrosFor}；@file{C23/Core/LangOpts.lean}，@code{CStd.stdcVersion}）。@code{__STRICT_ANSI__} 还会让库头文件隐藏它们原本会声明的 POSIX 和 BSD 名称（@pxref{POSIX Process and Signal Extensions}）。
+
+C11 和 C17 模式不只是不同的宏值：凡 C23 改变了语言的地方，编译器都会应用所选修订版的规则，正如 GCC 用同一选项所做的那样。例如，在 C11 和 C17 模式下：
+
+@itemize @bullet
+@item
+带空括号声明的函数 @code{int f();} 没有原型，并且接受带标识符列表的旧式函数定义；在 C23 模式下 @code{int f();} 表示 @code{int f(void)}，旧式定义是语法错误；
+@item
+@code{bool}、@code{true}、@code{false}、@code{nullptr}、@code{constexpr}、@code{static_assert}、@code{alignas}、@code{alignof} 和 @code{thread_local} 是普通标识符。C11 关键字 @code{_Bool}、@code{_Static_assert}、@code{_Alignas}、@code{_Alignof} 和 @code{_Thread_local} 可用，并且 C11 头文件以宏的形式提供小写拼写：@code{bool}、@code{true} 和 @code{false} 在 @code{<stdbool.h>} 中，@code{alignas} 和 @code{alignof} 在 @code{<stdalign.h>} 中，@code{static_assert} 在 @code{<assert.h>} 中，@code{thread_local} 在 @code{<threads.h>} 中；@code{nullptr} 和 @code{constexpr} 没有对应物；
+@item
+不识别数字分隔符（@code{1'000}）和 @code{u8} 字符常量，@code{auto} 只是存储类说明符；
+@item
+二进制常量、@code{[[@dots{}]]} 属性、@code{typeof} 和 @code{_BitInt} 作为扩展被接受；@option{-pedantic} 会报告它们，@option{-pedantic-errors} 会拒绝它们（例如 @samp{ISO C does not support '[[]]' attributes before C23}）。GCC 的行为相同，只是在 ISO 模式下它完全不认识关键字 @code{typeof}（只认识 @code{__typeof__}）。
+@end itemize
+
+不支持 C99 及更早版本：@option{-std=c99}、@option{-std=gnu99}、@option{-std=c89}、@option{-std=c90}、@option{-ansi} 以及相应的 @option{-std=iso9899:@var{year}} 写法都会被拒绝，并给出一个列出可接受值的错误，@command{c23cc} 以状态 1 退出。测试套件 @file{tests/c/p2/c11} 和 @file{tests/c/p2/std} 检查 C11 和 C17 模式与 @command{gcc -std=c11} 和 @command{gcc -std=c17} 的一致性（对必须被拒绝的程序加 @option{-pedantic-errors}）。
+
+@section 宿主程序与独立程序
+@cindex 宿主实现
+@cindex 独立实现
+@cindex __STDC_HOSTED__
+
+本实现宣告自身为宿主实现：@code{__STDC_HOSTED__} 在 @file{C23/PP/Types.lean} 中定义为 @code{1}。默认情况下，驱动把每个程序与 C 库归档 @code{libc.a} 以及取自所配置系统根的启动文件 @code{crt1.o} 链接，因此简单的 @command{c23cc hello.c} 产生一个带 @code{main} 入口的宿主可执行文件。启动代码在 @code{main} 被调用之前做什么，见 @xref{Program Startup and Termination}。
+
+有两个选项可以放宽这一点。@option{-nostartfiles} 省略 @code{crt1.o} 但仍链接 @code{libc.a}；@option{-nostdlib} 把两者都省略：不链接任何启动代码和库，甚至用显式 @option{-l} 选项给出的库也会被忽略，因此链接只接收命令行上给出的文件。反过来，在正常链接中，如果所配置的 sysroot 没有提供 @code{crt1.o}（或者根本没有配置 sysroot），驱动会提供一个最小的内建 @code{_start}，它调用 @code{main} 并通过 @code{exit_group} 系统调用以 @code{main} 的返回值退出；它不会刷新 @code{stdio} 流。这一行为实现在 @file{C23/Driver/Main.lean} 中。
+
+独立于宿主环境使用不会改变预处理器：@file{include/} 中发布的所有头文件仍然可用，预定义宏保持相同的值。库中不需要内核或运行时环境的子集——例如 @code{stdint.h}、@code{stddef.h}、@code{limits.h} 和 @code{stdbit.h}——可以在独立程序中使用；声明操作系统服务的头文件（例如 @code{stdio.h}）仍能编译，但它们的函数只有在链接了 @code{libc.a} 时才能使用。
+
+@section 可选特性的状态
+@cindex 可选特性
+@cindex 特性测试宏
+
+C23 把若干特性设为可选，并要求实现在某个可选特性缺失时定义相应的宏。所有 @code{__STDC_NO_*} 宏都未定义（@file{C23/PP/Types.lean}），因为所有对应的特性都已提供，而且在每个 @option{-std=} 模式下都是如此：
+
+@table @code
+@item __STDC_NO_COMPLEX__
+未定义：支持复数浮点类型，并提供 @code{<complex.h>}（@pxref{Complex}）。
+
+@item __STDC_NO_ATOMICS__
+未定义：支持 @code{_Atomic} 类型和限定符以及 @code{<stdatomic.h>} 的操作（@pxref{Atomic Operations}）。
+
+@item __STDC_NO_THREADS__
+未定义：@code{<threads.h>} 在 POSIX 线程库之上提供（@pxref{Threads}），并且 @code{thread_local} 对象具有真正的线程存储期，每个线程一个实例（@pxref{TLS ABI}）。
+
+@item __STDC_NO_VLA__
+未定义：支持变长数组。程序可以在块作用域中声明大小在运行时计算的数组。
+
+@item __STDC_IEC_559__
+@itemx __STDC_IEC_60559_BFP__
+@code{__STDC_IEC_559__} 在所有方言中都定义为 @code{1}，@code{__STDC_IEC_60559_BFP__} 在 C23 方言中定义为 @code{202311L}；在 @option{-std=c17} 等非 C23 方言下，后一个宏不存在。该声称涵盖 @code{float} 和 @code{double}：它们完全符合附录 F，是 IEC 60559 的 binary32 和 binary64 格式，@file{float.h} 把 @code{FLT_IS_IEC_60559} 和 @code{DBL_IS_IEC_60559} 报告为 @code{1}。@code{long double} 是 x87 80 位扩展精度格式，作为一种非 IEC 60559 的扩展位于该声称之外：它被报告为 @code{LDBL_IS_IEC_60559} @code{0}。
+
+@item __STDC_IEC_60559_DFP__
+在 C23 模式下定义为 @code{202311L}：支持十进制浮点类型（@ref{Decimal Floating Library}）。当翻译不是 C23 时（例如在 @option{-std=c17} 下），该宏未定义。
+
+@item __STDC_ISO_10646__
+未定义：对于 @code{wchar_t} 所表示的编码，除了目标平台实际使用的编码之外，实现不做任何声明。
+
+@item __STDC_LIB_EXT1__
+定义为 @code{201112L}：提供附录 K 的边界检查接口（@pxref{Bounds-Checking Interfaces} 和 @ref{Annex K Input/Output and Other Functions}）。按照标准的要求，只有当程序在包含头文件之前把 @code{__STDC_WANT_LIB_EXT1__} 定义为 @code{1} 时，才会声明这些函数。
+@end table
+
+@code{__STDC_UTF_16__} 和 @code{__STDC_UTF_32__} 定义为 @code{1}：@code{char16_t} 使用 UTF-16，@code{char32_t} 使用 UTF-32 作为其编码。
+
+@file{include/float.h} 把 @code{FLT_ROUNDS} 定义为一个动态表达式，报告当前的舍入模式：启动后它是 @code{1}（就近舍入），当 @code{fesetround} 选择向上舍入、向下舍入或向零舍入时，它会变为 @code{2}、@code{3} 或 @code{0}（@pxref{Floating-Point Environment Model}）。它还把 @code{FLT_EVAL_METHOD} 定义为 @code{0}；@code{FLT_RADIX} 为 @code{2}。宏 @code{FLT_HAS_SUBNORM}、@code{DBL_HAS_SUBNORM} 和 @code{LDBL_HAS_SUBNORM} 都是 @code{1}。
+
+位精确整数类型接受的最大位宽在 @file{limits.h} 中报告为 @code{BITINT_MAXWIDTH = 65535}：@code{_BitInt(N)} 对最大到 @code{65535} 的 @code{N} 有效。
+
+@subsection 附录 F、G、H 和 K
+@cindex 附录 F
+@cindex 附录 G
+@cindex 附录 H
+@cindex 附录 K
+
+附录 F（IEC 60559 浮点算术）对二进制类型成立：@code{float} 和 @code{double} 完全符合，一致性宏 @code{__STDC_IEC_559__} 和 @code{__STDC_IEC_60559_BFP__} 也据此定义。@code{long double} 保留 x87 80 位扩展精度格式，作为一种非 IEC 60559 的扩展位于该声称之外。舍入模式控制会反映到运行期：@code{fesetround} 同时改变 SSE 单元和 x87 单元的舍入，@code{FLT_ROUNDS} 报告当前生效的模式（@pxref{Floating-Point Environment Model}）。附录 G（IEC 60559 兼容复数算术）未被声称：复数类型受支持并且提供了 @code{<complex.h>}（@pxref{Complex}），但一致性宏 @code{__STDC_IEC_60559_COMPLEX__} 和 @code{__STDC_IEC_559_COMPLEX__} 未定义，且附录要求的特殊值行为（G.5、G.6）尚未经过验证。附录 H（IEC 60559 交换和扩展类型）不受支持：扩展类型（@code{_Float32}、@code{_Float64}、@dots{}）会被编译器拒绝，并且 @code{__STDC_IEC_60559_TYPES__} 未定义。附录 K（边界检查接口）被完整提供：当 @code{__STDC_WANT_LIB_EXT1__} 为 1 时，K.3 的全部 67 个函数（包括运行约束处理程序）都会被声明（@pxref{Bounds-Checking Interfaces}）。
+
+@subsection 十进制浮点
+@cindex 十进制浮点
+
+支持十进制浮点类型：类型 @code{_Decimal32}、@code{_Decimal64} 和 @code{_Decimal128}，字面量后缀 @code{df}、@code{dd} 和 @code{dl}（以及它们的大写形式），@code{DEC_EVAL_METHOD} 等于 @code{0} 的 @code{<float.h>} 十进制宏，以及 @code{<math.h>} 和 @code{<stdlib.h>} 的十进制库函数（@pxref{Decimal Floating Library}）。三种类型都使用 IEEE 754-2008 的 BID 编码。在 C23 模式下，@code{__STDC_IEC_60559_DFP__} 定义为 @code{202311L}。IEC 60559 的首选指数规则在适用的运算上得到遵循（@pxref{Decimal Floating-Point Deviations}）。
+
+@section 不支持的特性
+@cindex 不支持的特性
+@cindex 缺失特性的诊断
+
+有一个 C23 特性缺失。凡标准要求诊断的地方，工具链都会提供诊断。
+
+@itemize @bullet
+@item
+虚数类型。关键字 @code{_Imaginary} 能被识别，但不提供任何虚数类型；任何使用该类型说明符的地方都会被拒绝，并给出 @samp{error: expected declaration specifiers (at '_Imaginary')}。复数类型 @code{_Complex} 是受支持的（@pxref{Complex}）。
+
+@end itemize
+
+@section C23 条款与本手册的对应关系
+@cindex 条款对应
+@cindex 手册结构
+
+下表把 ISO/IEC 9899:2024 的条款映射到本手册中记载相应行为的章节。
+
+@multitable @columnfractions 0.30 0.70
+@headitem 条款 @tab 记载位置
+@item 第 5 章（环境） @tab @ref{Overview}、@ref{x86-64 Linux Target}
+@item 第 6.1 节（词法元素） @tab @ref{Preprocessor}、@ref{C23 Language Features}
+@item 第 6.2 节（类型） @tab @ref{C23 Language Features}、@ref{C Implementation-Defined Behavior}
+@item 第 6.4 节（词法文法） @tab @ref{Preprocessor}
+@item 第 6.7 节（声明） @tab @ref{C23 Language Features}
+@item 第 6.8 节（语句） @tab @ref{C23 Language Features}
+@item 第 7 章（库） @tab @ref{C Library}
+@item 7.x 头文件 @tab @ref{C Library} 及其包含的各头文件小节
+@item 附录 F/G/H/K @tab 上文``可选特性的状态''一节
+@end multitable
+
+@section 如何检查一致性
+@cindex 测试套件
+@cindex 一致性测试
+
+工具链由 @file{tests/c} 下的测试套件验证，这些套件组织为 @file{tests/c/lang}（语言）、@file{tests/c/pp}（预处理器）、@file{tests/c/libc}（库）和 @file{tests/c/neg}（被拒绝的程序）等。每个测试是一个 @code{.c} 文件，元数据写在开头的 @code{// KEY: value} 注释中：被测特性、模式（@code{run}、@code{compile}、@code{compile-fail} 或 @code{pp}）、期望的退出状态以及一个参照（oracle）策略。运行测试的期望输出保存在它旁边的 @code{.expected} 文件中。运行器是 @file{scripts/run_tests.py}；格式和元数据键在那里定义。
+
+期望输出不是手写的：@file{scripts/validate_tests.py} 用一个参照编译器检查每个期望文件——或者是用 @option{-std=c2x -fno-builtin -no-pie} 调用的系统 GCC，或者是自带的 Clang 15 加上 @file{tests/oracle_rt} 中的运行时垫片——从而套件中记录的行为是一个符合标准的实现会产生的行为，而不是本工具链碰巧具有的行为。
+
+回归保护是一个棘轮（ratchet）：@file{reports/ratchet.json} 记录普通编译器以及针对宿主库的编译器通过的测试标识符集合，@file{scripts/verify_task.py} 会重新运行套件，任何先前通过的测试一旦不再通过就会失败；对优化器和代码生成器的改动还会用 @option{-O1} 和 @option{-O2} 重新运行编译器的列表。可以随意添加新测试；从棘轮中移除一个测试需要显式更新 @file{reports/ratchet.json}。
+
+@file{spec/catalog/} 中的机器可读特性目录列出已实现的 C23 特性以及每个特性来自标准的哪个条款；它是决定新测试应覆盖什么时使用的依据。

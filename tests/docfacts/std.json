@@ -1,0 +1,375 @@
+[
+ {
+  "id": "std-bitint-storage",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){printf(\"%zu %zu %zu %zu %zu %zu\\n\", sizeof(_BitInt(2)), sizeof(_BitInt(9)), sizeof(_BitInt(17)), sizeof(_BitInt(65)), sizeof(_BitInt(100)), sizeof(_BitInt(65535)));return 0;}\n"
+  },
+  "expect": "1 2 4 16 16 8192",
+  "docs": [
+   {
+    "files": [
+     "doc/c23-features.texi",
+     "doc/zh_CN/c23-features.texi"
+    ],
+    "require": [
+     "8192"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "std-bitint-too-wide",
+  "probe": {
+   "src": "_BitInt(65536) x;\n",
+   "run": false,
+   "expect_fail": true
+  },
+  "expect": ".*exceeds BITINT_MAXWIDTH \\(65535\\).*"
+ },
+ {
+  "id": "std-bitint-zero-width",
+  "probe": {
+   "src": "_BitInt(0) x;\n",
+   "run": false,
+   "expect_fail": true
+  },
+  "expect": ".*must be a positive constant.*"
+ },
+ {
+  "id": "std-bitint-signed-width1",
+  "probe": {
+   "src": "_BitInt(1) x;\n",
+   "run": false,
+   "expect_fail": true
+  },
+  "expect": ".*minimum width is 2.*"
+ },
+ {
+  "id": "std-imaginary-rejected",
+  "probe": {
+   "src": "_Imaginary int g;\n",
+   "run": false,
+   "expect_fail": true
+  },
+  "expect": ".*expected declaration specifiers \\(at '_Imaginary'\\).*",
+  "docs": [
+   {
+    "files": [
+     "doc/*.texi",
+     "doc/zh_CN/*.texi"
+    ],
+    "forbid": [
+     "not supported: this type specifier"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "std-complex-annex-g",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){\n#ifdef __STDC_IEC_60559_COMPLEX__\n  printf(\"cx23-def\\n\");\n#else\n  printf(\"cx23-undef\\n\");\n#endif\n#ifdef __STDC_IEC_559_COMPLEX__\n  printf(\"cx99-def\\n\");\n#else\n  printf(\"cx99-undef\\n\");\n#endif\n  return 0;\n}\n",
+   "cflags": [],
+   "run": true
+  },
+  "expect": "cx23-undef\\ncx99-undef",
+  "docs": [
+   {
+    "file": "doc/standards.texi",
+    "require": [
+     "Annex G.{0,200}not claimed",
+     "__STDC_IEC_60559_COMPLEX__"
+    ],
+    "forbid": [
+     "Annex G.{0,40}applies"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "std-tls-real-storage",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <threads.h>\nstatic thread_local int t = 7;\nstatic int f(void *a){(void)a; t = 9; return t;}\nint main(void){thrd_t th; int r; thrd_create(&th, f, 0); thrd_join(th, &r); printf(\"%d %d\\n\", t, r); return 0;}\n"
+  },
+  "expect": "7 9",
+  "docs": [
+   {
+    "files": [
+     "doc/c23-features.texi",
+     "doc/zh_CN/c23-features.texi"
+    ],
+    "forbid": [
+     "plain static objects",
+     "thread_local objects are given static storage duration",
+     "Because the implementation is single-threaded"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "std-tls-block-scope-rejected",
+  "probe": {
+   "src": "int main(void){ thread_local int x = 1; return x - 1; }\n",
+   "run": false,
+   "expect_fail": true
+  },
+  "expect": ".*requires static or extern storage.*",
+  "docs": [
+   {
+    "files": [
+     "doc/c23-features.texi"
+    ],
+    "forbid": [
+     "One constraint is not enforced",
+     "is accepted, although C23"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "std-tls-block-scope-static-ok",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){ static thread_local int x = 5; x++; printf(\"%d\\n\", x); return 0; }\n"
+  },
+  "expect": "6"
+ },
+ {
+  "id": "std-vla-full-support",
+  "probe": {
+   "src": "#include <stdio.h>\nint sum(int n, int a[n]){int s = 0; for (int i = 0; i < n; i++) s += a[i]; return s;}\nint main(void){int n = 3; int v[3] = {1,2,3}; int (*p)[n] = &v; int m[3][3]; int k = 0; int w[++k][2]; printf(\"%d %zu %zu\\n\", sum(3, v), sizeof *p, sizeof m); printf(\"%d %zu\\n\", k, sizeof w); return 0;}\n"
+  },
+  "expect": "6 12 36\n1 8",
+  "docs": [
+   {
+    "files": [
+     "doc/c23-features.texi",
+     "doc/limitations.texi"
+    ],
+    "forbid": [
+     "are not supported and are rejected or produce wrong results",
+     "VLA-related semantics"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "std-string-dedup",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){const char *a = \"shared\"; const char *b = \"shared\"; printf(\"%d\\n\", a == b); return 0;}\n"
+  },
+  "expect": "1",
+  "docs": [
+   {
+    "files": [
+     "doc/c23-features.texi",
+     "doc/zh_CN/c23-features.texi"
+    ],
+    "forbid": [
+     "are not merged into one object",
+     "get distinct addresses"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "std-string-concat-prefixes",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){printf(\"%zu\\n\", sizeof(u\"a\" \"b\")); return 0;}\n"
+  },
+  "expect": "6",
+  "docs": [
+   {
+    "files": [
+     "doc/c23-features.texi",
+     "doc/zh_CN/c23-features.texi"
+    ],
+    "forbid": [
+     "different encoding prefixes is an error"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "std-zero-length-array",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){int z[0]; printf(\"%zu\\n\", sizeof z); return 0;}\n"
+  },
+  "expect": "0",
+  "docs": [
+   {
+    "files": [
+     "doc/c23-features.texi"
+    ],
+    "forbid": [
+     "Zero-length arrays are rejected"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "std-file-scope-constexpr",
+  "probe": {
+   "src": "#include <stdio.h>\nconstexpr int K = 7;\nint arr[K];\nint main(void){printf(\"%d %zu\\n\", K, sizeof arr / sizeof arr[0]); return 0;}\n"
+  },
+  "expect": "7 7",
+  "docs": [
+   {
+    "files": [
+     "doc/limitations.texi"
+    ],
+    "forbid": [
+     "constexpr-int"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "std-file-scope-register-rejected",
+  "probe": {
+   "src": "register int r = 1;\n",
+   "run": false,
+   "expect_fail": true
+  },
+  "expect": ".*storage class not allowed at file scope.*"
+ },
+ {
+  "id": "std-warnings-exist",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){int unused_var = 1; return 0;}\n",
+   "cflags": [
+    "-Wall"
+   ],
+   "run": false
+  },
+  "expect": ".*unused variable 'unused_var' \\[-Wunused-variable\\].*",
+  "docs": [
+   {
+    "files": [
+     "doc/limitations.texi"
+    ],
+    "forbid": [
+     "No warnings are emitted",
+     "nothing to act on"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "std-werror",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){int unused_var = 1; return 0;}\n",
+   "cflags": [
+    "-Wall",
+    "-Werror"
+   ],
+   "run": false,
+   "expect_fail": true
+  },
+  "expect": ".*unused variable.*"
+ },
+ {
+  "id": "std-wformat",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){printf(\"%d\\n\", 1, 2); return 0;}\n",
+   "cflags": [
+    "-Wformat"
+   ],
+   "run": false
+  },
+  "expect": ".*too many arguments for format.*"
+ },
+ {
+  "id": "std-doc-optimization-levels",
+  "docs": [
+   {
+    "files": [
+     "doc/limitations.texi"
+    ],
+    "require": [
+     "GVN",
+     "inlining"
+    ],
+    "forbid": [
+     "no distinction between -O1, -O2",
+     "identical to -O1 code"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "std-doc-suite-green",
+  "docs": [
+   {
+    "files": [
+     "doc/limitations.texi"
+    ],
+    "require": [
+     "5609"
+    ],
+    "forbid": [
+     "3156 tests",
+     "43 of them are not"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "std-debug-info",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <string.h>\nstatic char b[1 << 23];\nint main(void) {\n  char pat[12];\n  pat[0] = '.'; pat[1] = 'd'; pat[2] = 'e'; pat[3] = 'b'; pat[4] = 'u'; pat[5] = 'g';\n  pat[6] = '_'; pat[7] = 'l'; pat[8] = 'i'; pat[9] = 'n'; pat[10] = 'e'; pat[11] = 0;\n  FILE *f = fopen(\"/proc/self/exe\", \"rb\");\n  if (!f) { printf(\"no-exe\\n\"); return 0; }\n  size_t n = fread(b, 1, sizeof b, f);\n  fclose(f);\n  int found = 0;\n  for (size_t i = 0; i + 11 <= n; i++)\n    if (b[i] == '.' && strncmp(b + i, pat, 11) == 0) { found = 1; break; }\n  printf(found ? \"has-debug-line\\n\" : \"no-debug-line\\n\");\n  return 0;\n}\n",
+   "cflags": [
+    "-g"
+   ],
+   "run": true
+  },
+  "expect": "has-debug-line",
+  "docs": [
+   {
+    "file": "doc/limitations.texi",
+    "require": [
+     "debug_line"
+    ],
+    "forbid": [
+     "does not emit any debugging information",
+     "no line-number tables"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "std-annex-h-float32-rejected",
+  "probe": {
+   "src": "_Float32 x;\nint main(void){return 0;}\n",
+   "expect_fail": true
+  },
+  "expect": ".*expected declaration specifiers \\(at '_Float32'\\).*",
+  "docs": [
+   {
+    "file": "doc/standards.texi",
+    "require": [
+     "__STDC_IEC_60559_TYPES__"
+    ],
+    "forbid": [
+     "language-independent arithmetic"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "std-annex-k-full",
+  "probe": {
+   "src": "#define __STDC_WANT_LIB_EXT1__ 1\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <wchar.h>\n#include <time.h>\nstatic const void *const tab[] = {\n  (const void *)&set_constraint_handler_s,\n  (const void *)&ignore_handler_s,\n  (const void *)&abort_handler_s,\n  (const void *)&fopen_s,\n  (const void *)&freopen_s,\n  (const void *)&tmpfile_s,\n  (const void *)&tmpnam_s,\n  (const void *)&gets_s,\n  (const void *)&fprintf_s,\n  (const void *)&fscanf_s,\n  (const void *)&printf_s,\n  (const void *)&scanf_s,\n  (const void *)&snprintf_s,\n  (const void *)&sprintf_s,\n  (const void *)&sscanf_s,\n  (const void *)&vfprintf_s,\n  (const void *)&vfscanf_s,\n  (const void *)&vprintf_s,\n  (const void *)&vscanf_s,\n  (const void *)&vsnprintf_s,\n  (const void *)&vsprintf_s,\n  (const void *)&vsscanf_s,\n  (const void *)&fwprintf_s,\n  (const void *)&fwscanf_s,\n  (const void *)&snwprintf_s,\n  (const void *)&swprintf_s,\n  (const void *)&swscanf_s,\n  (const void *)&vfwprintf_s,\n  (const void *)&vfwscanf_s,\n  (const void *)&vswprintf_s,\n  (const void *)&vswscanf_s,\n  (const void *)&vwprintf_s,\n  (const void *)&vwscanf_s,\n  (const void *)&wprintf_s,\n  (const void *)&wscanf_s,\n  (const void *)&getenv_s,\n  (const void *)&bsearch_s,\n  (const void *)&qsort_s,\n  (const void *)&mbstowcs_s,\n  (const void *)&mbsrtowcs_s,\n  (const void *)&wcstombs_s,\n  (const void *)&wcsrtombs_s,\n  (const void *)&strcpy_s,\n  (const void *)&strncpy_s,\n  (const void *)&strcat_s,\n  (const void *)&strncat_s,\n  (const void *)&strerror_s,\n  (const void *)&strerrorlen_s,\n  (const void *)&strnlen_s,\n  (const void *)&strtok_s,\n  (const void *)&wcscpy_s,\n  (const void *)&wcsncpy_s,\n  (const void *)&wcscat_s,\n  (const void *)&wcsncat_s,\n  (const void *)&wcsnlen_s,\n  (const void *)&wcstok_s,\n  (const void *)&wcrtomb_s,\n  (const void *)&wctomb_s,\n  (const void *)&memcpy_s,\n  (const void *)&memmove_s,\n  (const void *)&memset_s,\n  (const void *)&wmemcpy_s,\n  (const void *)&wmemmove_s,\n  (const void *)&asctime_s,\n  (const void *)&ctime_s,\n  (const void *)&gmtime_s,\n  (const void *)&localtime_s,\n};\nint main(void){printf(\"annexk=%zu\\n\", sizeof tab / sizeof tab[0]); return 0;}\n",
+   "cflags": [],
+   "run": true
+  },
+  "expect": "annexk=67",
+  "docs": [
+   {
+    "file": "doc/standards.texi",
+    "require": [
+     "Annex K.{0,200}provided in full"
+    ],
+    "forbid": []
+   }
+  ]
+ }
+]

@@ -1,0 +1,1455 @@
+{
+ "features": [
+  {
+   "id": "lang.lex.keywords",
+   "area": "lex",
+   "ref": "6.4.1",
+   "title": "all C23 keywords and alternate spellings"
+  },
+  {
+   "id": "lang.lex.identifiers",
+   "area": "lex",
+   "ref": "6.4.2",
+   "title": "identifiers incl. UCNs / UTF-8"
+  },
+  {
+   "id": "lang.lex.int-dec",
+   "area": "lex",
+   "ref": "6.4.4.1",
+   "title": "decimal integer constants"
+  },
+  {
+   "id": "lang.lex.int-oct",
+   "area": "lex",
+   "ref": "6.4.4.1",
+   "title": "octal"
+  },
+  {
+   "id": "lang.lex.int-hex",
+   "area": "lex",
+   "ref": "6.4.4.1",
+   "title": "hexadecimal"
+  },
+  {
+   "id": "lang.lex.int-bin",
+   "area": "lex",
+   "ref": "6.4.4.1",
+   "title": "binary 0b constants (C23)"
+  },
+  {
+   "id": "lang.lex.int-suffix",
+   "area": "lex",
+   "ref": "6.4.4.1",
+   "title": "u/l/ll suffixes"
+  },
+  {
+   "id": "lang.lex.int-type",
+   "area": "lex",
+   "ref": "6.4.4.1",
+   "title": "type of an integer constant (table)"
+  },
+  {
+   "id": "lang.lex.digit-sep",
+   "area": "lex",
+   "ref": "6.4.4.1",
+   "title": "digit separators ' (C23)"
+  },
+  {
+   "id": "lang.lex.bitint-suffix",
+   "area": "lex",
+   "ref": "6.4.4.1",
+   "title": "wb/uwb suffixes (C23)"
+  },
+  {
+   "id": "lang.lex.float-dec",
+   "area": "lex",
+   "ref": "6.4.4.2",
+   "title": "decimal floating constants"
+  },
+  {
+   "id": "lang.lex.float-hex",
+   "area": "lex",
+   "ref": "6.4.4.2",
+   "title": "hexadecimal floating constants"
+  },
+  {
+   "id": "lang.lex.float-suffix",
+   "area": "lex",
+   "ref": "6.4.4.2",
+   "title": "f/l suffixes"
+  },
+  {
+   "id": "lang.lex.char-const",
+   "area": "lex",
+   "ref": "6.4.4.5",
+   "title": "character constants"
+  },
+  {
+   "id": "lang.lex.char-escapes",
+   "area": "lex",
+   "ref": "6.4.4.5",
+   "title": "escape sequences (simple/octal/hex/UCN)"
+  },
+  {
+   "id": "lang.lex.char-prefix",
+   "area": "lex",
+   "ref": "6.4.4.5",
+   "title": "u8/u/U/L character constants"
+  },
+  {
+   "id": "lang.lex.string-lit",
+   "area": "lex",
+   "ref": "6.4.5",
+   "title": "string literals"
+  },
+  {
+   "id": "lang.lex.string-concat",
+   "area": "lex",
+   "ref": "6.4.5",
+   "title": "adjacent string literal concatenation"
+  },
+  {
+   "id": "lang.lex.string-prefix",
+   "area": "lex",
+   "ref": "6.4.5",
+   "title": "u8/u/U/L string literals"
+  },
+  {
+   "id": "lang.lex.comments",
+   "area": "lex",
+   "ref": "6.4.9",
+   "title": "comments"
+  },
+  {
+   "id": "lang.lex.digraphs",
+   "area": "lex",
+   "ref": "6.4.6",
+   "title": "digraphs"
+  },
+  {
+   "id": "lang.lex.line-splice",
+   "area": "lex",
+   "ref": "5.1.1.2",
+   "title": "backslash-newline"
+  },
+  {
+   "id": "lang.lex.predef-constants",
+   "area": "lex",
+   "ref": "6.4.4.6",
+   "title": "true/false/nullptr (C23)"
+  },
+  {
+   "id": "lang.type.int-sizes",
+   "area": "type",
+   "ref": "6.2.5",
+   "title": "sizes/ranges of integer types (LP64)"
+  },
+  {
+   "id": "lang.type.char-signed",
+   "area": "type",
+   "ref": "6.2.5",
+   "title": "plain char is signed"
+  },
+  {
+   "id": "lang.type.bool",
+   "area": "type",
+   "ref": "6.2.5",
+   "title": "bool type and conversion to bool"
+  },
+  {
+   "id": "lang.type.promotion",
+   "area": "type",
+   "ref": "6.3.1.1",
+   "title": "integer promotions"
+  },
+  {
+   "id": "lang.type.uac",
+   "area": "type",
+   "ref": "6.3.1.8",
+   "title": "usual arithmetic conversions"
+  },
+  {
+   "id": "lang.type.int-conv",
+   "area": "type",
+   "ref": "6.3.1.3",
+   "title": "integer conversions"
+  },
+  {
+   "id": "lang.type.float-conv",
+   "area": "type",
+   "ref": "6.3.1.4",
+   "title": "real floating ↔ integer conversions"
+  },
+  {
+   "id": "lang.type.unsigned-wrap",
+   "area": "type",
+   "ref": "6.2.5",
+   "title": "unsigned modular arithmetic"
+  },
+  {
+   "id": "lang.type.float-arith",
+   "area": "type",
+   "ref": "6.5",
+   "title": "float arithmetic"
+  },
+  {
+   "id": "lang.type.double-arith",
+   "area": "type",
+   "ref": "6.5",
+   "title": "double arithmetic"
+  },
+  {
+   "id": "lang.type.long-double",
+   "area": "type",
+   "ref": "6.2.5",
+   "title": "long double (x87 80-bit)"
+  },
+  {
+   "id": "lang.type.nan-inf",
+   "area": "type",
+   "ref": "F",
+   "title": "NaN/infinity behaviour in comparisons/arithmetic"
+  },
+  {
+   "id": "lang.type.bitint",
+   "area": "type",
+   "ref": "6.2.5",
+   "title": "_BitInt(N) types (C23)"
+  },
+  {
+   "id": "lang.type.enum-underlying",
+   "area": "type",
+   "ref": "6.7.3.3",
+   "title": "enum underlying type"
+  },
+  {
+   "id": "lang.type.enum-fixed",
+   "area": "type",
+   "ref": "6.7.3.3",
+   "title": "enum with fixed underlying type (C23)"
+  },
+  {
+   "id": "lang.type.pointer-conv",
+   "area": "type",
+   "ref": "6.3.2.3",
+   "title": "pointer conversions"
+  },
+  {
+   "id": "lang.type.void-ptr",
+   "area": "type",
+   "ref": "6.3.2.3",
+   "title": "void* conversions"
+  },
+  {
+   "id": "lang.type.nullptr-t",
+   "area": "type",
+   "ref": "6.3.2.4",
+   "title": "nullptr_t (C23)"
+  },
+  {
+   "id": "lang.type.compat",
+   "area": "type",
+   "ref": "6.2.7",
+   "title": "compatible and composite types"
+  },
+  {
+   "id": "lang.type.qualifiers",
+   "area": "type",
+   "ref": "6.7.4",
+   "title": "const/volatile/restrict"
+  },
+  {
+   "id": "lang.decl.storage-static",
+   "area": "decl",
+   "ref": "6.7.2",
+   "title": "static storage"
+  },
+  {
+   "id": "lang.decl.storage-extern",
+   "area": "decl",
+   "ref": "6.7.2",
+   "title": "extern declarations"
+  },
+  {
+   "id": "lang.decl.linkage-multi-tu",
+   "area": "decl",
+   "ref": "6.2.2",
+   "title": "linkage across translation units"
+  },
+  {
+   "id": "lang.decl.tentative",
+   "area": "decl",
+   "ref": "6.9.3",
+   "title": "tentative definitions"
+  },
+  {
+   "id": "lang.decl.static-local",
+   "area": "decl",
+   "ref": "6.7.2",
+   "title": "block-scope static objects"
+  },
+  {
+   "id": "lang.decl.thread-local",
+   "area": "decl",
+   "ref": "6.7.2",
+   "title": "thread_local objects"
+  },
+  {
+   "id": "lang.decl.typedef",
+   "area": "decl",
+   "ref": "6.7.9",
+   "title": "typedef names"
+  },
+  {
+   "id": "lang.decl.pointer-declarator",
+   "area": "decl",
+   "ref": "6.7.7.2",
+   "title": "pointer declarators"
+  },
+  {
+   "id": "lang.decl.array-declarator",
+   "area": "decl",
+   "ref": "6.7.7.3",
+   "title": "array declarators"
+  },
+  {
+   "id": "lang.decl.function-declarator",
+   "area": "decl",
+   "ref": "6.7.7.4",
+   "title": "function declarators/prototypes"
+  },
+  {
+   "id": "lang.decl.complex-declarator",
+   "area": "decl",
+   "ref": "6.7.7",
+   "title": "nested declarators"
+  },
+  {
+   "id": "lang.decl.abstract-declarator",
+   "area": "decl",
+   "ref": "6.7.8",
+   "title": "type names"
+  },
+  {
+   "id": "lang.decl.func-ptr",
+   "area": "decl",
+   "ref": "6.7.7",
+   "title": "pointers to functions"
+  },
+  {
+   "id": "lang.decl.vla",
+   "area": "decl",
+   "ref": "6.7.7.3",
+   "title": "variable length arrays"
+  },
+  {
+   "id": "lang.decl.array-param-static",
+   "area": "decl",
+   "ref": "6.7.7.4",
+   "title": "[static n] parameters"
+  },
+  {
+   "id": "lang.decl.struct",
+   "area": "decl",
+   "ref": "6.7.3.2",
+   "title": "structures"
+  },
+  {
+   "id": "lang.decl.union",
+   "area": "decl",
+   "ref": "6.7.3.2",
+   "title": "unions"
+  },
+  {
+   "id": "lang.decl.anon-member",
+   "area": "decl",
+   "ref": "6.7.3.2",
+   "title": "anonymous structures/unions"
+  },
+  {
+   "id": "lang.decl.bitfield",
+   "area": "decl",
+   "ref": "6.7.3.2",
+   "title": "bit-fields"
+  },
+  {
+   "id": "lang.decl.flex-array",
+   "area": "decl",
+   "ref": "6.7.3.2",
+   "title": "flexible array members"
+  },
+  {
+   "id": "lang.decl.enum",
+   "area": "decl",
+   "ref": "6.7.3.3",
+   "title": "enumerations"
+  },
+  {
+   "id": "lang.decl.tag-scope",
+   "area": "decl",
+   "ref": "6.7.3.4",
+   "title": "tag scopes"
+  },
+  {
+   "id": "lang.decl.tag-redecl-c23",
+   "area": "decl",
+   "ref": "6.7.3.4",
+   "title": "compatible tag redefinition (C23)"
+  },
+  {
+   "id": "lang.decl.alignas",
+   "area": "decl",
+   "ref": "6.7.6",
+   "title": "alignas"
+  },
+  {
+   "id": "lang.decl.alignof",
+   "area": "decl",
+   "ref": "6.5.4.5",
+   "title": "alignof"
+  },
+  {
+   "id": "lang.decl.static-assert",
+   "area": "decl",
+   "ref": "6.7.12",
+   "title": "static_assert"
+  },
+  {
+   "id": "lang.decl.static-assert-nomsg",
+   "area": "decl",
+   "ref": "6.7.12",
+   "title": "static_assert without message (C23)"
+  },
+  {
+   "id": "lang.decl.constexpr",
+   "area": "decl",
+   "ref": "6.7.2",
+   "title": "constexpr objects (C23)"
+  },
+  {
+   "id": "lang.decl.auto",
+   "area": "decl",
+   "ref": "6.7.10",
+   "title": "auto type inference (C23)"
+  },
+  {
+   "id": "lang.decl.typeof",
+   "area": "decl",
+   "ref": "6.7.3.6",
+   "title": "typeof (C23)"
+  },
+  {
+   "id": "lang.decl.typeof-unqual",
+   "area": "decl",
+   "ref": "6.7.3.6",
+   "title": "typeof_unqual (C23)"
+  },
+  {
+   "id": "lang.decl.attributes",
+   "area": "decl",
+   "ref": "6.7.13",
+   "title": "attribute syntax (C23)"
+  },
+  {
+   "id": "lang.decl.attr-std",
+   "area": "decl",
+   "ref": "6.7.13",
+   "title": "standard attributes deprecated/fallthrough/maybe_unused/nodiscard/noreturn/unsequenced/reproducible"
+  },
+  {
+   "id": "lang.decl.inline",
+   "area": "decl",
+   "ref": "6.7.5",
+   "title": "inline functions"
+  },
+  {
+   "id": "lang.decl.noreturn",
+   "area": "decl",
+   "ref": "6.7.5",
+   "title": "_Noreturn / [[noreturn]]"
+  },
+  {
+   "id": "lang.decl.unnamed-params",
+   "area": "decl",
+   "ref": "6.9.2",
+   "title": "unnamed parameters in definitions (C23)"
+  },
+  {
+   "id": "lang.decl.empty-parens",
+   "area": "decl",
+   "ref": "6.7.7.4",
+   "title": "f() means f(void) (C23)"
+  },
+  {
+   "id": "lang.init.scalar",
+   "area": "init",
+   "ref": "6.7.11",
+   "title": "scalar initializers"
+  },
+  {
+   "id": "lang.init.array",
+   "area": "init",
+   "ref": "6.7.11",
+   "title": "array initializers"
+  },
+  {
+   "id": "lang.init.struct",
+   "area": "init",
+   "ref": "6.7.11",
+   "title": "struct initializers"
+  },
+  {
+   "id": "lang.init.union",
+   "area": "init",
+   "ref": "6.7.11",
+   "title": "union initializers"
+  },
+  {
+   "id": "lang.init.designated",
+   "area": "init",
+   "ref": "6.7.11",
+   "title": "designated initializers"
+  },
+  {
+   "id": "lang.init.brace-elision",
+   "area": "init",
+   "ref": "6.7.11",
+   "title": "brace elision / nested"
+  },
+  {
+   "id": "lang.init.string-array",
+   "area": "init",
+   "ref": "6.7.11",
+   "title": "char arrays from string literals"
+  },
+  {
+   "id": "lang.init.unknown-size",
+   "area": "init",
+   "ref": "6.7.11",
+   "title": "array size from initializer"
+  },
+  {
+   "id": "lang.init.zero-fill",
+   "area": "init",
+   "ref": "6.7.11",
+   "title": "implicit zero initialisation"
+  },
+  {
+   "id": "lang.init.empty-braces",
+   "area": "init",
+   "ref": "6.7.11",
+   "title": "empty initializer {} (C23)"
+  },
+  {
+   "id": "lang.init.static-address",
+   "area": "init",
+   "ref": "6.6",
+   "title": "address constants in static initializers"
+  },
+  {
+   "id": "lang.init.compound-literal",
+   "area": "init",
+   "ref": "6.5.3.6",
+   "title": "compound literals"
+  },
+  {
+   "id": "lang.init.compound-literal-storage",
+   "area": "init",
+   "ref": "6.5.3.6",
+   "title": "storage-class compound literals (C23)"
+  },
+  {
+   "id": "lang.expr.arith",
+   "area": "expr",
+   "ref": "6.5.6",
+   "title": "additive/multiplicative operators"
+  },
+  {
+   "id": "lang.expr.div-mod",
+   "area": "expr",
+   "ref": "6.5.6",
+   "title": "division truncates toward zero"
+  },
+  {
+   "id": "lang.expr.shift",
+   "area": "expr",
+   "ref": "6.5.8",
+   "title": "shift operators"
+  },
+  {
+   "id": "lang.expr.bitwise",
+   "area": "expr",
+   "ref": "6.5.11",
+   "title": "bitwise operators"
+  },
+  {
+   "id": "lang.expr.relational",
+   "area": "expr",
+   "ref": "6.5.9",
+   "title": "relational operators"
+  },
+  {
+   "id": "lang.expr.equality",
+   "area": "expr",
+   "ref": "6.5.10",
+   "title": "equality operators"
+  },
+  {
+   "id": "lang.expr.logical",
+   "area": "expr",
+   "ref": "6.5.14",
+   "title": "&& || short-circuit"
+  },
+  {
+   "id": "lang.expr.conditional",
+   "area": "expr",
+   "ref": "6.5.16",
+   "title": "?: operator"
+  },
+  {
+   "id": "lang.expr.cond-pointer-types",
+   "area": "expr",
+   "ref": "6.5.16",
+   "title": "?: with pointers / null pointer constants"
+  },
+  {
+   "id": "lang.expr.assign",
+   "area": "expr",
+   "ref": "6.5.17.2",
+   "title": "simple assignment"
+  },
+  {
+   "id": "lang.expr.compound-assign",
+   "area": "expr",
+   "ref": "6.5.17.3",
+   "title": "compound assignment"
+  },
+  {
+   "id": "lang.expr.incdec",
+   "area": "expr",
+   "ref": "6.5.3.5",
+   "title": "++ and --"
+  },
+  {
+   "id": "lang.expr.comma",
+   "area": "expr",
+   "ref": "6.5.18",
+   "title": "comma operator"
+  },
+  {
+   "id": "lang.expr.cast",
+   "area": "expr",
+   "ref": "6.5.5",
+   "title": "cast operator"
+  },
+  {
+   "id": "lang.expr.sizeof",
+   "area": "expr",
+   "ref": "6.5.4.5",
+   "title": "sizeof"
+  },
+  {
+   "id": "lang.expr.sizeof-vla",
+   "area": "expr",
+   "ref": "6.5.4.5",
+   "title": "sizeof of VLA"
+  },
+  {
+   "id": "lang.expr.generic",
+   "area": "expr",
+   "ref": "6.5.2.1",
+   "title": "_Generic selection"
+  },
+  {
+   "id": "lang.expr.pointer-arith",
+   "area": "expr",
+   "ref": "6.5.7",
+   "title": "pointer arithmetic / ptrdiff"
+  },
+  {
+   "id": "lang.expr.pointer-compare",
+   "area": "expr",
+   "ref": "6.5.9",
+   "title": "pointer comparisons"
+  },
+  {
+   "id": "lang.expr.subscript",
+   "area": "expr",
+   "ref": "6.5.3.2",
+   "title": "array subscripting"
+  },
+  {
+   "id": "lang.expr.member",
+   "area": "expr",
+   "ref": "6.5.3.4",
+   "title": ". and -> member access"
+  },
+  {
+   "id": "lang.expr.call",
+   "area": "expr",
+   "ref": "6.5.3.3",
+   "title": "function calls"
+  },
+  {
+   "id": "lang.expr.addr-deref",
+   "area": "expr",
+   "ref": "6.5.4.3",
+   "title": "& and *"
+  },
+  {
+   "id": "lang.expr.string-literal-obj",
+   "area": "expr",
+   "ref": "6.4.5",
+   "title": "string literal objects"
+  },
+  {
+   "id": "lang.expr.const-expr",
+   "area": "expr",
+   "ref": "6.6",
+   "title": "integer constant expressions"
+  },
+  {
+   "id": "lang.expr.offsetof",
+   "area": "expr",
+   "ref": "7.21",
+   "title": "offsetof"
+  },
+  {
+   "id": "lang.stmt.if",
+   "area": "stmt",
+   "ref": "6.8.5.2",
+   "title": "if/else"
+  },
+  {
+   "id": "lang.stmt.switch",
+   "area": "stmt",
+   "ref": "6.8.5.3",
+   "title": "switch"
+  },
+  {
+   "id": "lang.stmt.switch-fallthrough",
+   "area": "stmt",
+   "ref": "6.8.5.3",
+   "title": "case fallthrough/default placement"
+  },
+  {
+   "id": "lang.stmt.while",
+   "area": "stmt",
+   "ref": "6.8.6.2",
+   "title": "while"
+  },
+  {
+   "id": "lang.stmt.do",
+   "area": "stmt",
+   "ref": "6.8.6.3",
+   "title": "do-while"
+  },
+  {
+   "id": "lang.stmt.for",
+   "area": "stmt",
+   "ref": "6.8.6.4",
+   "title": "for"
+  },
+  {
+   "id": "lang.stmt.for-decl",
+   "area": "stmt",
+   "ref": "6.8.6.4",
+   "title": "for with declaration"
+  },
+  {
+   "id": "lang.stmt.break-continue",
+   "area": "stmt",
+   "ref": "6.8.7",
+   "title": "break/continue"
+  },
+  {
+   "id": "lang.stmt.goto",
+   "area": "stmt",
+   "ref": "6.8.7.2",
+   "title": "goto"
+  },
+  {
+   "id": "lang.stmt.labels-c23",
+   "area": "stmt",
+   "ref": "6.8.2",
+   "title": "labels before declarations / at block end (C23)"
+  },
+  {
+   "id": "lang.stmt.return",
+   "area": "stmt",
+   "ref": "6.8.7.5",
+   "title": "return"
+  },
+  {
+   "id": "lang.stmt.compound-scope",
+   "area": "stmt",
+   "ref": "6.8.3",
+   "title": "block scopes and shadowing"
+  },
+  {
+   "id": "lang.stmt.null",
+   "area": "stmt",
+   "ref": "6.8.4",
+   "title": "null statement"
+  },
+  {
+   "id": "lang.func.definition",
+   "area": "func",
+   "ref": "6.9.2",
+   "title": "function definitions"
+  },
+  {
+   "id": "lang.func.recursion",
+   "area": "func",
+   "ref": "6.9.2",
+   "title": "recursion"
+  },
+  {
+   "id": "lang.func.prototype-conv",
+   "area": "func",
+   "ref": "6.5.3.3",
+   "title": "argument conversion via prototype"
+  },
+  {
+   "id": "lang.func.many-args",
+   "area": "func",
+   "ref": "ABI",
+   "title": "more than 6 integer args (stack)"
+  },
+  {
+   "id": "lang.func.float-args",
+   "area": "func",
+   "ref": "ABI",
+   "title": "float/double arguments and returns"
+  },
+  {
+   "id": "lang.func.struct-arg",
+   "area": "func",
+   "ref": "ABI",
+   "title": "structs passed by value"
+  },
+  {
+   "id": "lang.func.struct-ret",
+   "area": "func",
+   "ref": "ABI",
+   "title": "small structs returned in registers"
+  },
+  {
+   "id": "lang.func.struct-ret-large",
+   "area": "func",
+   "ref": "ABI",
+   "title": "large structs returned via hidden pointer"
+  },
+  {
+   "id": "lang.func.varargs",
+   "area": "func",
+   "ref": "7.16",
+   "title": "variadic functions"
+  },
+  {
+   "id": "lang.func.va-copy",
+   "area": "func",
+   "ref": "7.16",
+   "title": "va_copy / passing va_list"
+  },
+  {
+   "id": "lang.func.func-pointer-call",
+   "area": "func",
+   "ref": "6.5.3.3",
+   "title": "calls through function pointers"
+  },
+  {
+   "id": "lang.func.main-args",
+   "area": "func",
+   "ref": "5.1.2.3.2",
+   "title": "argc/argv"
+  },
+  {
+   "id": "lang.func.main-implicit-return",
+   "area": "func",
+   "ref": "5.1.2.3.4",
+   "title": "falling off main returns 0"
+  },
+  {
+   "id": "lang.diag.syntax",
+   "area": "diag",
+   "ref": "6",
+   "title": "syntax errors"
+  },
+  {
+   "id": "lang.diag.undeclared",
+   "area": "diag",
+   "ref": "6.5.2",
+   "title": "undeclared identifiers"
+  },
+  {
+   "id": "lang.diag.type-mismatch",
+   "area": "diag",
+   "ref": "6.5",
+   "title": "operand type constraints"
+  },
+  {
+   "id": "lang.diag.constraint-assign",
+   "area": "diag",
+   "ref": "6.5.17.2",
+   "title": "assignment constraints"
+  },
+  {
+   "id": "lang.diag.lvalue",
+   "area": "diag",
+   "ref": "6.5.17",
+   "title": "non-lvalue assignment"
+  },
+  {
+   "id": "lang.diag.redecl",
+   "area": "diag",
+   "ref": "6.7",
+   "title": "conflicting redeclarations"
+  },
+  {
+   "id": "lang.diag.static-assert",
+   "area": "diag",
+   "ref": "6.7.12",
+   "title": "failing static_assert"
+  },
+  {
+   "id": "lang.diag.constexpr",
+   "area": "diag",
+   "ref": "6.7.2",
+   "title": "constexpr constraints"
+  },
+  {
+   "id": "lang.diag.goto-label",
+   "area": "diag",
+   "ref": "6.8.7.2",
+   "title": "undefined labels"
+  },
+  {
+   "id": "lang.diag.break-outside",
+   "area": "diag",
+   "ref": "6.8.7",
+   "title": "break/continue outside loop"
+  },
+  {
+   "id": "lang.diag.case-dup",
+   "area": "diag",
+   "ref": "6.8.5.3",
+   "title": "duplicate case values"
+  },
+  {
+   "id": "lang.diag.incomplete-type",
+   "area": "diag",
+   "ref": "6.7.3.2",
+   "title": "incomplete object types"
+  },
+  {
+   "id": "lang.diag.qualifier",
+   "area": "diag",
+   "ref": "6.5.17.2",
+   "title": "discarding const"
+  },
+  {
+   "id": "lang.diag.call-args",
+   "area": "diag",
+   "ref": "6.5.3.3",
+   "title": "wrong argument count"
+  },
+  {
+   "id": "lang.prog.sort",
+   "area": "prog",
+   "ref": "-",
+   "title": "sorting/searching programs"
+  },
+  {
+   "id": "lang.prog.data-structures",
+   "area": "prog",
+   "ref": "-",
+   "title": "lists/trees/hash tables"
+  },
+  {
+   "id": "lang.prog.text",
+   "area": "prog",
+   "ref": "-",
+   "title": "text processing"
+  },
+  {
+   "id": "lang.prog.numeric",
+   "area": "prog",
+   "ref": "-",
+   "title": "numeric algorithms / bignum"
+  },
+  {
+   "id": "lang.prog.interpreter",
+   "area": "prog",
+   "ref": "-",
+   "title": "small interpreters/parsers"
+  },
+  {
+   "id": "lang.prog.multi-file",
+   "area": "prog",
+   "ref": "-",
+   "title": "multi-TU programs"
+  },
+  {
+   "id": "lang.prog.smoke",
+   "area": "prog",
+   "ref": "-",
+   "title": "walking-skeleton smoke programs"
+  },
+  {
+   "id": "lang.std.c11-mode",
+   "area": "std",
+   "ref": "-std=c11",
+   "title": "-std=c11 / gnu11 dialect: __STDC_VERSION__ 201112L, C11 keyword set",
+   "phase": 2
+  },
+  {
+   "id": "lang.std.c17-mode",
+   "area": "std",
+   "ref": "-std=c17",
+   "title": "-std=c17 / c18 / gnu17 dialect: __STDC_VERSION__ 201710L",
+   "phase": 2
+  },
+  {
+   "id": "lang.std.c23-mode",
+   "area": "std",
+   "ref": "-std=c23",
+   "title": "explicit -std=c23 / c2x / gnu23 (default gnu23)",
+   "phase": 2
+  },
+  {
+   "id": "lang.std.strict-ansi",
+   "area": "std",
+   "ref": "-std=cNN",
+   "title": "strict ISO modes: __STRICT_ANSI__, no `asm` keyword, POSIX names hidden",
+   "phase": 2
+  },
+  {
+   "id": "lang.std.nonproto-decl",
+   "area": "std",
+   "ref": "C11 6.7.6.3p14",
+   "title": "function declarators without prototype (`int f();`) and calls to them",
+   "phase": 2
+  },
+  {
+   "id": "lang.std.knr-def",
+   "area": "std",
+   "ref": "C11 6.9.1p13",
+   "title": "old-style (K&R) function definitions with an identifier list",
+   "phase": 2
+  },
+  {
+   "id": "lang.std.c23-kw-as-ident",
+   "area": "std",
+   "ref": "C11 6.4.1",
+   "title": "bool/true/false/static_assert/alignas/alignof/thread_local/typeof/constexpr/nullptr are identifiers before C23",
+   "phase": 2
+  },
+  {
+   "id": "lang.std.c11-header-macros",
+   "area": "std",
+   "ref": "C11 7.2, 7.15, 7.18, 7.23",
+   "title": "bool/true/false, static_assert, alignas/alignof, noreturn, thread_local as macros of the C11 headers",
+   "phase": 2
+  },
+  {
+   "id": "lang.std.auto-storage",
+   "area": "std",
+   "ref": "C11 6.7.1",
+   "title": "`auto` is only a storage-class specifier before C23",
+   "phase": 2
+  },
+  {
+   "id": "lang.std.pedantic-c23",
+   "area": "std",
+   "ref": "-pedantic",
+   "title": "C23-only constructs diagnosed with -std=c11/c17 -pedantic(-errors)",
+   "phase": 2
+  },
+  {
+   "id": "lang.std.gnu-ext-pre23",
+   "area": "std",
+   "ref": "-std=gnu11",
+   "title": "C23 features accepted as GNU extensions in gnu11/gnu17",
+   "phase": 2
+  },
+  {
+   "id": "lang.diag.multi-error",
+   "area": "diag",
+   "ref": "driver",
+   "title": "several independent errors reported by one compilation",
+   "phase": 2
+  },
+  {
+   "id": "lang.diag.warning",
+   "area": "diag",
+   "ref": "-W",
+   "title": "warnings are emitted with [-Wflag] and do not fail the compilation",
+   "phase": 2
+  },
+  {
+   "id": "lang.diag.wall",
+   "area": "diag",
+   "ref": "-Wall",
+   "title": "-Wall enables its warning group",
+   "phase": 2
+  },
+  {
+   "id": "lang.diag.wextra",
+   "area": "diag",
+   "ref": "-Wextra",
+   "title": "-Wextra enables its warning group",
+   "phase": 2
+  },
+  {
+   "id": "lang.diag.werror",
+   "area": "diag",
+   "ref": "-Werror",
+   "title": "-Werror / -Werror=flag turn warnings into errors",
+   "phase": 2
+  },
+  {
+   "id": "lang.diag.wno",
+   "area": "diag",
+   "ref": "-w, -Wno-",
+   "title": "-w and -Wno-flag suppress warnings",
+   "phase": 2
+  },
+  {
+   "id": "lang.diag.unused",
+   "area": "diag",
+   "ref": "-Wunused-*",
+   "title": "unused variable/parameter/function/label/value warnings",
+   "phase": 2
+  },
+  {
+   "id": "lang.diag.return-type",
+   "area": "diag",
+   "ref": "-Wreturn-type",
+   "title": "control reaches end of non-void function",
+   "phase": 2
+  },
+  {
+   "id": "lang.diag.fallthrough",
+   "area": "diag",
+   "ref": "-Wimplicit-fallthrough",
+   "title": "implicit fallthrough between case labels",
+   "phase": 2
+  },
+  {
+   "id": "lang.diag.sign-compare",
+   "area": "diag",
+   "ref": "-Wsign-compare",
+   "title": "comparison of integers of different signedness",
+   "phase": 2
+  },
+  {
+   "id": "lang.diag.uninitialized",
+   "area": "diag",
+   "ref": "-Wuninitialized",
+   "title": "use of an uninitialized automatic variable",
+   "phase": 2
+  },
+  {
+   "id": "lang.diag.format",
+   "area": "diag",
+   "ref": "-Wformat",
+   "title": "printf/scanf format string checking",
+   "phase": 2
+  },
+  {
+   "id": "lang.diag.options",
+   "area": "diag",
+   "ref": "driver",
+   "title": "unsupported / ignored command-line options produce a warning",
+   "phase": 2
+  },
+  {
+   "id": "lang.diag.fatal-errors",
+   "area": "diag",
+   "ref": "-Wfatal-errors",
+   "title": "-Wfatal-errors / -fmax-errors limit the reported errors",
+   "phase": 2
+  },
+  {
+   "id": "lang.diag.pedantic",
+   "area": "diag",
+   "ref": "-pedantic",
+   "title": "-pedantic warnings and -pedantic-errors errors",
+   "phase": 2
+  },
+  {
+   "id": "lang.gnu.attribute",
+   "area": "gnu",
+   "ref": "GCC Attribute Syntax",
+   "title": "__attribute__((...)) syntax in declarations",
+   "phase": 2
+  },
+  {
+   "id": "lang.gnu.attr-noreturn",
+   "area": "gnu",
+   "ref": "GCC attributes",
+   "title": "noreturn attribute",
+   "phase": 2
+  },
+  {
+   "id": "lang.gnu.attr-unused",
+   "area": "gnu",
+   "ref": "GCC attributes",
+   "title": "unused / used attributes",
+   "phase": 2
+  },
+  {
+   "id": "lang.gnu.attr-aligned",
+   "area": "gnu",
+   "ref": "GCC attributes",
+   "title": "aligned attribute on objects and types",
+   "phase": 2
+  },
+  {
+   "id": "lang.gnu.attr-packed",
+   "area": "gnu",
+   "ref": "GCC attributes",
+   "title": "packed attribute on structs and members",
+   "phase": 2
+  },
+  {
+   "id": "lang.gnu.attr-section",
+   "area": "gnu",
+   "ref": "GCC attributes",
+   "title": "section attribute",
+   "phase": 2
+  },
+  {
+   "id": "lang.gnu.attr-weak",
+   "area": "gnu",
+   "ref": "GCC attributes",
+   "title": "weak / alias attributes",
+   "phase": 2
+  },
+  {
+   "id": "lang.gnu.attr-format",
+   "area": "gnu",
+   "ref": "GCC attributes",
+   "title": "format attribute",
+   "phase": 2
+  },
+  {
+   "id": "lang.gnu.attr-ctor",
+   "area": "gnu",
+   "ref": "GCC attributes",
+   "title": "constructor / destructor attributes",
+   "phase": 2
+  },
+  {
+   "id": "lang.gnu.attr-misc",
+   "area": "gnu",
+   "ref": "GCC attributes",
+   "title": "other attributes accepted (const, pure, malloc, nonnull, deprecated, ...)",
+   "phase": 2
+  },
+  {
+   "id": "lang.gnu.asm-basic",
+   "area": "gnu",
+   "ref": "GCC Basic Asm",
+   "title": "basic asm statements and file-scope asm",
+   "phase": 2
+  },
+  {
+   "id": "lang.gnu.asm-extended",
+   "area": "gnu",
+   "ref": "GCC Extended Asm",
+   "title": "extended asm with output/input operands and clobbers",
+   "phase": 2
+  },
+  {
+   "id": "lang.gnu.asm-constraints",
+   "area": "gnu",
+   "ref": "GCC Constraints",
+   "title": "register, memory, immediate and matching constraints, operand modifiers",
+   "phase": 2
+  },
+  {
+   "id": "lang.gnu.typeof",
+   "area": "gnu",
+   "ref": "GCC Typeof",
+   "title": "__typeof__ / typeof in GNU dialects",
+   "phase": 2
+  },
+  {
+   "id": "lang.gnu.stmt-expr",
+   "area": "gnu",
+   "ref": "GCC Statement Exprs",
+   "title": "statement expressions ({ ... })",
+   "phase": 2
+  },
+  {
+   "id": "lang.gnu.alignof-expr",
+   "area": "gnu",
+   "ref": "GCC Alignment",
+   "title": "__alignof__ / _Alignof applied to an expression",
+   "phase": 2
+  },
+  {
+   "id": "lang.gnu.alt-keywords",
+   "area": "gnu",
+   "ref": "GCC Alternate Keywords",
+   "title": "__inline__ __restrict__ __volatile__ __const__ __signed__ __extension__ __asm__",
+   "phase": 2
+  },
+  {
+   "id": "lang.gnu.builtins",
+   "area": "gnu",
+   "ref": "GCC Other Builtins",
+   "title": "__builtin_constant_p, __builtin_types_compatible_p, __builtin_memcpy family, frame/return address",
+   "phase": 2
+  },
+  {
+   "id": "lang.atomic.qualifier",
+   "area": "atomic",
+   "ref": "6.7.3",
+   "title": "_Atomic-qualified objects: loads, stores, compound assignment, ++/-- are atomic",
+   "phase": 2
+  },
+  {
+   "id": "lang.atomic.specifier",
+   "area": "atomic",
+   "ref": "6.7.2.4",
+   "title": "_Atomic(type-name) specifier",
+   "phase": 2
+  },
+  {
+   "id": "lang.atomic.builtins",
+   "area": "atomic",
+   "ref": "GCC __atomic builtins",
+   "title": "__atomic_* / __c11_atomic_* / __sync_* builtins",
+   "phase": 2
+  },
+  {
+   "id": "lang.atomic.lock-free",
+   "area": "atomic",
+   "ref": "7.17.5",
+   "title": "lock-free property of atomic types",
+   "phase": 2
+  },
+  {
+   "id": "lang.thread.tls",
+   "area": "thread",
+   "ref": "6.2.4p4",
+   "title": "thread_local objects have one instance per thread (real TLS)",
+   "phase": 2
+  },
+  {
+   "id": "lang.thread.tls-init",
+   "area": "thread",
+   "ref": "6.7.10",
+   "title": "initialised thread-local objects and their addresses",
+   "phase": 2
+  },
+  {
+   "id": "lang.debug.line-table",
+   "area": "debug",
+   "ref": "-g",
+   "title": "DWARF line-number table (.debug_line)",
+   "phase": 2
+  },
+  {
+   "id": "lang.debug.subprogram",
+   "area": "debug",
+   "ref": "-g",
+   "title": "DWARF compile unit and subprogram entries",
+   "phase": 2
+  },
+  {
+   "id": "lang.debug.gdb",
+   "area": "debug",
+   "ref": "-g",
+   "title": "source-level debugging with gdb (break, step, backtrace)",
+   "phase": 2
+  },
+  {
+   "id": "lang.opt.o1",
+   "area": "opt",
+   "ref": "-O1",
+   "title": "-O1 pipeline preserves behaviour",
+   "phase": 2
+  },
+  {
+   "id": "lang.opt.o2",
+   "area": "opt",
+   "ref": "-O2",
+   "title": "-O2 pipeline (inlining, GVN, loop optimisations) preserves behaviour",
+   "phase": 2
+  },
+  {
+   "id": "lang.opt.inline",
+   "area": "opt",
+   "ref": "-O2",
+   "title": "function inlining",
+   "phase": 2
+  },
+  {
+   "id": "lang.opt.ssa",
+   "area": "opt",
+   "ref": "-O1",
+   "title": "scalar promotion / constant and copy propagation / DCE",
+   "phase": 2
+  },
+  {
+   "id": "lang.opt.loop",
+   "area": "opt",
+   "ref": "-O2",
+   "title": "loop-invariant code motion",
+   "phase": 2
+  },
+  {
+   "id": "lang.link.tls",
+   "area": "link",
+   "ref": "ELF TLS",
+   "title": "PT_TLS segment and TPOFF32 relocations",
+   "phase": 2
+  },
+  {
+   "id": "lang.link.sections",
+   "area": "link",
+   "ref": "ELF",
+   "title": "named sections, section headers and symbol table in executables",
+   "phase": 2
+  },
+  {
+   "id": "lang.link.weak",
+   "area": "link",
+   "ref": "ELF",
+   "title": "weak definitions and undefined weak references",
+   "phase": 2
+  },
+  {
+   "id": "lang.link.init-array",
+   "area": "link",
+   "ref": "ELF",
+   "title": ".init_array / .fini_array",
+   "phase": 2
+  },
+  {
+   "id": "lang.prog.real-c11",
+   "area": "prog",
+   "ref": "programs",
+   "title": "realistic multi-file C11/C17 programs",
+   "phase": 2
+  },
+  {
+   "id": "lang.prog.posix",
+   "area": "prog",
+   "ref": "programs",
+   "title": "programs using the POSIX subset",
+   "phase": 2
+  },
+  {
+   "id": "lang.prog.threads",
+   "area": "prog",
+   "ref": "programs",
+   "title": "multi-threaded programs",
+   "phase": 2
+  }
+ ]
+}

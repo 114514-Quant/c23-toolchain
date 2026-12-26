@@ -1,0 +1,7 @@
+ckd_sub(10,4)=6 ovf=0
+ckd_sub(INT32_MIN,1)=2147483647 ovf=1
+ckd_sub(0,1)=4294967295 ovf=1
+ckd_sub_wide(INT32_MIN,1)=-2147483649 ovf=0
+ckd_mul(6,7)=42 ovf=0
+ckd_mul(INT32_MAX,2)=-2 ovf=1
+ckd_mul_wide(INT32_MAX,2)=4294967294 ovf=0

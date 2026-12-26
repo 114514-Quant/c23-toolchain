@@ -1,0 +1,178 @@
+@c doc/impl-locale.texi -- DOC-IMPL-CHAR
+@node Locale-specific behavior implementation
+@section Locale-specific behavior implementation
+
+@cindex locale, implementation-defined behavior
+@cindex implementation-defined behavior, locale
+@cindex C locale
+
+This section documents the implementation-defined behavior
+listed in C23 Annex J.4 for localization.  The library supports
+exactly one locale, @samp{C}, with UTF-8 as the multibyte encoding
+(@file{docs/DESIGN.md}; @file{libc/src/locale/locale.c}).  There is no
+locale file loading, no @code{LC_*} environment variable handling, and
+no locale-dependent behavior anywhere in the library: every function
+below behaves as if @code{setlocale(LC_ALL, "C")} had been called and
+nothing else.
+
+@itemize @bullet
+@item
+@cite{Additional members of the source and execution character sets beyond the basic character set (5.2.1).}
+
+None.  The source and execution character sets are exactly the
+7-bit ASCII repertoire; there are no additional members beyond the
+basic character set (@file{docs/DESIGN.md}).
+
+@item
+@cite{The presence, meaning, and representation of additional multibyte characters in the execution character set beyond the basic character set (5.2.2).}
+
+None.  The multibyte encoding is UTF-8
+(@file{docs/DESIGN.md}), so a multibyte character outside the basic
+set appears only as the UTF-8 encoding of a Unicode scalar value; no
+additional multibyte characters are defined.
+
+@item
+@cite{The shift states used for the encoding of multibyte characters (5.2.2).}
+
+None.  UTF-8 is a stateless encoding: @code{mbstate_t} is a
+struct of two @code{unsigned int} members, @code{__c23_count} and
+@code{__c23_value} (@file{include/uchar.h}, @file{include/wchar.h}),
+and @code{mbsinit} reports the initial state for a null pointer or a
+zero count (@file{libc/src/wchar/wchar.c}).  The initial state is the
+only state.
+
+@item
+@cite{The direction of writing of successive printing characters (5.2.3).}
+
+Left to right (@file{docs/DESIGN.md}).
+
+@item
+@cite{The decimal-point character (7.1.1).}
+
+The period @samp{.}, reported by @code{localeconv()} for the
+@samp{C} locale (@file{libc/src/locale/locale.c}).
+
+@item
+@cite{The set of printing characters (7.4, 7.32.2).}
+
+The 7-bit ASCII printable characters U+0020 through U+007E:
+@code{isprint} returns nonzero for @code{c >= 0x20 && c < 0x7F}, and
+@code{iswprint} behaves identically for @code{wint_t}
+(@file{libc/src/ctype/ctype.c}, @file{libc/src/wctype/wctype.c}).
+
+@item
+@cite{The set of control characters (7.4, 7.32.2).}
+
+The 7-bit ASCII control characters U+0000 through U+001F and
+U+007F: @code{iscntrl} returns nonzero for @code{(c >= 0 && c < 0x20)
+|| c == 0x7F}, and @code{iswcntrl} behaves identically for
+@code{wint_t} (@file{libc/src/ctype/ctype.c},
+@file{libc/src/wctype/wctype.c}).
+
+@item
+@cite{The sets of characters tested for by the isalpha, isblank, islower, ispunct, isspace, isupper, iswalpha, iswblank, iswlower, iswpunct, iswspace, or iswupper functions (7.4.2.2, 7.4.2.3, 7.4.2.7, 7.4.2.9, 7.4.2.10, 7.4.2.11, 7.32.2.1.2, 7.32.2.1.3, 7.32.2.1.7, 7.32.2.1.9, 7.32.2.1.10, 7.32.2.1.11).}
+
+Fixed ASCII-only tests (@file{libc/src/ctype/ctype.c}):
+@code{islower} tests @code{a}--@code{z}, @code{isupper} tests
+@code{A}--@code{Z}, @code{isdigit} tests @code{0}--@code{9},
+@code{isalpha} is @code{islower(c) || isupper(c)}, @code{isalnum} is
+@code{isalpha(c) || isdigit(c)}, @code{isblank} tests space and
+horizontal tab, @code{isspace} tests space and U+0009 through U+000D,
+@code{isgraph} tests U+0021 through U+007E, @code{isprint} tests
+U+0020 through U+007E, @code{ispunct} is
+@code{isgraph(c) && !isalnum(c)}, and @code{isxdigit} tests
+@code{0}--@code{9}, @code{A}--@code{F}, and @code{a}--@code{f}.
+Values outside 0..127 (including @code{EOF} and 128..255) belong to
+no class and map to themselves in @code{tolower} and
+@code{toupper}.
+
+@item
+@cite{The native environment (7.11.1.1).}
+
+The native environment is the @samp{C} locale.
+@code{setlocale} (@file{libc/src/locale/locale.c}) accepts only the
+@samp{C} locale: a null @code{locale} argument returns the current
+setting (@samp{C}); an empty string, @samp{C}, or one of the aliases
+@samp{POSIX}, @samp{C.UTF-8} and @samp{C.utf8} selects @samp{C} (the
+aliases all answer @samp{C}, as glibc does for @samp{POSIX}); any
+other request returns a null pointer and leaves the current setting
+unchanged.  A @code{category} outside the range @code{LC_ALL}
+through @code{LC_TIME} also returns a null pointer.  All six
+category macros (@code{LC_ALL}, @code{LC_CTYPE}, @code{LC_COLLATE},
+@code{LC_MONETARY}, @code{LC_NUMERIC}, @code{LC_TIME}) always hold
+@samp{C}.
+
+@item
+@cite{Additional subject sequences accepted by the numeric conversion functions (7.24.1, 7.31.4.1).}
+
+@code{strtol}, @code{strtoll}, @code{strtoul}, and
+@code{strtoull} accept a @code{0b} or @code{0B} prefix for base 0 or
+base 2, following the C23 binary literal syntax
+(@file{libc/src/conv/strtol.c}).  @code{strtod}, @code{strtof}, and
+@code{strtold} accept @code{inf}, @code{infinity}, @code{nan}, and
+@code{nan(}@var{n-char-sequence}@code{)}, case-insensitively, and
+accept hexadecimal floating constants with or without a binary
+exponent part (@file{libc/src/conv/strtod.c}).  No subject sequences
+beyond those required by C23 are accepted.
+
+@item
+@cite{The collation sequence of the execution character set (7.26.4.3, 7.31.4.4.2).}
+
+The collation order is the order of the ASCII code values.
+@code{strcoll} is @code{strcmp}, @code{strxfrm} is the identity
+transformation, @code{wcscoll} is @code{wcscmp}, and @code{wcsxfrm}
+copies unchanged (@file{libc/src/string/string.c}).
+
+@item
+@cite{The contents of the error message strings set up by the strerror function (7.26.6.3).}
+
+@code{strerror} returns fixed English strings, one per
+@code{errno} value, from the table in
+@file{libc/src/string/strerror.c} (for example, @code{EDOM} maps to
+@samp{Numerical argument out of domain} and @code{EILSEQ} maps to
+@samp{Invalid or incomplete multibyte or wide character}).  An error number outside the table
+produces @samp{Unknown error N}, where N is the decimal error
+number.
+
+@item
+@cite{The formats for time and date (7.29.3.5, 7.31.5.1).}
+
+@code{strftime} (@file{libc/src/time/strftime.c}) supports
+every conversion of C23 7.27.5.1 with the @samp{C} locale values:
+@code{%a} and @code{%A} produce the abbreviated and full weekday
+names, @code{%b}, @code{%h}, and @code{%B} the month names, @code{%c}
+is equivalent to @code{"%a %b %e %H:%M:%S %Y"}, @code{%D} and
+@code{%x} to @code{"%m/%d/%y"}, @code{%F} to @code{"%Y-%m-%d"},
+@code{%X} and @code{%T} to @code{"%H:%M:%S"}, @code{%p} to @samp{AM}
+or @samp{PM}, @code{%r} to @code{"%I:%M:%S %p"}, and @code{%R} to
+@code{"%H:%M"}.  The @code{E} and @code{O} modifiers are accepted and
+behave like the unmodified conversion.  @code{%z} produces
+@code{+0000} and @code{%Z} produces @code{UTC}, since only UTC is
+available.  @code{wcsftime} (@file{libc/src/wchar/wstr.c})
+supports a subset of the conversions; its @code{%x} is
+@code{"%m/%d/%y"}, the same as @code{strftime}'s.
+
+@item
+@cite{Character mappings that are supported by the towctrans function (7.32.1).}
+
+@code{wctrans} accepts exactly two property names, @code{"tolower"}
+and @code{"toupper"}; any other name, including a null pointer, yields
+a null @code{wctrans_t} (@file{libc/src/wctype/wctype.c}).  The two
+descriptors map to @code{towlower} and @code{towupper}, and an
+unrecognized descriptor makes @code{towctrans} return its argument
+unchanged.  Case mapping is the ASCII @code{A}--@code{Z} /
+@code{a}--@code{z} shift: exactly the 7-bit letters change, every other
+wide character maps to itself.
+
+@item
+@cite{Character classifications that are supported by the iswctype function (7.32.1).}
+
+The twelve standard class names accepted by @code{wctype}:
+@code{alnum}, @code{alpha}, @code{cntrl}, @code{digit},
+@code{graph}, @code{lower}, @code{print}, @code{punct},
+@code{space}, @code{upper}, @code{xdigit}, and @code{blank}; each
+descriptor maps to the corresponding @code{isw...} test
+(@file{libc/src/wctype/wctype.c}).  Any other name yields a null
+@code{wctype_t}.
+
+@end itemize

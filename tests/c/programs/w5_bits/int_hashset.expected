@@ -1,0 +1,7 @@
+after_squares size=139 cap=256 rehashes=4
+present=139 consistent=1
+deleted_odd=53 size=86
+has_after_del=100
+after_grow size=586 cap=1024 rehashes=6
+dump n=586 m=600 same=0 first=0 last=4493
+probes=6839 avg_probes_per_key=11

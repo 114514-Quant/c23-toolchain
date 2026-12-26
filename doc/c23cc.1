@@ -1,0 +1,712 @@
+.\" doc/c23cc.1
+.TH C23CC 1 "2026-12-20" "lean-c23" "lean-c23"
+.SH NAME
+c23cc \- compile C23 programs for x86_64 Linux (lean-c23 toolchain)
+.SH SYNOPSIS
+.B c23cc
+.RI [ option ...]
+.RI [ file ...]
+.SH DESCRIPTION
+.B c23cc
+is the compiler driver of the
+.B lean-c23
+toolchain, a self-contained implementation of the C23 language
+(ISO/IEC 9899:2024) targeting x86_64 Linux.  It accepts C source files,
+assembly files, relocatable objects and static archives, and performs
+preprocessing, compilation, assembly and linking.  The assembler and the
+linker are built into the driver; it never spawns another process.
+.PP
+The operation performed is determined by the stage-selection options
+.BR \-E ", " \-S " and " \-c
+(see
+.BR OVERALL\ OPTIONS ).
+With none of them,
+.B c23cc
+runs all stages and writes an executable named
+.I a.out
+in the current directory.  When more than one of
+.BR \-E ", " \-S " and " \-c
+is given, the last one on the command line wins.
+.PP
+Input files are recognized by suffix:
+.B .c
+for C source,
+.B .s
+for assembly,
+.B .o
+for relocatable objects and
+.B .a
+for static archives.  Objects and archives may appear only when linking;
+a file with any other suffix is rejected with an error.  The
+.B \-x
+option overrides the suffix-based classification; the last
+.B \-x
+setting on the command line applies to every input file, wherever it
+appears.  A missing input
+file is not reported as a diagnostic; it fails with an uncaught exception
+and exit status 1.
+.PP
+.B \-\-help
+prints a usage summary; this man page and the Info manual are the full
+documentation.
+.SH OPTIONS
+The option classes follow the layout of the Info manual, chapter
+.RB \(dq Invoking\ c23cc \(dq.
+Options are listed by class; within a class, every recognized option
+appears.
+.SS Overall Options
+.TP
+.B \-E
+Preprocess only: write the preprocessed source to standard output and
+stop.
+.TP
+.B \-S
+Compile only: write assembly to a
+.B .s
+file and stop.  An input file named
+.B .s
+is copied to the output verbatim.
+.TP
+.B \-c
+Compile and assemble: write a relocatable object
+.RB ( .o )
+file and stop.
+.TP
+.BI \-x\  language
+Treat the input files as being written in
+.IR language :
+.BR c ", " none " (back to suffix-based classification) or " assembler .
+Any other language is rejected with an error.  With
+.B c
+every input file is compiled as C source; with
+.B assembler
+only
+.B .s
+files are assembled and a
+.B .c
+file is rejected as an unsupported input.  The last
+.B \-x
+setting on the command line applies to every input file, wherever it
+appears.
+.TP
+.B \-save-temps
+Keep the intermediate preprocessed source
+.RI ( base .i )
+and assembly
+.RI ( base .s )
+files, named after the output file with a trailing
+.I .o
+removed (without
+.BR \-o ,
+after the input file).
+.TP
+.B \-pipe
+Accepted for GCC compatibility; has no effect, because the driver is a
+single process and uses no pipe.
+.TP
+.BI \-o\  file
+Write the output of the last selected stage to
+.IR file .
+Without
+.BR \-o ,
+the output name is derived from the input file name (the base name with
+the suffix replaced), except that a linked executable defaults to
+.IR a.out .
+With
+.BR \-c ", " \-S " or " \-E
+and more than one input file,
+.B \-o
+is an error.
+.TP
+.B \-v
+Print the sysroot
+.B c23cc
+will use to standard error before processing inputs, in the form
+.BR \(dq c23cc:\ sysroot:\ dir \(dq
+(or
+.BR \(dq c23cc:\ sysroot:\ <none> \(dq ).
+This is the only output
+.B \-v
+adds; diagnostics are printed whether or not it is given.
+.TP
+.B \-\-version
+Print the version information to standard output and exit with status 0.
+The first line is
+.BR \(dq c23cc\ (lean-c23)\ 0.1 \(dq,
+the form the GNU Coding Standards asks for, followed by the warranty
+disclaimer; no copyright or license notice is printed.  The option is
+recognized during command-line parsing and takes effect before any input
+is processed, so it wins over compilation and missing input files, but a
+command-line error such as an unsupported option is still reported
+first.
+.TP
+.B \-\-help
+Print a usage summary to standard output and exit with status 0.  The
+summary lists the options by class and ends with the bug-reporting
+address.  It is handled before command-line parsing, so it works even on
+a command line that also contains unrecognized options.
+.SS C Dialect Options
+.TP
+.BI \-std= standard
+Select the language standard.  Accepted values are
+.BR \-std=c11 " (" \-std=c1x ", " \-std=iso9899:2011 ),
+.BR \-std=c17 " (" \-std=c18 ", " \-std=iso9899:2017 ", " \-std=iso9899:2018 ),
+.BR \-std=c23 " (" \-std=c2x ", " \-std=iso9899:2024 )
+and the GNU spellings
+.BR \-std=gnu11 ", " \-std=gnu17 ", " \-std=gnu23
+.RB ( "and their aliases" ).
+The default is
+.BR \-std=gnu23 .
+.B __STDC_VERSION__
+is
+.BR 201112L ", " 201710L " or " 202311L
+for the C11, C17 and C23 spellings.
+In C11 and C17 mode the rules of that revision apply where C23 changed
+the language, as with GCC: empty parentheses declare a function without a
+prototype, old-style definitions are accepted, and
+.BR bool ", " true ", " false ", " nullptr ", " constexpr ", " static_assert ,
+.BR alignas ", " alignof " and " thread_local
+are not keywords.
+The ISO spellings additionally define
+.BR __STRICT_ANSI__ ,
+which hides the POSIX and BSD declarations of the headers unless a feature
+test macro such as
+.B _DEFAULT_SOURCE
+is defined, and they do not recognize the plain keyword
+.BR asm .
+Any other value, including
+.B \-std=c99
+and
+.BR \-std=gnu99 ,
+is rejected with an error that lists the accepted spellings.
+.TP
+.B \-trigraphs
+Translate the nine trigraph sequences.  Trigraphs are also translated
+by default in the ISO dialects
+.B \-std=c11
+and
+.BR \-std=c17 ,
+and not in the GNU dialects or
+.BR \-std=c23 .
+.SS Preprocessor Options
+.TP
+.BI \-D name [= value ]
+Predefine
+.I name
+as
+.I value
+(or as
+.B 1
+if no value is given).  A definition whose value contains an
+unterminated literal is rejected.
+.TP
+.BI \-U name
+Undefine the predefined or command-line macro
+.IR name .
+.TP
+.B \-nostdinc
+Do not search the system include directories; search only directories
+given with
+.BR \-iquote ", " \-I ", " \-isystem " and " \-idirafter .
+.TP
+.BR \-M ", " \-MM
+Instead of compiling, write one make rule per input file: the object
+file name as the target, followed by the input file and every header it
+transitively includes.
+.B \-MM
+omits system headers.  The rule is written to standard output, or to the
+file named by
+.BR \-MF .
+.TP
+.BR \-MD ", " \-MMD
+Like
+.B \-M
+and
+.BR \-MM ,
+but compilation proceeds normally and the rule is written to a
+.I .d
+file (named by
+.BR \-MF ,
+or the output object name with its extension replaced by
+.IR .d ).
+.TP
+.B \-MF\  file
+Name the dependency output file.
+.TP
+.BI \-MT\  target ", " \-MQ\  target
+Replace the default dependency target;
+.B \-MQ
+quotes the target for make.  The
+.B \-MT
+argument is split at white space, so
+.B \-MT 'a b'
+names two targets; the
+.B \-MQ
+argument is taken as one target and quoted whole.
+.TP
+.B \-MP
+Add a phony target for every dependency other than the main file.
+.TP
+.B \-MG
+Treat a header that cannot be found as a generated file: record it as a
+dependency instead of failing.
+.TP
+.BR \-Wp,\-MD, file ", " \-Wp,\-MMD, file
+Behave like
+.B \-MD
+/
+.B \-MMD
+with
+.BI \-MF  file ;
+any other
+.B \-Wp,
+argument produces a pass-through warning and is ignored.
+.TP
+.BI \-include\  file
+Process
+.I file
+as if
+.B #include "file"
+appeared at the start of the main source file.
+.TP
+.BI \-imacros\  file
+Process
+.I file
+normally, but discard its output: only the macros it defines are kept.
+.TP
+.B \-P
+Accepted; has no effect (the preprocessor output never contains
+linemarkers).
+.TP
+.B \-undef
+Do not predefine the system and compiler macros; the standard macros
+such as
+.B __STDC__
+remain.
+.TP
+.BR \-dM ", " \-dD ", " \-dI
+Control what
+.B \-E
+prints;
+.B \-dM
+implies
+.BR \-E .
+.B \-dM
+writes the final macro table instead of the preprocessed tokens: one
+.B #define
+line per macro, sorted by name, including the command-line, source-file
+and header definitions; the dynamic builtins
+.BR __FILE__ ", " __LINE__ ", " __DATE__ " and " __TIME__
+are omitted.
+.B \-dD
+keeps the
+.B #define
+directives in the output, with command-line definitions emitted first.
+.B \-dI
+keeps
+.B #include
+directives in the output and implies
+.BR \-dD .
+.TP
+.B \-H
+Print the name of each header as it is used to standard error, in
+GCC's format: one
+.B .
+per level of
+.B #include
+nesting, followed by a space and the header name; the main file is not
+listed.
+.SS Diagnostic Message Formatting Options
+.TP
+.BI \-fmax\-errors= n
+Limit the number of error diagnostics printed to
+.IR n .
+The argument must be a non-negative integer; anything else is rejected
+with an error.  The default, 0, means no limit.
+.SS Directory Options
+.TP
+.BI \-I dir
+Add
+.I dir
+to the header search path, for both quoted and angle-bracket includes.
+.TP
+.BI \-isystem\  dir
+Add
+.I dir
+to the system header search path.
+.TP
+.BI \-iquote\  dir
+Add
+.I dir
+to the quote-only header search path: searched for
+.B #include "file"
+before the
+.B \-I
+directories, never for
+.BR #include <file> .
+.TP
+.BI \-idirafter\  dir
+Add
+.I dir
+to the header search path after the system directories.
+.TP
+.BI \-L dir
+Add
+.I dir
+to the library search path used when looking up
+.BI \-l
+libraries.
+.TP
+.BI \-\-sysroot= dir
+Use
+.I dir
+as the sysroot: its
+.B include
+subdirectory is searched for system headers and its
+.B lib
+subdirectory provides the startup code
+.B crt1.o
+and the default library
+.BR libc.a .
+Overrides the
+.B C23_SYSROOT
+environment variable.
+.SS Link Options
+.TP
+.BI \-l library
+Link with the archive
+.IB lib library .a
+found on the library search path.  An explicitly requested library that
+cannot be found is an error
+.RB ( \(dq cannot\ find\ \-l library \(dq ).
+.TP
+.B \-nostartfiles
+Do not link the startup code
+.BR crt1.o .
+.TP
+.B \-nostdlib
+Link neither startup code nor the default library; implies
+.BR \-nostartfiles .
+.TP
+.B \-static
+Accepted: produced executables are always statically linked, so the
+option has no effect.  It cannot be combined with
+.BR \-shared .
+.TP
+.B \-pie
+Link a static position-independent executable: a directly runnable
+.B ET_DYN
+image with no
+.B PT_INTERP
+segment and no
+.B DT_NEEDED
+entries, which the start file
+.B rcrt1.o
+self-relocates at a random base address.
+.B \-pie
+implies
+.BR \-fPIE .
+.TP
+.B \-no-pie
+Undo an earlier
+.BR \-pie ;
+the last of the two wins.
+.TP
+.B \-static-pie
+Exactly
+.BR "\-pie \-fPIE" ;
+cannot be combined with
+.BR \-shared .
+.TP
+.B \-pthread
+Accepted: the thread library is always part of
+.BR libc.a ,
+so the option has no effect.
+.TP
+.B \-shared
+Build a shared object instead of an executable: an
+.B ELF64 ET_DYN
+image with no startup code and no
+.BR libc.a ,
+compiled as position-independent code.  Undefined symbols are allowed
+and become dynamic imports.  The
+.B \-l
+options are accepted and ignored.  Cannot be combined with
+.BR \-static .
+.TP
+.BI \-Wl, option
+Not silently ignored: produces a
+.B c23cc: warning:
+line on standard error (the internal linker has no configurable
+behavior, so there is nothing to pass on) and is then discarded.  The
+one exception is
+.BR \-Wl,\-soname, name
+(also spelled
+.BR \-Wl,\-soname= name ),
+which sets the
+.B DT_SONAME
+of a shared object built with
+.BR \-shared .
+.SS Optimization Options
+.TP
+.BI \-O [ level ]
+Select the optimization level.  The default is
+.BR \-O0 .
+.B \-O0
+selects level 0 (no optimization); plain
+.BR \-O ", " \-O1 ", " \-Og ", " \-Os " and " \-Oz
+select level 1, which runs constant folding, control-flow cleanup and
+SSA-based scalar optimization;
+.BR \-O2 ", " \-O3 " and " \-Ofast
+select level 2, which first inlines within the module and then runs the
+level-1 passes plus SSA-based common-subexpression elimination and loop
+optimizations.  Every pass result is checked by the IR verifier, and
+output that fails verification is discarded.  Like GCC, any higher
+numeric level
+.RB ( \-O4 ", " \-O100 ", " ...)
+is accepted and means level 2.  Any other argument to
+.B \-O
+is rejected with an error.
+.SS Debugging Options
+.TP
+.B \-g
+Generate DWARF 4 debug information:
+.B .debug_line
+(one row per statement),
+.B .debug_info
+and
+.B .debug_abbrev
+(compile unit and subprogram entries),
+.BR .debug_str ", " .debug_aranges " and " .debug_frame .
+No variable or type information is produced, and
+.B \-g
+never changes the generated code.
+.B \-g0
+disables it again; any other
+.B \-g
+variant (for example
+.BR \-g3 ", " \-ggdb ", " \-gdwarf\-4 )
+is accepted and behaves like
+.BR \-g .
+.SS Code Generation Options
+Every option beginning with
+.B \-f
+is accepted.  The recognized ones are
+.BR \-fsyntax-only ,
+.BR \-fpermissive ,
+.BR \-fmax\-errors= N ,
+.BI \-ftls\-model= model
+(only the
+.B local\-exec
+and
+.B initial\-exec
+models are accepted; any other model is rejected with an error),
+.BR \-fPIC / \-fpic " and " \-fno\-pic / \-fno\-PIC ,
+which select or disable position-independent code, and the PIE family
+.RB ( \-fPIE ", " \-fpie ", " \-fno\-pie ", " \-fno\-PIE ),
+which selects or disables PIE code generation (defining
+.B __PIE__
+and
+.B __pie__
+to 2 while active); the last option of each family wins.  The link
+options
+.BR \-pie " and " \-static\-pie
+link a static position-independent executable (a directly runnable
+.B ET_DYN
+with no
+.B PT_INTERP
+and no
+.BR DT_NEEDED ),
+and
+.B \-no\-pie
+undoes
+.BR \-pie ;
+every other
+.B \-f
+option produces an
+.B unrecognized\ command\-line\ option
+warning and is ignored.
+.B \-fpermissive
+reports the permerror diagnostics (implicit function declaration, int
+conversion, incompatible pointer types, implicit int, return mismatch,
+missing parameter type) as warnings instead of errors.  No other flag
+changes the fixed code generation strategy (scalar SSE2 for
+.B float
+and
+.BR double ,
+x87 for
+.BR long\ double ,
+always a frame pointer, static position-dependent code unless
+.B \-fPIC
+or
+.B \-fPIE
+is given).
+.TP
+.B \-fsyntax-only
+Stop after semantic analysis: check the program, report diagnostics, and
+produce no output file.  Combined with
+.BR \-E ,
+preprocessing still runs and its output is written as usual.
+.SS Developer Options
+.TP
+.B \-\-emit-ir
+Also dump the compiler's intermediate representation to standard
+error; the output file is still written.
+.SS Warning Options
+.TP
+.B \-w
+Suppress all warnings; errors are unaffected.
+.TP
+.BI \-W anything
+Warning options.  Implemented:
+.BR \-Wall " (" \-W " enables"
+.BR \-Wextra ),
+.BR \-Wextra ,
+.BR \-Werror ,
+.BI \-Werror= flag ,
+.BR \-Wno\-error ,
+.BI \-Wno\-error= flag ,
+.BI \-Wno\- flag ,
+.B \-Wfatal\-errors ,
+.B \-pedantic ,
+.B \-pedantic\-errors ,
+.B \-Wpedantic
+and every warning flag the compiler knows.  An unknown
+.BI \-W flag
+is not silently ignored: it produces a
+.B c23cc:\ warning:\ unknown\ warning\ option
+line on standard error and compilation continues; a
+.B \-Wno\-
+form, however, is always accepted silently.  The pass-through forms
+.BI \-Wl, opts ,
+.BI \-Wa, opts
+and
+.BI \-Wp, opts
+produce a
+.B c23cc:\ warning:
+line saying that pass-through options are not supported and are then
+discarded, except the
+.B \-Wp,\-MD
+and
+.B \-Wp,\-MMD
+forms, which are implemented (see
+.BR "Preprocessor Options" ).
+.SS Machine-Dependent Options
+.TP
+.B \-m64
+Accepted; the only target is 64-bit x86_64 Linux, so this is the
+default and has no effect.
+.TP
+.BI \-march= isa
+Accepted for
+.BR \-march=x86-64 ,
+.BR \-march=x86-64-v2 ,
+.BR \-march=x86-64-v3
+and
+.BR \-march=x86-64-v4 ;
+they describe the only target and do nothing.  Any other target,
+including
+.BR \-march=native ,
+is rejected with an error.
+.TP
+.B \-m32, \-m16, \-mx32
+Rejected with an error: only the 64-bit x86-64 target is supported.
+.TP
+.BI \-m anything
+Any other
+.B \-m
+option produces an
+.B unrecognized\ command\-line\ option
+warning and is ignored.
+.SS Unrecognized Options
+Any other argument starting with
+.B \-
+is rejected with the diagnostic
+.B \(dq c23cc:\ error:\ unknown\ option\ \(dq
+followed by the option, and
+.B c23cc
+exits with status 1.
+.SH ENVIRONMENT
+.TP
+.B C23_SYSROOT
+If set, its value is used as the default sysroot, with the same effect
+as
+.BR \-\-sysroot= dir .
+An explicit
+.B \-\-sysroot=
+option takes precedence; when neither is given, the sysroot is derived
+from the location of the
+.B c23cc
+executable.
+.PP
+No other environment variable is read.
+.BR CPATH ,
+.BR C_INCLUDE_PATH ,
+.BR LIBRARY_PATH ,
+.B TMPDIR
+and the locale variables
+.BR LANG " and " LC_* ,
+which other compilers consult, have no effect on
+.BR c23cc .
+In particular
+.B __DATE__
+and
+.B __TIME__
+do not depend on the environment or the current time: they always expand
+to
+.B "Jan  1 2025"
+and
+.BR 00:00:00 ,
+so compilations are reproducible by construction.
+.SH FILES
+.TP
+.I a.out
+Default output of a full compile-and-link.
+.TP
+.IR sysroot /include
+System header directory.
+.TP
+.IR sysroot /lib/crt1.o
+Startup code linked into every executable unless
+.B \-nostartfiles
+or
+.B \-nostdlib
+is given.
+.TP
+.IR sysroot /lib/libc.a
+Default library, appended last unless
+.B \-lc
+is given explicitly or
+.B \-nostdlib
+is in effect.
+.SH EXIT STATUS
+.B c23cc
+exits with status 0 when the requested operation completes successfully
+and with status 1 when it fails.  Failure includes an unknown option, no
+input files, an unsupported input file, a linker input in a non-linking
+mode, and any diagnostic issued while compiling.  Diagnostics are
+written to standard error in the form
+.IB file : line : column :
+.BI error:\  message
+for compiler diagnostics; driver-level errors are prefixed with
+.BR \(dq c23cc:\ error:\ \(dq .
+.SH BUGS
+Options accepted for GCC compatibility
+that this implementation does not have are never silently ignored:
+each one produces a
+.B c23cc:\ warning:
+line on standard error before compilation continues (a
+.B \-Wno\-
+warning flag is the exception: it is accepted silently), and a few
+.RB ( \-m32 ", " \-m16 ", " \-mx32 ", " \-ansi ",
+unsupported
+.BR \-std= " and " \-march= " targets)"
+are rejected with an error.  There is no way to reformat, color or
+relocate diagnostics.  A missing input file fails with an uncaught
+exception instead of a diagnostic.
+.SH SEE ALSO
+.BR c23ar (1)
+.PP
+The full documentation is maintained as a Texinfo manual; the chapter
+.B Invoking c23cc
+documents every option described here in detail.

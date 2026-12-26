@@ -1,0 +1,56 @@
+@c doc/invoke-env.texi
+@node Environment Variables
+@section Environment Variables
+@cindex environment variables
+@cindex sysroot environment variable
+
+@command{c23cc} reads exactly one environment variable, @env{C23_SYSROOT}
+(@file{C23/Driver/Main.lean} contains the only place where the compiler
+consults the environment).  Every other environment variable is ignored:
+setting or unsetting it has no effect on the compiler, the assembler, or
+the linker.
+
+@table @env
+@item C23_SYSROOT
+If set, its value is used as the default sysroot, with the same effect as
+@option{--sysroot=@var{dir}}: the @file{include} subdirectory is searched
+for system headers, and the @file{lib} subdirectory provides the startup
+code @file{crt1.o} and the default library @file{libc.a}.  The value is
+used exactly as given and its existence is not checked (an empty value is
+used as an empty prefix).  An explicit @option{--sysroot=@var{dir}} option
+takes precedence over @env{C23_SYSROOT}; when neither is given, the
+sysroot is derived from the location of the @command{c23cc} executable.
+@xref{Sysroot Selection and Layout}, for the complete determination order
+and the sysroot layout.
+@end table
+
+The following environment variables are consulted by other compilers but
+have no effect on @command{c23cc}:
+
+@table @env
+@item CPATH
+@itemx C_INCLUDE_PATH
+@itemx CPLUS_INCLUDE_PATH
+@itemx LIBRARY_PATH
+Additional header or library search paths; not read.  Use the
+@option{-I}, @option{-isystem} and @option{-L} options instead
+(@pxref{Directory Options}).
+
+@item TMPDIR
+Temporary-directory setting; not read.
+
+@item GCC_EXEC_PREFIX
+Not read.
+
+@item LANG
+@itemx LC_ALL
+@itemx LC_*
+Locale settings; not read.  Diagnostics are always written in English.
+
+@item SOURCE_DATE_EPOCH
+Not read.  Moreover, @code{__DATE__} and @code{__TIME__} do not depend on
+the environment or on the current time: they always expand to
+@samp{"Jan  1 2025"} and @samp{"00:00:00"} (@file{C23/PP/Types.lean}; the
+driver never overrides these defaults), so compilations are reproducible
+by construction.  @xref{Predefined Macros}.
+@end table

@@ -1,0 +1,5 @@
+after appends: len=16 cap=64 [hello, world #7!]
+grew to 21
+after stmt-expr: len=21 cap=64 [hello, world #7! more]
+kinds: word=4 num=1 other=0
+tiny: rc=-1 len=60

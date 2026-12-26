@@ -1,0 +1,10 @@
+table_ok=0 t0=00000000 t255=2d02ef8d
+hello                      len=5 crc=3610a686 agree=1
+hello.                     len=6 crc=0a39d4f1 agree=1
+a                          len=1 crc=e8b7be43 agree=1
+                           len=0 crc=00000000 agree=1
+The quick brown fox        len=19 crc=b74574de agree=1
+packets travel in frames   len=24 crc=f86997b1 agree=1
+0123456789                 len=10 crc=a684c7c6 agree=1
+flips changed=8 of 8
+stream 43879543 whole 43879543 len=25 agree=1

@@ -1,0 +1,645 @@
+.\" -*- coding: utf-8 -*-
+.\" doc/zh_CN/c23cc.1 —— 中文版，译自 doc/c23cc.1
+.TH C23CC 1 "2026-12-20" "lean-c23" "lean-c23"
+.SH 名称
+c23cc \- 为 x86_64 Linux 编译 C23 程序（lean-c23 工具链）
+.SH 概要
+.B c23cc
+.RI [ option ...]
+.RI [ file ...]
+.SH 描述
+.B c23cc
+是
+.B lean-c23
+工具链的编译器驱动，工具链是面向 x86_64 Linux 的 C23 语言（ISO/IEC 9899:2024）自包含实现。它接受 C 源文件、汇编文件、可重定位目标文件和静态归档，并执行预处理、编译、汇编和链接。汇编器与链接器内建于驱动之中；它从不启动其他进程。
+.PP
+执行的操作由阶段选择选项
+.BR \-E ", " \-S " 和 " \-c
+决定（见
+.BR 总体选项 ）。
+三者都不给时，
+.B c23cc
+运行全部阶段，并在当前目录写出名为
+.I a.out
+的可执行文件。当
+.BR \-E ", " \-S " 和 " \-c
+中有多个被给出时，命令行上的最后一个生效。
+.PP
+输入文件按后缀识别：
+.B .c
+为 C 源文件，
+.B .s
+为汇编文件，
+.B .o
+为可重定位目标文件，
+.B .a
+为静态归档。目标文件和归档只在链接时可以出现；任何其他后缀的文件都会被以错误拒绝。
+.B \-x
+选项覆盖基于后缀的分类；命令行上最后一个
+.B \-x
+设置适用于每个输入文件，无论它出现在何处。输入文件缺失不会作为诊断报告；它以未捕获异常和退出状态 1 失败。
+.PP
+.B \-\-help
+打印用法摘要；本手册页和 Info 手册是完整文档。
+.SH 选项
+选项类别遵循 Info 手册
+.RB \(dq Invoking\ c23cc \(dq
+一章的布局。选项按类别列出；每个类别内，每个被识别的选项都会出现。
+.SS 总体选项
+.TP
+.B \-E
+仅预处理：把预处理后的源写到标准输出并停止。
+.TP
+.B \-S
+仅编译：把汇编写到
+.B .s
+文件并停止。名为
+.B .s
+的输入文件被原样复制到输出。
+.TP
+.B \-c
+编译并汇编：写出可重定位目标
+.RB ( .o )
+文件并停止。
+.TP
+.BI \-x\  language
+把输入文件当作以
+.IR language " 编写："
+.BR c ", " none "（回到基于后缀的分类）或 " assembler "。"
+任何其他语言都会被以错误拒绝。使用
+.B c
+时每个输入文件都作为 C 源编译；使用
+.B assembler
+时只有
+.B .s
+文件被汇编，
+.B .c
+文件被作为不支持的输入拒绝。命令行上最后一个
+.B \-x
+设置适用于每个输入文件，无论它出现在何处。
+.TP
+.B \-save-temps
+保留中间的预处理源
+.RI ( base .i )
+和汇编
+.RI ( base .s )
+文件，以输出文件名去掉末尾的
+.I .o
+命名（不带
+.BR \-o " 时，"
+以输入文件命名）。
+.TP
+.B \-pipe
+为 GCC 兼容性而接受；没有效果，因为驱动是单进程且不使用管道。
+.TP
+.BI \-o\  file
+把最后一个被选中阶段的输出写到
+.IR file "。"
+不带
+.BR \-o " 时，"
+输出名从输入文件名派生（基名替换后缀），但链接出的可执行文件默认为
+.IR a.out "。"
+在
+.BR \-c ", " \-S " 或 " \-E
+且有多个输入文件时，
+.B \-o
+是错误。
+.TP
+.B \-v
+在处理输入之前把
+.B c23cc
+将使用的系统根（sysroot）以
+.BR \(dq c23cc:\ sysroot:\ dir \(dq
+（或
+.BR \(dq c23cc:\ sysroot:\ <none> \(dq "）的形式"
+打印到标准错误。这是
+.B \-v
+唯一增加的输出；无论是否给出它，诊断都会打印。
+.TP
+.B \-\-version
+把版本信息打印到标准输出并以状态 0 退出。第一行是
+.BR \(dq c23cc\ (lean-c23)\ 0.1 \(dq，
+即 GNU 编码标准要求的形式，其后是担保免责声明；不打印版权或许可声明。该选项在命令行解析期间被识别，并在任何输入被处理之前生效，因此它胜过编译和输入文件缺失，但诸如不支持的选项之类的命令行错误仍会先被报告。
+.TP
+.B \-\-help
+把用法摘要打印到标准输出并以状态 0 退出。摘要按类别列出选项，并以缺陷报告地址结尾。它在命令行解析之前处理，因此即使在也含有未识别选项的命令行上也能工作。
+.SS C 方言选项
+.TP
+.BI \-std= standard
+选择语言标准。接受的值有
+.BR \-std=c11 "（" \-std=c1x "、" \-std=iso9899:2011 "）、"
+.BR \-std=c17 "（" \-std=c18 "、" \-std=iso9899:2017 "、" \-std=iso9899:2018 "）、"
+.BR \-std=c23 "（" \-std=c2x "、" \-std=iso9899:2024 "）"
+以及 GNU 拼写
+.BR \-std=gnu11 "、" \-std=gnu17 "、" \-std=gnu23
+.RB （"及其别名"）。
+默认是
+.BR \-std=gnu23 "。"
+.B __STDC_VERSION__
+对 C11、C17 和 C23 拼写分别是
+.BR 201112L "、" 201710L " 或 " 202311L "。"
+在 C11 和 C17 模式下，凡 C23 改变了语言之处都适用该版本的规则，与 GCC 相同：空括号声明无原型的函数，接受旧式定义，且
+.BR bool "、" true "、" false "、" nullptr "、" constexpr "、" static_assert "、"
+.BR alignas "、" alignof " 和 " thread_local
+不是关键字。ISO 拼写额外定义
+.BR __STRICT_ANSI__ "，"
+它隐藏头文件中的 POSIX 和 BSD 声明，除非定义了诸如
+.B _DEFAULT_SOURCE
+之类的特性测试宏，并且它们不识别裸关键字
+.BR asm "。"
+任何其他值，包括
+.B \-std=c99
+和
+.BR \-std=gnu99 "，"
+都会被以列出可接受拼写的错误拒绝。
+.TP
+.B \-trigraphs
+翻译九个三合字符序列。在 ISO 方言
+.B \-std=c11
+和
+.BR \-std=c17 " 中"
+默认也翻译三合字符，而在 GNU 方言和
+.BR \-std=c23 " 中"
+不翻译。
+.SS 预处理器选项
+.TP
+.BI \-D name [= value ]
+把
+.I name
+预定义为
+.I value
+（未给值时预定义为
+.B 1 "）。"
+值含有未闭合字面量的定义会被拒绝。
+.TP
+.BI \-U " name"
+取消预定义或命令行宏
+.IR name " 的定义。"
+.TP
+.B \-nostdinc
+不搜索系统包含目录；只搜索以
+.BR \-iquote "、" \-I "、" \-isystem " 和 " \-idirafter
+给出的目录。
+.TP
+.BR \-M "、 " \-MM
+不编译，而是为每个输入文件写一条 make 规则：目标文件名作为目标，后跟输入文件及其传递包含的每个头文件。
+.B \-MM
+省略系统头文件。规则写到标准输出，或写到
+.B \-MF
+指定的文件。
+.TP
+.BR \-MD "、 " \-MMD
+如同
+.B \-M
+和
+.BR \-MM "，"
+但编译正常进行，规则写到一个
+.I .d
+文件（由
+.B \-MF
+命名，或输出目标文件名的扩展名替换为
+.IR .d "）。"
+.TP
+.B \-MF\  file
+命名依赖输出文件。
+.TP
+.BI \-MT\  target "、 " \-MQ\  target
+替换默认的依赖目标；
+.B \-MQ
+为 make 给目标加引号。
+.B \-MT
+实参按空白切分，因此
+.B \-MT 'a b'
+命名两个目标；
+.B \-MQ
+实参被当作一个目标整体加引号。
+.TP
+.B \-MP
+为除主文件之外的每个依赖添加一个伪目标。
+.TP
+.B \-MG
+把找不到的头文件当作生成的文件：把它记录为依赖而不是失败。
+.TP
+.BR \-Wp,\-MD, file "、 " \-Wp,\-MMD, file
+行为如同带
+.BI \-MF  file
+的
+.BR \-MD " / " \-MMD "；"
+任何其他
+.B \-Wp,
+实参产生一条透传警告并被忽略。
+.TP
+.BI \-include\  file
+处理
+.IR file "，"
+如同
+.B #include "file"
+出现在主源文件的开头。
+.TP
+.BI \-imacros\  file
+正常处理
+.IR file "，"
+但丢弃其输出：只保留它定义的宏。
+.TP
+.B \-P
+接受；没有效果（预处理输出从不包含行标记）。
+.TP
+.B \-undef
+不预定义系统和编译器宏；诸如
+.B __STDC__
+之类的标准宏保留。
+.TP
+.BR \-dM "、 " \-dD "、 " \-dI
+控制
+.B \-E
+打印什么；
+.B \-dM
+蕴含
+.BR \-E "。"
+.B \-dM
+写最终的宏表而不是预处理后的记号：每个宏一行
+.B #define
+，按名字排序，包括命令行、源文件和头文件定义；动态内建
+.BR __FILE__ "、" __LINE__ "、" __DATE__ " 和 " __TIME__
+被省略。
+.B \-dD
+在输出中保留
+.B #define
+指令，命令行定义先发出。
+.B \-dI
+在输出中保留
+.B #include
+指令并蕴含
+.BR \-dD "。"
+.TP
+.B \-H
+以 GCC 的格式把每个被使用的头文件名打印到标准错误：
+.B #include
+嵌套每层一个
+.B .
+，后跟一个空格和头文件名；主文件不列出。
+.SS 诊断消息格式选项
+.TP
+.BI \-fmax\-errors= n
+把打印的错误诊断数目限制为
+.IR n "。"
+实参必须是非负整数；其他任何值都会被以错误拒绝。默认值 0 表示无限制。
+.SS 目录选项
+.TP
+.BI \-I dir
+把
+.I dir
+加入头文件搜索路径，对带引号和尖括号包含都适用。
+.TP
+.BI \-isystem\  dir
+把
+.I dir
+加入系统头文件搜索路径。
+.TP
+.BI \-iquote\  dir
+把
+.I dir
+加入仅引号头文件搜索路径：对
+.B #include "file"
+在
+.B \-I
+目录之前搜索，从不对
+.BR #include <file> " 搜索。"
+.TP
+.BI \-idirafter\  dir
+把
+.I dir
+加入头文件搜索路径中系统目录之后的位置。
+.TP
+.BI \-L dir
+把
+.I dir
+加入查找
+.BI \-l
+库时使用的库搜索路径。
+.TP
+.BI \-\-sysroot= dir
+把
+.I dir
+用作 sysroot：其
+.B include
+子目录用于搜索系统头文件，其
+.B lib
+子目录提供启动代码
+.B crt1.o
+和默认库
+.BR libc.a "。"
+覆盖
+.B C23_SYSROOT
+环境变量。
+.SS 链接选项
+.TP
+.BI \-l library
+链接库搜索路径上找到的归档
+.IB lib library .a "。"
+显式请求却找不到的库是错误
+.RB （\(dq cannot\ find\ \-l library \(dq "）。"
+.TP
+.B \-nostartfiles
+不链接启动代码
+.BR crt1.o "。"
+.TP
+.B \-nostdlib
+既不链接启动代码也不链接默认库；蕴含
+.BR \-nostartfiles "。"
+.TP
+.B \-static
+接受：产出的可执行文件总是静态链接的，因此该选项没有效果。它不能与
+.BR \-shared " 组合。"
+.TP
+.B \-pie
+链接一个静态位置无关可执行文件：可直接运行的
+.B ET_DYN
+映像，没有
+.B PT_INTERP
+段，也没有
+.B DT_NEEDED
+表项，由启动文件
+.B rcrt1.o
+在随机基址上完成自重定位。
+.B \-pie
+蕴含
+.BR \-fPIE "。"
+.TP
+.B \-no-pie
+撤销先前的
+.BR \-pie "；"
+两者中最后一个生效。
+.TP
+.B \-static-pie
+等价于
+.BR "\-pie \-fPIE" "；"
+不能与
+.BR \-shared " 组合。"
+.TP
+.B \-pthread
+接受：线程库总是
+.BR libc.a " 的一部分，"
+因此该选项没有效果。
+.TP
+.B \-shared
+构建共享对象而不是可执行文件：一个
+.B ELF64 ET_DYN
+映像，没有启动代码也没有
+.BR libc.a "，"
+以位置无关代码编译。允许未定义符号，它们成为动态导入。
+.B \-l
+选项被接受并被忽略。不能与
+.BR \-static " 组合。"
+.TP
+.BI \-Wl, option
+不静默忽略：在标准错误上产生一行
+.B c23cc: warning:
+（内部链接器没有可配置的行为，因此没有东西可传递），然后被丢弃。唯一的例外是
+.BR \-Wl,\-soname, name
+（也拼作
+.BR \-Wl,\-soname= name "），"
+它为以
+.B \-shared
+构建的共享对象设置
+.B DT_SONAME
+。
+.SS 优化选项
+.TP
+.BI \-O [ level ]
+选择优化级别。默认是
+.BR \-O0 "。"
+.B \-O0
+选择级别 0（无优化）；裸的
+.BR \-O "、" \-O1 "、" \-Og "、" \-Os " 和 " \-Oz
+选择级别 1，它运行常量折叠、控制流清理和基于 SSA 的标量优化；
+.BR \-O2 "、" \-O3 " 和 " \-Ofast
+选择级别 2，它先在模块内内联，然后运行级别 1 的各遍加上基于 SSA 的公共子表达式消除和循环优化。每遍的结果都由 IR 验证器检查，未通过验证的输出被丢弃。与 GCC 一样，任何更高的数字级别
+.RB （ \-O4 "、" \-O100 "、" ... "）"
+都被接受并表示级别 2。
+.B \-O
+的任何其他实参都会被以错误拒绝。
+.SS 调试选项
+.TP
+.B \-g
+生成 DWARF 4 调试信息：
+.B .debug_line
+（每条语句一行）、
+.B .debug_info
+和
+.B .debug_abbrev
+（编译单元与子程序条目）、
+.BR .debug_str "、" .debug_aranges " 和 " .debug_frame "。"
+不生成变量或类型信息，且
+.B \-g
+从不改变生成的代码。
+.B \-g0
+再次禁用它；任何其他
+.B \-g
+变体（例如
+.BR \-g3 "、" \-ggdb "、" \-gdwarf\-4 "）"
+都被接受并表现得如同
+.BR \-g "。"
+.SS 代码生成选项
+以
+.B \-f
+开头的每个选项都被接受。被识别的有
+.BR \-fsyntax-only "、"
+.BR \-fpermissive "、"
+.BR \-fmax\-errors= N "、"
+.BI \-ftls\-model= model
+（只接受
+.B local\-exec
+和
+.B initial\-exec
+模型；任何其他模型都会被以错误拒绝）、
+.BR \-fPIC / \-fpic " 和 " \-fno\-pic / \-fno\-PIC "，"
+它们选择或禁用位置无关代码，以及 PIE 家族
+.RB （ \-fPIE "、" \-fpie "、" \-fno\-pie "、" \-fno\-PIE "），"
+它选择或禁用 PIE 代码生成（生效时把
+.B __PIE__
+和
+.B __pie__
+定义为 2）；每个家族中最后一个选项生效。链接选项
+.B \-pie " 和 " \-static\-pie
+链接一个静态位置无关可执行文件（可直接运行的
+.B ET_DYN
+映像，没有
+.B PT_INTERP
+和
+.BR DT_NEEDED ），
+而
+.B \-no\-pie
+撤销
+.BR \-pie "；"
+所有其他
+.B \-f
+选项产生一条
+.B unrecognized\ command\-line\ option
+警告并被忽略。
+.B \-fpermissive
+把 permerror 诊断（隐式函数声明、int 转换、不兼容指针类型、隐式 int、返回不匹配、缺失形参类型）作为警告而不是错误报告。没有其他标志改变固定的代码生成策略（
+.B float
+和
+.B double
+用标量 SSE2，
+.B long\ double
+用 x87，总是有帧指针，除非给出
+.B \-fPIC
+或
+.B \-fPIE
+否则为静态位置相关代码）。
+.TP
+.B \-fsyntax-only
+在语义分析之后停止：检查程序、报告诊断，不产生输出文件。与
+.B \-E
+组合时，预处理仍然运行，其输出照常写出。
+.SS 开发者选项
+.TP
+.B \-\-emit-ir
+另外把编译器的中间表示转储到标准错误；输出文件仍然写出。
+.SS 警告选项
+.TP
+.B \-w
+抑制所有警告；错误不受影响。
+.TP
+.BI \-W " anything"
+警告选项。已实现：
+.BR \-Wall "（" \-W " 启用 "
+.BR \-Wextra "）、"
+.BR \-Wextra "、"
+.BR \-Werror "、"
+.BI \-Werror= flag "、"
+.BR \-Wno\-error "、"
+.BI \-Wno\-error= flag "、"
+.BI \-Wno\- flag "、"
+.B \-Wfatal\-errors "、"
+.B \-pedantic "、"
+.B \-pedantic\-errors "、"
+.B \-Wpedantic
+以及编译器已知的每个警告标志。未知的
+.BI \-W flag
+不会被静默忽略：它在标准错误上产生一行
+.B c23cc: warning: unknown warning option
+，编译继续；但
+.B \-Wno\-
+形式总是被安静地接受。透传形式
+.BI \-Wl, opts "、"
+.BI \-Wa, opts
+和
+.BI \-Wp, opts
+产生一行
+.B c23cc: warning:
+说透传选项不受支持，然后被丢弃，但
+.B \-Wp,\-MD
+和
+.B \-Wp,\-MMD
+形式除外，它们是已实现的（见
+.BR "预处理器选项" "）。"
+.SS 机器相关选项
+.TP
+.B \-m64
+接受；唯一的目标是 64 位 x86_64 Linux，因此这就是默认值，没有效果。
+.TP
+.BI \-march= isa
+为
+.BR \-march=x86-64 "、"
+.BR \-march=x86-64-v2 "、"
+.BR \-march=x86-64-v3
+和
+.BR \-march=x86-64-v4 " 接受；"
+它们描述唯一的目标，不做任何事。任何其他目标，包括
+.BR \-march=native "，"
+都会被以错误拒绝。
+.TP
+.B \-m32、 \-m16、 \-mx32
+以错误拒绝：只支持 64 位 x86-64 目标。
+.TP
+.BI \-m " anything"
+任何其他
+.B \-m
+选项产生一条
+.B unrecognized\ command\-line\ option
+警告并被忽略。
+.SS 未识别的选项
+任何其他以
+.B \-
+开头的实参都会被以诊断
+.B \(dq c23cc: error: unknown option \(dq
+后跟该选项拒绝，
+.B c23cc
+以状态 1 退出。
+.SH 环境变量
+.TP
+.BR \-\-sysroot= dir
+若设置，其值被用作默认 sysroot，效果与
+.B \-\-sysroot= dir
+相同。显式的
+.B \-\-sysroot=
+选项优先；两者都未给出时，sysroot 从
+.B c23cc
+可执行文件的位置派生。
+.PP
+不读取其他环境变量。
+.BR CPATH "、"
+.BR C_INCLUDE_PATH "、"
+.BR LIBRARY_PATH "、"
+.B TMPDIR
+以及区域设置变量
+.BR LANG " 和 " LC_* "（其他编译器会查询这些变量），"
+对
+.B c23cc
+没有影响。特别地，
+.B __DATE__
+和
+.B __TIME__
+不依赖环境或当前时间：它们总是展开为
+.B "Jan  1 2025"
+和
+.BR 00:00:00 "，"
+因此编译在构造上是可重现的。
+.SH 文件
+.TP
+.I a.out
+完整编译并链接的默认输出。
+.TP
+.IR sysroot /include
+系统头文件目录。
+.TP
+.IR sysroot /lib/crt1.o
+链接进每个可执行文件的启动代码，除非给出
+.B \-nostartfiles
+或
+.B \-nostdlib
+。
+.TP
+.IR sysroot /lib/libc.a
+默认库，最后追加，除非显式给出
+.B \-lc
+或
+.B \-nostdlib
+生效。
+.SH 退出状态
+.B c23cc
+在请求的操作成功完成时以状态 0 退出，失败时以状态 1 退出。失败包括未知选项、无输入文件、不支持的输入文件、非链接模式下的链接器输入，以及编译时发出的任何诊断。诊断以
+.IB file : line : column :
+.BI error:  message
+的形式写到标准错误；驱动级错误以
+.B \(dq c23cc: error: \(dq
+为前缀。
+.SH 缺陷
+为 GCC 兼容性而接受、但本实现没有的选项从不会被静默忽略：每个都会在编译继续之前在标准错误上产生一行
+.B c23cc: warning:
+（
+.B \-Wno\-
+警告标志是例外：它被安静地接受），少数几个
+.RB （ \-m32 "、" \-m16 "、" \-mx32 "、" \-ansi "、"
+不支持的
+.BR \-std= " 和 " \-march= " 目标）"
+会以错误拒绝。没有办法重新格式化、着色或重定位诊断。输入文件缺失以未捕获异常而不是诊断失败。
+.SH 参见
+.BR c23ar (1)
+.PP
+完整文档以 Texinfo 手册维护；
+.B Invoking c23cc
+一章详细记载这里描述的每个选项。

@@ -1,0 +1,518 @@
+@c doc/zh_CN/libc-math-trig.texi —— 中文版，译自 doc/libc-math-trig.texi
+@node Mathematics Trigonometric Hyperbolic and Special Functions
+@section 三角、双曲与特殊函数
+
+@cindex 三角函数
+@cindex 双曲函数
+@cindex 反三角函数
+@cindex gamma 函数
+@cindex 误差函数
+@cindex math.h 头文件
+
+本节说明 C 库实现的 @code{<math.h>} 中三角、双曲、反三角、误差函数与 gamma 函数部分（C23 第 7.12.4、7.12.5 和 7.12.8 节）。它们全部声明于 @file{include/math.h} 并定义在 @file{libc/src/math/trans} 目录中；每个基础名字都有三种浮点类型版本，如 @code{acos}、@code{acosf} 和 @code{acosl}：
+
+@multitable @columnfractions 0.32 0.34 0.34
+@headitem Double @tab Float @tab Long double
+@item @code{acos} @tab @code{acosf} @tab @code{acosl}
+@item @code{asin} @tab @code{asinf} @tab @code{asinl}
+@item @code{atan} @tab @code{atanf} @tab @code{atanl}
+@item @code{atan2} @tab @code{atan2f} @tab @code{atan2l}
+@item @code{cos} @tab @code{cosf} @tab @code{cosl}
+@item @code{sin} @tab @code{sinf} @tab @code{sinl}
+@item @code{tan} @tab @code{tanf} @tab @code{tanl}
+@item @code{acosh} @tab @code{acoshf} @tab @code{acoshl}
+@item @code{asinh} @tab @code{asinhf} @tab @code{asinhl}
+@item @code{atanh} @tab @code{atanhf} @tab @code{atanhl}
+@item @code{cosh} @tab @code{coshf} @tab @code{coshl}
+@item @code{sinh} @tab @code{sinhf} @tab @code{sinhl}
+@item @code{tanh} @tab @code{tanhf} @tab @code{tanhl}
+@item @code{acospi} @tab @code{acospif} @tab @code{acospil}
+@item @code{asinpi} @tab @code{asinpif} @tab @code{asinpil}
+@item @code{atanpi} @tab @code{atanpif} @tab @code{atanpil}
+@item @code{atan2pi} @tab @code{atan2pif} @tab @code{atan2pil}
+@item @code{cospi} @tab @code{cospif} @tab @code{cospil}
+@item @code{sinpi} @tab @code{sinpif} @tab @code{sinpil}
+@item @code{tanpi} @tab @code{tanpif} @tab @code{tanpil}
+@item @code{erf} @tab @code{erff} @tab @code{erfl}
+@item @code{erfc} @tab @code{erfcf} @tab @code{erfcl}
+@item @code{lgamma} @tab @code{lgammaf} @tab @code{lgammal}
+@item @code{tgamma} @tab @code{tgammaf} @tab @code{tgammal}
+@end multitable
+
+这一组中的 C23 新增是 @code{*pi} 函数 @code{sinpi}、@code{cospi}、@code{tanpi}、@code{asinpi}、@code{acospi}、@code{atanpi} 和 @code{atan2pi}（@code{atan2pi} 像 @code{atan2} 一样接受两个实参）；其余名字来自 C99。错误处理遵循 @ref{Error Handling for Trigonometric and Special Functions} 中描述的模型；@code{sin}、@code{cos} 和 @code{tan} 的实参归约在 @ref{Argument Reduction for Trigonometric Functions} 中说明，@code{float} 和 @code{long double} 变体的实现在 @ref{Float and Long Double Variants of Trigonometric Functions} 中。
+
+@menu
+* Error Handling for Trigonometric and Special Functions::
+* Argument Reduction for Trigonometric Functions::
+* Float and Long Double Variants of Trigonometric Functions::
+* Sine and Cosine Functions sin and cos::
+* Tangent Function tan::
+* Inverse Cosine Function acos::
+* Inverse Sine Function asin::
+* Arctangent Function atan::
+* Two-Argument Arctangent Function atan2::
+* Pi-Scaled Sine and Cosine Functions sinpi and cospi::
+* Pi-Scaled Tangent Function tanpi::
+* Inverse Pi Functions asinpi acospi and atanpi::
+* Two-Argument Inverse Pi Function atan2pi::
+* Hyperbolic Sine and Cosine Functions sinh and cosh::
+* Hyperbolic Tangent Function tanh::
+* Inverse Hyperbolic Sine Function asinh::
+* Inverse Hyperbolic Cosine Function acosh::
+* Inverse Hyperbolic Tangent Function atanh::
+* Error Function erf::
+* Complementary Error Function erfc::
+* Gamma Function tgamma::
+* Logarithm of the Gamma Function lgamma::
+@end menu
+
+@node Error Handling for Trigonometric and Special Functions
+@subsection 三角与特殊函数的错误处理
+
+@cindex errno，数学函数
+@cindex 定义域错误
+@cindex 值域错误
+
+本节说明的每个函数都通过 @file{include/math.h} 中 @code{math_errhandling} 承诺的两种机制报告错误，该宏定义为 @code{(MATH_ERRNO | MATH_ERREXCEPT)}：浮点异常标志在 x87/SSE 硬件上置位，同时设置 @code{errno}。共享的错误辅助函数定义在 @file{libc/src/math/trans/matherr.c}：
+
+@table @code
+@item 定义域错误（@code{__math_invalid}）
+结果是安静 NaN，@code{errno} 设为 @code{EDOM}，并置位 @code{FE_INVALID}。用于 @code{asin}、@code{acos} 和 @code{atanh} 的定义域外实参，以及 @code{*pi} 函数的无穷实参。
+
+@item 极点错误（@code{__math_divzero}）
+结果是带符号的无穷大，@code{errno} 设为 @code{ERANGE}，并置位 @code{FE_DIVBYZERO}。用于 @code{atanh(1)}、@code{atanh(-1)} 和 @code{tgamma(0)}。
+@end table
+
+这些辅助函数通过求值一个 volatile 表达式（@file{libc/src/math/trans/mconf.h} 中的 @code{fp_barrier}）来置位硬件异常，因此即使编译器把周围表达式常量折叠，标志也是正确的。个别函数在源码可见的少数几处偏离此方案，并在对应小节中指出：圆函数 @code{sin}、@code{cos} 和 @code{tan} 在无穷参数处返回 NaN 而不设置 @code{errno}。
+
+@node Argument Reduction for Trigonometric Functions
+@subsection 三角函数的实参归约
+
+@cindex 实参归约
+@cindex pi，倍数
+
+@code{sin}、@code{cos} 和 @code{tan} 共享实参归约例程 @code{__rem_pio2}，定义于 @file{libc/src/math/trans/__rem_pio2.c}。它返回最接近 @code{x/(pi/2)} 的整数 @code{n}，并把余项写为双精度对 @code{y[0] + y[1]}，满足 @code{|y| <= pi/4}，使象限选择和多项式求值成为精确的簿记步骤。归约分三个层级：
+
+@itemize @bullet
+@item
+对 @code{|x| <= 5*pi/2}，余项由直接减去一至四份 @code{pio2_1}（@code{pi/2} 的前 33 位）并用尾常数 @code{pio2_1t} 修正得到；一轮这样的归约精确到约 85 位。
+
+@item
+对中等实参（约至 @code{2^20 * pi/2}），整数按 @code{rint(x * (2/pi))} 计算，余项用 @code{pi/2} 的 33 位片段 @code{pio2_1}、@code{pio2_2} 和 @code{pio2_3} 经一至三轮精化，分别给出约 85、118 和 151 个有效位。距 @code{pi/2} 的倍数在一个 ulp 之内的实参也走这条中等路径，因为减法会相消。
+
+@item
+对更大的实参，使用 Payne--Hanek 风格的例程 @code{__rem_pio2_large}（@file{libc/src/math/trans/__rem_pio2_large.c}）：实参被拆成 24 位片段，@code{2/pi} 存为 24 位整数数组，因此乘积可以丢弃已知为 8 的倍数（即 8 的倍数的整数）的部分。计算量因此与实参的指数无关，且对直到最大有限 double 的实参，归约余项都保持精确。
+@end itemize
+
+无穷与 NaN 实参由调用者过滤；@code{__rem_pio2} 本身把它们映射为零余项、@code{n = 0}（@file{libc/src/math/trans/__rem_pio2.c}）。
+
+@node Float and Long Double Variants of Trigonometric Functions
+@subsection 三角函数的 float 与 long double 变体
+
+@cindex float 变体，数学函数
+@cindex long double 变体，数学函数
+
+前述小节描述的 @code{double} 实现是唯一的实现：本节每个 @code{float} 变体都定义在 @file{libc/src/math/trans/float_variants.c}，即把实参加宽为 @code{double} 后应用 @code{double} 核心，再把结果一次舍入到 @code{float}；每个 @code{long double} 变体都定义在 @file{libc/src/math/trans/longdouble_variants.c}，即把实参收窄为 @code{double} 后应用 @code{double} 核心，再把结果加宽回 @code{long double}。双实参的 @code{atan2f}、@code{atan2pif}、@code{atan2l} 和 @code{atan2pil} 遵循同一模式。
+
+这对精度有直接后果。@code{float} 变体精确到约 @code{float} 的 1 ulp，因为 @code{double} 实现精确到约 @code{double} 的 1 ulp。@code{long double} 变体@emph{不}提供超出 @code{double} 的精度：实参先被收窄为 @code{double}，因此有效尾数位超过 53 位的实参在任何计算开始前就丢失了低位。需要 x87 80 位 @code{long double} 格式额外精度的代码无法从这些函数得到它。
+
+@node Sine and Cosine Functions sin and cos
+@subsection 正弦与余弦函数 sin 和 cos
+
+@cindex sin 函数
+@cindex cos 函数
+@cindex 正弦
+@cindex 余弦
+
+@code{sin(@var{x})} 和 @code{cos(@var{x})} 返回 @var{x} 的正弦和余弦，@var{x} 以弧度为单位。它们在 @file{include/math.h} 中声明为 @code{double sin(double)}、@code{float sinf(float)} 和 @code{long double sinl(long double)}，@code{cos} 同理。
+
+@code{double} 核心定义在 @file{libc/src/math/trans/sin.c} 和 @file{libc/src/math/trans/cos.c}，是 Sun Microsystems 的 FDLIBM 算法（经 FreeBSD 和 musl，@file{libc/src/math/trans/mconf.h}）。@code{|x| <= pi/4} 的实参直接进入核心多项式；更大的实参由 @code{__rem_pio2}（@ref{Argument Reduction for Trigonometric Functions}）归约，象限 @code{n mod 4} 选出 @code{__sin}、@code{__cos} 或它们的取反。@file{libc/src/math/trans/__sin.c} 中的核心 @code{__sin} 求值一个 13 次奇多项式（@code{S1} 到 @code{S6}），相对误差低于 @code{2^-58}；@file{libc/src/math/trans/__cos.c} 中的核心 @code{__cos} 求值一个 14 次偶多项式（@code{C1} 到 @code{C6}），并为归约实参的尾部加上修正项 @code{-x*y}。
+
+特殊值：
+
+@table @code
+@item sin(+-0)
+返回 @var{x} 本身，因此 @code{sin(+0)} 是 @code{+0}，@code{sin(-0)} 是 @code{-0}。对 @code{|x| < 2^-26}，函数返回 @var{x} 并置位 inexact 标志；次正规实参还会置位 underflow 标志。
+@item cos(+-0)
+返回 @code{1}。对 @code{|x| < 2^-27 * sqrt(2)}，结果恰为 @code{1}，非零实参置位 inexact 标志。
+@item sin(+-inf) 与 cos(+-inf)
+返回 NaN。该 NaN 按 @code{x - x} 计算，在硬件中置位 @code{FE_INVALID}，但与反函数不同，@code{errno}@emph{不}设为 @code{EDOM}。
+@item sin(NaN) 与 cos(NaN)
+返回安静 NaN。
+@end table
+
+@file{tests/c/libc/math2/sin.c}、@file{tests/c/libc/math2/cos.c} 和 @file{tests/c/libc/w5_math2/w5m10_sincos.c} 中的测试检查精确特殊点、1 到 2 ulp 容差的基本值和 NaN 结果；@code{float} 变体由 @file{tests/c/libc/math2/float_trig.c} 覆盖。
+
+@node Tangent Function tan
+@subsection 正切函数 tan
+
+@cindex tan 函数
+@cindex 正切
+
+@code{tan(@var{x})} 返回 @var{x} 的正切，@var{x} 以弧度为单位。它在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+@code{double} 核心定义在 @file{libc/src/math/trans/tan.c} 和 @file{libc/src/math/trans/__tan.c}（FDLIBM，经 FreeBSD 和 musl）。@code{|x| <= pi/4} 的实参直接进入核心；更大的实参由 @code{__rem_pio2} 归约，核心在 @code{[0, 0.67434]} 上用 27 次奇多项式（@code{T[0]} 到 @code{T[12]}）求值余项 @code{y[0] + y[1]}。对 @code{[0.67434, pi/4]} 中的余项，核心按源码注释给出的重排形式使用恒等式 @code{tan(x) = (1 - tan(pi/4 - x)) / (1 + tan(pi/4 - x))}；对奇数象限返回 @code{-1/tan(...)}，计算时清零中间结果的低位字，使倒数保持约 1 ulp 精度而不是普通除法的 2 ulp。
+
+@code{tan(+-0)} 返回 @var{x} 本身；对 @code{|x| < 2^-27}，函数返回 @var{x} 并置位 inexact 标志，次正规实参置位 underflow。@code{tan(+-inf)} 返回按 @code{x - x} 计算的 NaN，置位 @code{FE_INVALID} 但不设置 @code{errno}；@code{tan(NaN)} 返回安静 NaN。@file{tests/c/libc/math2/tan.c} 和 @file{tests/c/libc/w5_math2/w5m11_tan.c} 中的测试检查精确特殊点、1 到 2 ulp 容差的基本值、奇性和 NaN 结果。
+
+@node Inverse Cosine Function acos
+@subsection 反余弦函数 acos
+
+@code{acos(@var{x})} 返回 @var{x} 在 @code{[0, pi]} 中的反余弦。@var{x} 的定义域是 @code{[-1, 1]}。它在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+@code{acos} 的 @code{double} 核心定义在 @file{libc/src/math/trans/acos.c}（FDLIBM，经 FreeBSD 和 musl）。对 @code{|x| < 0.5}，它按重排形式 @code{pio2_hi - (x - (pio2_lo - x*R(x*x)))} 计算 @code{pi/2 - asin(x)}，其中 @code{R} 是与 @code{asin} 共享的有理逼近；对 @code{|x| < 2^-57}，结果直接为 @code{pi/2}。对 @code{x > 0.5}，它使用 @code{acos(x) = 2*asin(sqrt((1-x)/2))}，平方根由内部正确舍入的 @code{i_sqrt}（@file{libc/src/math/trans/isqrt.h}）计算，其低位被拆出为修正项；对 @code{x < -0.5}，使用镜像恒等式 @code{acos(x) = pi - 2*asin(sqrt((1+x)/2))}。
+
+特殊值：
+
+@table @asis
+@item acos(1)
+返回 @code{0}。
+@item acos(-1)
+返回 @code{pi}，按 @code{2*pio2_hi + 0x1p-120f} 计算以置位 inexact 标志。
+@item |x| > 1
+定义域错误：返回安静 NaN；@file{libc/src/math/trans/matherr.c} 中的 invalid 辅助函数 @code{__math_invalid} 把 @code{errno} 设为 @code{EDOM} 并置位 @code{FE_INVALID}。
+@item acos(NaN)
+返回安静 NaN。
+@end table
+
+@file{tests/c/libc/math2/acos.c} 和 @file{tests/c/libc/w5_math2/w5m12_asinacos.c} 中的测试检查精确端点、1 ulp 容差的基本值和带 @code{errno} 检查的定义域错误。
+
+@node Inverse Sine Function asin
+@subsection 反正弦函数 asin
+
+@cindex asin 函数
+@cindex 反正弦
+
+@code{asin(@var{x})} 返回 @var{x} 在 @code{[-pi/2, pi/2]} 中的反正弦。@var{x} 的定义域是 @code{[-1, 1]}。它在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+@code{asin} 的 @code{double} 核心是 @file{libc/src/math/trans/asin.c}（FDLIBM）。对 @code{|x| < 0.5}，它求值 @code{x + x*x^2*R(x^2)}，其中 @code{R} 是有理逼近（6 次分子除 4 次分母），remez 误差低于 @code{2^-58.75}；@code{[2^-1022, 2^-26)} 中的实参原样返回以避免置位 underflow。对 @code{0.5 <= |x| < 1}，它使用半角恒等式 @code{asin(x) = pi/2 - 2*asin(sqrt((1-|x|)/2))} 配合内部正确舍入的 @code{i_sqrt}；对 @code{|x| > 0.975}，结果直接按 @code{pio2_hi - (2*(s + s*z*R(z)) - pio2_lo)} 构造以避免相消。
+
+特殊值：
+
+@table @asis
+@item asin(+-0)
+返回 @var{x} 本身，因此零的符号被保留。
+@item asin(1) 与 asin(-1)
+返回 @code{+-pi/2}，按 @code{x*pio2_hi + 0x1p-120f} 计算，从而置位 inexact 标志。
+@item |x| > 1
+定义域错误：返回安静 NaN，@code{errno} 设为 @code{EDOM}，并置位 @code{FE_INVALID}。
+@item asin(NaN)
+返回安静 NaN。
+@end table
+
+@node Arctangent Function atan
+@subsection 反正切函数 atan
+
+@cindex atan 函数
+@cindex 反正切
+
+@code{atan(@var{x})} 返回 @var{x} 在 @code{(-pi/2, pi/2)} 中的反正切。它在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+@code{atan} 的 @code{double} 核心是 @file{libc/src/math/trans/atan.c}（FDLIBM）。实参先化为正，再用 @code{atan(0.5)}、@code{atan(1)}、@code{atan(1.5)} 和 @code{atan(inf)} 的 @code{atanhi}/@code{atanlo} 表对归约到五个区间之一：对 @code{|x| >= 39/16}，函数计算 @code{atan(1/|x|)} 并从 @code{pi/2} 中减去；其余区间把实参平移一个表值，用 11 项奇多项式（@code{aT[0]} 到 @code{aT[10]}）求值平移后实参的反正切，为精度把多项式拆成奇偶两部分。
+
+特殊值：
+
+@table @asis
+@item atan(+-0)
+返回 @var{x} 本身。
+@item atan(+-inf)
+返回 @code{+-pi/2}，按 @code{atanhi[3] + 0x1p-120f} 计算。
+@item atan(NaN)
+返回安静 NaN。
+@end table
+
+对 @code{|x| < 2^-27}，结果是 @var{x} 本身并置位 inexact 标志，次正规实参置位 underflow。@file{tests/c/libc/math2/atan.c} 和 @file{tests/c/libc/w5_math2/w5m18_atan2.c} 中的测试检查精确特殊点和 1 ulp 容差的基本值。
+
+@node Two-Argument Arctangent Function atan2
+@subsection 双实参反正切函数 atan2
+
+@cindex atan2 函数
+@cindex 象限，atan2
+
+@code{atan2(@var{y}, @var{x})} 计算 @code{@var{y}/@var{x}} 的反正切，用两个实参的符号确定象限，返回 @code{[-pi, pi]} 中的值。它在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+@code{atan2} 的 @code{double} 核心是 @file{libc/src/math/trans/atan2.c}（FDLIBM）。它把 @var{y} 化为正，当 @var{x} 为负时从 @code{pi} 中减去结果把 @var{x} 化为正，并把最后的 @code{atan(|y/x|)} 委托给 @code{atan}。当 @code{x = 1} 恰好成立时直接返回 @code{atan(y)}。商对虚假的上溢和下溢有防护：当 @code{|y/x| > 2^64} 时，结果为 @code{+-pi/2} 而不形成商；当 @code{|y/x| < 2^-64} 且 @var{x} 为负时，修正项取为零。
+
+特殊值（按 @file{libc/src/math/trans/atan2.c} 中的实现）：
+
+@table @asis
+@item atan2(+-0, +x)，x != 0 且非 NaN
+返回 @code{+-0}。
+@item atan2(+-0, -x)，x != 0 且非 NaN
+返回 @code{+-pi}。
+@item atan2(+-y, +0) 与 atan2(+-y, -0)，y != 0
+返回 @code{+-pi/2}。
+@item atan2(+-y, +inf)，y 有限
+返回 @code{+-0}。
+@item atan2(+-y, -inf)，y 有限
+返回 @code{+-pi}。
+@item atan2(+-inf, +inf)
+返回 @code{+-pi/4}。
+@item atan2(+-inf, -inf)
+返回 @code{+-3pi/4}。
+@item atan2(+-inf, 有限 x)
+返回 @code{+-pi/2}。
+@item NaN 实参
+任一实参为 NaN 时结果为 NaN（按 @code{x+y} 计算）。
+@end table
+
+@node Pi-Scaled Sine and Cosine Functions sinpi and cospi
+@subsection 以 pi 为尺度的正弦与余弦函数 sinpi 和 cospi
+
+@cindex sinpi 函数
+@cindex cospi 函数
+@cindex C23 新增，三角函数
+
+@code{sinpi(@var{x})} 返回 @code{sin(pi*@var{x})}，@code{cospi(@var{x})} 返回 @code{cos(pi*@var{x})}，其计算方式使乘以 @code{pi} 的操作成为实参归约的一部分，而不是一个单独的舍入步骤。它们是 C23 新增函数，在 @file{include/math.h} 中为全部三种浮点类型声明，并在 @file{libc/src/math/trans/c23_trig.c} 中定义。
+
+实参按 @code{x = k + r} 归约，其中 @code{k = rint(x)}，而由 Sterbenz 引理，对 @code{|x| < 2^52} 有 @code{r = x - k} 精确成立，因此 @code{r} 落在 @code{[-0.5, 0.5]} 内。随后函数求值 @code{(-1)^k * sin(pi*r)} 与 @code{(-1)^k * cos(pi*r)}；当 @code{|r| > 0.25} 时，再借助恒等式 @code{sin(pi*r) = sign(r)*cos(pi*(r - sign(r)/2))} 与 @code{cos(pi*r) = sin(pi*(0.5 - |r|))} 把实参化入 musl 核心函数 @code{__sin} 和 @code{__cos} 所要求的 @code{[-pi/4, pi/4]}。由于归约是精确的，各特殊点都精确得出：
+
+@table @code
+@item sinpi(+-0)
+返回 @code{+-0}。
+@item sinpi(n)，n 为整数
+返回带符号的零：@var{n} 为偶数时返回 @code{+0}，@var{n} 为奇数时返回 @code{-0}（对 @code{+-0} 保留 @var{x} 的符号）。
+@item sinpi(+-0.5)
+精确返回 @code{+-1}。
+@item cospi(+-0)
+返回 @code{1}。
+@item cospi(+-0.5)
+精确返回 @code{0}。
+@item cospi(n)，n 为整数
+@var{n} 为偶数时返回 @code{1}，@var{n} 为奇数时返回 @code{-1}；当 @code{2^52 <= |x| < 2^53} 时，奇偶性从该数最低位读出，而当 @code{|x| >= 2^53} 时每个可表示的值都是偶整数，故结果为 @code{1}。
+@item sinpi(x)，|x| >= 2^52
+由于每个这样的值都是整数，返回带 @var{x} 符号的零。
+@end table
+
+无穷实参是定义域错误：函数经 @code{__math_invalid} 返回安静 NaN 并把 @code{errno} 置为 @code{EDOM}（@file{libc/src/math/trans/c23_trig.c}）。这与循环的 @code{sin} 和 @code{cos} 不同，后者返回 NaN 而不设置 @code{errno}。NaN 实参按原样传播。@file{tests/c/libc/math2/c23_sinpi.c} 与 @file{tests/c/libc/w5_math2/w5m17_pitrig.c} 中的测试检查精确特殊点、对称性、周期性以及对 @code{sinpi(1e12)} 这类大实参的精确归约。
+
+@node Pi-Scaled Tangent Function tanpi
+@subsection 以 pi 为尺度的正切函数 tanpi
+
+@cindex tanpi 函数
+
+@code{tanpi(@var{x})} 返回 @code{tan(pi*@var{x})}。它是 C23 新增函数，在 @file{include/math.h} 中声明，并在 @file{libc/src/math/trans/c23_trig.c} 中以与 @code{sinpi} 和 @code{cospi} 相同的精确归约 @code{x = k + r} 定义。
+
+@table @asis
+@item tanpi(+-0)
+返回 @code{+-0}。
+@item tanpi(n)，n 为整数
+返回 @code{+0}，对 @code{+-0} 保留 @var{x} 的符号；当 @code{|x| >= 2^52} 时每个值都是整数，结果为带 @var{x} 符号的零。
+@item tanpi(+-0.25)
+精确返回 @code{+-1}。
+@item tanpi(k + 0.5)，k 为整数
+极点：@var{k} 为偶数时返回 @code{+inf}，@var{k} 为奇数时返回 @code{-inf}，遵循 C23 附录 F 中无穷的符号取极点处 @code{cos(pi*x)} 之符号的规则。函数不设置 @code{errno}，也不显式引发任何异常标志。
+@item 其他实参
+当 @code{|r| <= 0.25} 时按 musl 核心函数 @code{__tan} 求值 @code{tan(pi*r)}，否则按 @code{-1/tan(pi*(r - 0.5))} 求值。
+@end table
+
+NaN 实参按原样传播；无穷实参是定义域错误，返回 NaN 并把 @code{errno} 置为 @code{EDOM}。
+
+@node Inverse Pi Functions asinpi acospi and atanpi
+@subsection 反 pi 函数 asinpi、acospi 和 atanpi
+
+@cindex asinpi 函数
+@cindex acospi 函数
+@cindex atanpi 函数
+
+@code{asinpi(@var{x})}、@code{acospi(@var{x})} 和 @code{atanpi(@var{x})} 分别返回 @code{asin(@var{x})/pi}、@code{acos(@var{x})/pi} 和 @code{atan(@var{x})/pi}。它们是 C23 新增函数，在 @file{include/math.h} 中声明，并在 @file{libc/src/math/trans/c23_trig.c} 中定义为把相应的反三角函数除以常量 @code{pi}（@code{0x1.921fb54442d18p+1}）的一次除法。
+
+其定义域即底层函数的定义域：@code{asinpi} 和 @code{acospi} 为 @code{[-1, 1]}，@code{atanpi} 为整个 @code{double} 范围。定义域之外的实参产生底层函数的 NaN 定义域错误，包括 @code{errno = EDOM} 和 @code{FE_INVALID}。特征值：
+
+@table @code
+@item asinpi(+-1)
+返回 @code{+-0.5}。
+@item acospi(1)
+返回 @code{0}；@code{acospi(-1)} 返回 @code{1}。
+@item acospi(0)
+返回 @code{0.5}。
+@item atanpi(+-inf)
+返回 @code{+-0.5}。
+@end table
+
+由于多了一次除法，结果的精度约为 1 到 2 ulp，而非精确到末位；@file{tests/c/libc/w5_math2/w5m19_invpi.c} 中的测试以 1 到 2 ulp 的容差检查上述特征值以及恒等式 @code{asinpi(x) + acospi(x) = 0.5}。
+
+@node Two-Argument Inverse Pi Function atan2pi
+@subsection 双参数反 pi 函数 atan2pi
+
+@cindex atan2pi 函数
+
+@code{atan2pi(@var{y}, @var{x})} 返回 @code{atan2(@var{y}, @var{x})/pi}，因此结果落在 @code{(-1, 1)} 内。它是 C23 新增函数，在 @file{include/math.h} 中声明，并在 @file{libc/src/math/trans/c23_trig.c} 中定义为把 @code{atan2(@var{y}, @var{x})} 除以 @code{pi} 的一次除法。
+
+象限与特殊值行为与 @code{atan2} 相同（@ref{Two-Argument Arctangent Function atan2}）；特征值为 @code{atan2pi(1, 1) = 0.25}、@code{atan2pi(1, -1) = 0.75}、@code{atan2pi(+-0, +x) = +-0} 以及 @code{atan2pi(+-inf, -inf) = +-0.75}。@file{tests/c/libc/w5_math2/w5m19_invpi.c} 中的测试以 1 到 2 ulp 的容差覆盖这些值。
+
+@node Hyperbolic Sine and Cosine Functions sinh and cosh
+@subsection 双曲正弦与双曲余弦函数 sinh 和 cosh
+
+@cindex sinh 函数
+@cindex cosh 函数
+@cindex 双曲函数
+
+@code{sinh(@var{x})} 返回 @var{x} 的双曲正弦，@code{cosh(@var{x})} 返回双曲余弦。两者都在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+@code{double} 核心函数定义于 @file{libc/src/math/trans/sinh.c} 和 @file{libc/src/math/trans/cosh.c}，即 musl 的实现。@code{sinh} 由 @code{expm1} 计算：当 @code{|x| < 1} 时按 @code{h*(2*t - t*t/(t+1))} 计算，其中 @code{t = expm1(|x|)}、@code{h = sign(x)/2}；当 @code{1 <= |x| < log(DBL_MAX)} 时按 @code{h*(t + t/(t+1))} 计算；对很小的 @code{|x| < 2^-26} 则直接返回 @var{x}（不精确与下溢标志由 @code{expm1} 自身引发）。@code{cosh} 的计算：当 @code{|x| < log(2)} 时按 @code{1 + t*t/(2*(1+t))} 计算，其中 @code{t = expm1(x)}；当 @code{|x| < log(DBL_MAX)} 时按 @code{0.5*(t + 1/t)} 计算，其中 @code{t = exp(x)}；当 @code{|x| < 2^-26} 时精确返回 @code{1} 并引发不精确标志。
+
+当 @code{|x| >= log(DBL_MAX)}（约 709.78）时两个函数都上溢；共享辅助函数 @code{__expo2}（@file{libc/src/math/trans/__expo2.c}）以 @code{k = 2043} 计算 @code{exp(x - k*ln2) * 2^(k-1)}，使上溢发生在最后一次乘法中，然后调用上溢辅助函数：结果为 @code{+inf}（对负实参的 @code{sinh} 则为 @code{-inf}），@code{errno} 置为 @code{ERANGE}，并引发 @code{FE_OVERFLOW}。
+
+特殊值：
+
+@table @code
+@item sinh(+-0)
+返回 @code{+-0}。
+@item cosh(+-0)
+返回 @code{1}。
+@item sinh(+-inf)
+返回 @code{+-inf}；@code{cosh(+inf)} 返回 @code{+inf}。
+@item sinh(NaN) 与 cosh(NaN)
+返回安静 NaN。
+@end table
+
+@file{tests/c/libc/math2/sinh.c}、@file{tests/c/libc/math2/cosh.c} 和 @file{tests/c/libc/w5_math2/w5m20_sinhcosh.c} 中的测试检查恒等式、精确的零与一、带 @code{errno = ERANGE} 的上溢到无穷，以及以 1 ulp 容差检查函数值。
+
+@node Hyperbolic Tangent Function tanh
+@subsection 双曲正切函数 tanh
+
+@cindex tanh 函数
+
+@code{tanh(@var{x})} 返回 @var{x} 的双曲正切，在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+@code{double} 核心函数是 @file{libc/src/math/trans/tanh.c} 中的 musl 实现。它在 @code{|x|} 上运算并在最后恢复符号，共有四个区间：当 @code{|x| > 20} 时结果为 @code{1 - 0/x}（即带不精确标志的 @code{+-1}，从而避免任何上溢）；当 @code{0.5493 < |x| <= 20}（即高于 @code{log(3)/2}）时为 @code{1 - 2/(expm1(2x) + 2)}；当 @code{0.2554 < |x| <= 0.5493}（高于 @code{log(5/3)/2}）时为 @code{expm1(2x)/(expm1(2x) + 2)}；对更小的实参则由 @code{expm1(-2x)} 按 @code{-t/(t+2)} 计算，这在零附近保持完整的相对精度。次正规实参经显式的 @code{FORCE_EVAL((float)x)} 引发下溢。
+
+特殊值：@code{tanh(+-0)} 返回 @code{+-0}；@code{tanh(+-inf)} 返回 @code{+-1}；@code{tanh(NaN)} 返回安静 NaN。不可能发生定义域或值域错误，因此 @code{errno} 从不改变。@file{tests/c/libc/math2/tanh.c} 与 @file{tests/c/libc/w5_math2/w5m21_tanh.c} 中的测试检查精确特殊点、奇性以及以 1 到 2 ulp 容差检查函数值。
+
+@node Inverse Hyperbolic Sine Function asinh
+@subsection 反双曲正弦函数 asinh
+
+@cindex asinh 函数
+
+@code{asinh(@var{x})} 返回 @code{ln(@var{x} + sqrt(@var{x}*@var{x} + 1))}，其计算方式在小实参和大实参下都保持精度。它在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+@code{double} 核心函数是 @file{libc/src/math/trans/asinh.c} 中的 musl 实现，按 @code{|x|} 的指数选取四个区间：当 @code{|x| >= 2^26}（包括无穷）时结果为 @code{log(x) + ln2}；当 @code{2 <= |x| < 2^26} 时为 @code{log(2x + 1/(sqrt(x*x+1) + x))}；当 @code{2^-26 <= |x| < 2} 时为 @code{log1p(x + x*x/(sqrt(x*x+1) + 1))}，它在 @code{[0.125, 0.5]} 上精确到约 1.6 ulp；当 @code{|x| < 2^-26} 时结果就是 @var{x} 本身，对非零实参引发不精确标志。
+
+特殊值：@code{asinh(+-0)} 返回 @code{+-0}；@code{asinh(+-inf)} 返回 @code{+-inf}；@code{asinh(NaN)} 返回安静 NaN。不可能发生定义域或值域错误。@file{tests/c/libc/math2/asinh.c} 与 @file{tests/c/libc/w5_math2/w5m22_asinh_acosh_atanh.c} 中的测试检查精确特殊点、奇性以及以 1 ulp 容差检查函数值。
+
+@node Inverse Hyperbolic Cosine Function acosh
+@subsection 反双曲余弦函数 acosh
+
+@cindex acosh 函数
+
+@code{acosh(@var{x})} 对 @code{x >= 1} 返回 @code{ln(@var{x} + sqrt(@var{x}*@var{x} - 1))}。它在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+@code{double} 核心函数是 @file{libc/src/math/trans/acosh.c} 中的 musl 实现。当 @code{1 <= x < 2} 时它使用 @code{log1p(x-1 + sqrt((x-1)*(x-1) + 2*(x-1)))}，在 @code{[1, 1.125]} 上精确到约 2 ulp；当 @code{2 <= x < 2^26} 时使用 @code{log(2x - 1/(x + sqrt(x*x-1)))}；当 @code{x >= 2^26} 时返回 @code{log(x) + ln2}，这避免了 @code{x*x - 1} 低位有效位的丢失。
+
+对 @code{x < 1} 结果为 NaN 且 @code{errno} 置为 @code{EDOM}：对负的 @var{x}，实现在指数测试中检测到符号位并直接调用无效值辅助函数 @code{__math_invalid}；对 @code{0 <= x < 1}，负量 @code{(x-1)*(x+1)} 的平方根 @code{i_sqrt}（@file{libc/src/math/trans/isqrt.h}）产生 NaN（经 @code{(x-x)/(x-x)} 在硬件中引发 @code{FE_INVALID}），@code{log1p} 随后把它经同一个无效值辅助函数路由。
+
+@file{tests/c/libc/math2/acosh.c} 与 @file{tests/c/libc/w5_math2/w5m22_asinh_acosh_atanh.c} 中的测试检查 NaN 结果与 @code{FE_INVALID} 标志。
+
+@node Inverse Hyperbolic Tangent Function atanh
+@subsection 反双曲正切函数 atanh
+
+@cindex atanh 函数
+
+@code{atanh(@var{x})} 对 @code{|x| < 1} 返回 @code{0.5 * ln((1 + @var{x})/(1 - @var{x}))}。它在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+@code{double} 核心函数是 @file{libc/src/math/trans/atanh.c} 中的 musl 实现。实参 @code{+-1} 是极点：@code{atanh(1)} 经极点辅助函数 @code{__math_divzero}（@file{libc/src/math/trans/matherr.c}）返回 @code{+inf}，@code{atanh(-1)} 返回 @code{-inf}，因此 @code{errno} 置为 @code{ERANGE} 并引发 @code{FE_DIVBYZERO}。当 @code{|x| < 0.5} 时结果为 @code{0.5*log1p(2x + 2x^2/(1-x))}，精确到约 1.7 ulp；当 @code{0.5 <= |x| < 1} 时为 @code{0.5*log1p(2x/(1-x))}，这避免了 @code{2x} 的上溢；当 @code{|x| < 2^-32} 时结果就是 @var{x} 本身，次正规实参经显式的 @code{FORCE_EVAL((float)x)} 引发下溢。
+
+特殊值：@code{atanh(+-0)} 返回 @code{+-0}；@code{atanh(NaN)} 返回安静 NaN。当 @code{|x| > 1} 时 @code{log1p} 的实参小于 @code{-1}，因此 NaN 来自 @code{log1p}（@file{libc/src/math/trans/log1p.c}）的定义域错误路径，且 @code{errno} 被置为 @code{EDOM}。@file{tests/c/libc/w5_math2/w5m22_asinh_acosh_atanh.c} 中的测试检查极点处的 @code{ERANGE} 与 @code{FE_DIVBYZERO} 行为。
+
+@node Error Function erf
+@subsection 误差函数 erf
+
+@cindex erf 函数
+@cindex 误差函数
+
+@code{erf(@var{x})} 返回误差函数 @code{2/sqrt(pi) * integral from 0 to @var{x} of exp(-t^2) dt}。它在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+@code{double} 核心函数定义于 @file{libc/src/math/trans/erf.c}，是 FDLIBM 算法（Sun Microsystems，经 FreeBSD 与 musl）。它在 @code{|x|} 上运算并恢复符号，因为 @code{erf} 是奇函数。共使用四个区间：
+
+@table @asis
+@item |x| < 0.84375
+@code{erf(x) = x + x*R(x^2)}，其中 @code{R} 是一个 8 次除 10 次的有理逼近，其 remez 误差低于 @code{2^-57.9}。当 @code{|x| < 2^-28} 时结果为 @code{0.125*(8x + efx8*x)}，这避免了下溢。
+@item |x| 在 0.84375 与 1.25 之间
+围绕 @code{s = |x| - 1} 对 @code{erf(1+s) - c} 的有理逼近，其中 @code{c = 0.84506291151} 舍入到单精度（常量 @code{erx}）。
+@item |x| 在 1.25 与 6 之间
+@code{erf(x) = 1 - erfc(x)}，其中 @code{erfc} 由下文的渐近形式计算。
+@item |x| >= 6
+@code{erf(x) = +-(1 - 2^-1022)}，并引发不精确标志。
+@end table
+
+特殊值：@code{erf(+-0)} 返回 @code{+-0}；@code{erf(+inf)} 返回 @code{1}；@code{erf(-inf)} 返回 @code{-1}；@code{erf(NaN)} 返回安静 NaN。不可能发生定义域或值域错误。@file{tests/c/libc/math2/erf.c} 与 @file{tests/c/libc/w5_math2/w5m23_erf.c} 中的测试检查精确特殊点以及以 2 ulp 容差检查函数值。
+
+@node Complementary Error Function erfc
+@subsection 补误差函数 erfc
+
+@cindex erfc 函数
+@cindex 补误差函数
+
+@code{erfc(@var{x})} 返回 @code{1 - erf(@var{x})}，其计算方式在大 @var{x} 下保持精度，因为直接相减会发生抵消。它在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+@code{double} 核心函数与 @code{erf} 共享 @file{libc/src/math/trans/erf.c}。当 @code{|x| < 0.84375} 时它使用同一个有理逼近，对 @code{x < 0.25} 排列为 @code{1 - (x + x*R)}，对 @code{0.25 <= x < 0.84375} 排列为 @code{0.5 - ((x - 0.5) + x*R)} 以避免抵消；当 @code{|x| < 2^-56} 时结果精确为 @code{1 - x}。当 @code{0.84375 <= |x| < 28} 时，值为指数形式 @code{exp(-z*z - 0.5625) * exp((z-x)*(z+x) + R/S) / x}，其中 @code{z} 是低字向零舍入后的实参，@code{R/S} 是 @code{1/x^2} 的有理函数（两对系数：@code{|x| < 1/0.35} 时用 @code{ra/sa}，其上用 @code{rb/sb}）；对负实参，结果为 @code{2 - erfc(-x)}。当 @code{x >= 28} 时结果下溢为 @code{2^-1022 * 2^-1022}（引发 @code{FE_UNDERFLOW}），当 @code{x <= -28} 时结果为 @code{2 - 2^-1022}。
+
+特殊值：@code{erfc(0)} 返回 @code{1}；@code{erfc(+inf)} 返回 @code{0}；@code{erfc(-inf)} 返回 @code{2}；@code{erfc(NaN)} 返回 NaN。不会发生定义域或值域错误。@file{tests/c/libc/math2/erfc.c} 与 @file{tests/c/libc/w5_math2/w5m23_erf.c} 中的测试检查精确特殊点以及以 2 到 4 ulp 容差检查函数值。
+
+@node Gamma Function tgamma
+@subsection Gamma 函数 tgamma
+
+@cindex tgamma 函数
+@cindex gamma 函数
+
+@code{tgamma(@var{x})} 返回 @var{x} 的 Gamma 函数，即 @code{Gamma(@var{x}) = integral from 0 to infinity of t^(@var{x}-1) exp(-t) dt}，对正整数 @var{x} 它等于 @code{(@var{x}-1)!}。它在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+@code{double} 核心函数定义于 @file{libc/src/math/trans/tgamma.c}，采用 Lanczos 逼近（Cornelius Lanczos，1964 年；常量遵循 Boost 与 Python）：
+
+@smallexample
+Gamma(x) = (x + g - 0.5)^(x - 0.5) * S(x) / exp(x + g - 0.5)
+@end smallexample
+
+@noindent
+其中 @code{g = 6.02468004077672958374}，@code{S(x)} 是一个 12 项的有理函数（源码中 @code{N = 12}），以求值形式避免大 @code{x} 下的上溢；实参 @code{x + g - 0.5} 的误差在修正项 @code{dy} 中跟踪。不超过 23 的正整数直接从阶乘表中精确返回。对负的非整数实参应用反射公式 @code{Gamma(x) = -pi/(x * sin(pi*x) * Gamma(-x))}，其中 @code{sin(pi*x)} 由建立在 @code{__sin} 与 @code{__cos} 核心之上的内部辅助函数 @code{i_sinpi} 求值。
+
+特殊值与错误处理：
+
+@table @code
+@item tgamma(+-0)
+极点：经极点辅助函数对 @code{+0} 返回 @code{+inf}、对 @code{-0} 返回 @code{-inf}，因此 @code{errno} 置为 @code{ERANGE} 并引发 @code{FE_DIVBYZERO}。
+@item x 为负整数
+定义域错误：返回安静 NaN，@code{errno} 置为 @code{EDOM} 并引发 @code{FE_INVALID}。
+@item tgamma(+inf)
+返回 @code{+inf}。@code{tgamma(-inf)} 是定义域错误，返回 NaN 并把 @code{errno} 置为 @code{EDOM}。
+@item tgamma(NaN)
+返回安静 NaN。
+@item |x| < 2^-54
+结果为 @code{1/x}；当其上溢时，上溢辅助函数返回带符号的无穷并把 @code{errno} 置为 @code{ERANGE}。
+@item x >= 184
+上溢：结果经上溢辅助函数为 @code{+inf}，因此 @code{errno} 置为 @code{ERANGE} 并引发 @code{FE_OVERFLOW}。
+@item x <= -184
+下溢：结果为 @code{+-0}（符号取决于最近整数的奇偶性），并经显式的 @code{FORCE_EVAL((float)(0x1p-126/x))} 引发下溢标志；@code{errno} 置为 @code{ERANGE}。
+@end table
+
+@file{tests/c/libc/math2/tgamma.c}、@file{tests/c/libc/w5_math2/w5m24_tgamma.c} 与 @file{tests/c/libc/math2/float_gamma.c} 中的测试检查阶乘值、@code{Gamma(0.5) = sqrt(pi)}、带 @code{errno} 检查的极点与定义域错误，以及上溢/下溢行为。
+
+@node Logarithm of the Gamma Function lgamma
+@subsection Gamma 函数的对数 lgamma
+
+@cindex lgamma 函数
+@cindex signgam
+
+@code{lgamma(@var{x})} 返回 Gamma 函数绝对值的自然对数，即 @code{ln(|Gamma(@var{x})|)}。它在 @file{include/math.h} 中以 @code{lgamma}、@code{lgammaf} 和 @code{lgammal} 为全部三种浮点类型声明。
+
+实现是 @file{libc/src/math/trans/lgamma_r.c} 中一个薄封装，其下是可重入核心函数 @code{__lgamma_r(@var{x}, int *@var{signgamp})}，它把 @code{Gamma(@var{x})} 的符号写入调用者的变量。传统 BSD 接口的全局变量 @emph{signgam} @emph{未} 提供：@file{include/math.h} 不声明它，也没有任何目标文件定义它，因此程序无法通过 @code{lgamma} 观察 @code{Gamma(@var{x})} 的符号。可重入的 @code{lgamma_r} 函数同样未在 @file{include/math.h} 中声明；@code{__lgamma_r} 是库内部的。
+
+核心函数（@file{libc/src/math/trans/lgamma_r.c}，FDLIBM 的 @code{e_lgamma_r.c}，经 FreeBSD 与 musl）的工作方式如下。当 @code{0 < x < 8} 时，递推式 @code{lgamma(1+s) = log(s) + lgamma(s)} 把实参化入 @code{[1.23, 1.73]} 或 @code{[2, 3]}，在其中使用围绕最小值点 @code{ymin = 1.4616321449683623} 与围绕 2 的有理逼近；当 @code{8 <= x < 2^58} 时使用 Stirling 逼近 @code{(x-0.5)*(log(x)-1) + w0 + poly(1/x)}；当 @code{x >= 2^58} 时只用首项 @code{x*(log(x)-1)}。对负的非整数实参应用反射公式 @code{lgamma(x) = log(pi/(|sin(pi*x)|*|x|)) - lgamma(-x)}，其中 @code{sin(pi*x)} 来自内部辅助函数 @code{sin_pi}；修正项 @code{nadj} 使结果成为绝对值的对数。
+
+特殊值与错误处理：
+
+@table @code
+@item lgamma(+-0)
+极点：返回 @code{+inf}。该值来自 @code{-log(+-0)}，因此 @code{log} 的极点辅助函数把 @code{errno} 置为 @code{ERANGE} 并引发 @code{FE_DIVBYZERO}。
+@item lgamma(负整数)
+极点：经极点辅助函数返回 @code{+inf}，因此 @code{errno} 置为 @code{ERANGE} 并引发 @code{FE_DIVBYZERO}，与 @code{+-0} 处完全一样。
+@item lgamma(1) 与 lgamma(2)
+返回 @code{+0}。
+@item lgamma(+inf)
+返回 @code{+inf}；@code{lgamma(-inf)} 也返回 @code{+inf}（按 @code{x*x} 计算）。
+@item lgamma(NaN)
+返回安静 NaN。
+@end table
+
+@file{tests/c/libc/math2/lgamma.c} 与 @file{tests/c/libc/w5_math2/w5m25_lgamma.c} 中的测试检查 1 和 2 处的精确零、带 @code{errno} 检查的极点、恒等式 @code{lgamma(x) = log(fabs(tgamma(x)))} 以及以 2 到 4 ulp 容差检查函数值。

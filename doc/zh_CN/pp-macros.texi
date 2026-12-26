@@ -1,0 +1,369 @@
+@c doc/pp-macros.texi -- DOC-PP-MACROS
+@node Macro Expansion
+@section 宏展开
+
+@cindex 宏展开
+@cindex 宏
+@dfn{宏}是一个标识符连同一份预处理记号的替换列表。宏用 @code{#define}
+定义、用 @code{#undef} 删除；在指令阶段之后，已定义宏名字的每一处剩余
+出现都会被替换为它的展开。@command{c23cc} 的展开引擎实现于
+@file{C23/PP/Macro.lean}；指令处理和初始宏表位于
+@file{C23/PP/Directive.lean}。
+
+宏有两类。@dfn{类对象宏}定义时不带形参列表，其名字出现的每一处都会
+展开。@dfn{类函数宏}带有形参列表，仅当其名字后跟一个左括号时才展开。
+本节描述定义、调用、@code{#} 与 @code{##} 运算符、可变参数宏以及重新
+扫描规则；编译器在读取任何源文件之前定义的宏列于
+@ref{Predefined Macros}。
+
+@menu
+* Defining and Undefining Macros::
+* Object-like and Function-like Macros::
+* The Stringize Operator::
+* Token Pasting::
+* Variadic Macros and VA OPT::
+* Rescanning and Hiding::
+* Builtins in Macro Bodies::
+@end menu
+
+@node Defining and Undefining Macros
+@subsection 定义与取消定义宏
+
+@cindex 定义宏
+@cindex 取消定义宏
+@cindex 重定义宏
+@cindex @code{#define}
+@cindex @code{#undef}
+定义的形式为 @samp{#define @var{name} @var{replacement-list}}（类对象）
+或 @samp{#define @var{name}(@var{parameters}) @var{replacement-list}}
+（类函数）。类函数定义的宏名字与左括号之间不得出现空白；那里的一个
+空格会把定义变成一个体以括号开头的类对象宏。
+
+@example
+#define BUFFER_SIZE 1024
+#define ADD(a, b) a + b
+#define EMPTY
+#define WRAP(x) [x]
+@end example
+
+宏只能被重定义为与当前定义完全相同的定义：形参名和替换列表必须逐记号
+一致。任何其他重定义都是错误（@file{C23/PP/Directive.lean} 在新定义
+所在行报告诊断）：
+
+@example
+e.c:2:1: error: 'V' macro redefined
+@end example
+
+@code{#undef @var{name}} 删除定义；取消定义一个当前未定义的名字是
+允许的，并且不做任何事。
+
+有一小部分名字不能作为 @code{#define} 或 @code{#undef} 的对象：运算符
+名字 @code{defined} 和标准预定义宏 @code{__LINE__}、@code{__FILE__}、@code{__DATE__}、@code{__TIME__}、@code{__STDC__}、@code{__STDC_VERSION__}、@code{__STDC_HOSTED__}、@code{__STDC_UTF_16__}、@code{__STDC_UTF_32__}、@code{__STDC_EMBED_NOT_FOUND__}、@code{__STDC_EMBED_FOUND__} 和 @code{__STDC_EMBED_EMPTY__}
+（@file{C23/PP/Directive.lean}，@code{protectedMacroNames}）。诊断是
+@samp{'defined' cannot be used as a macro name}、@samp{'__STDC__' cannot be used as a macro name} 和 @samp{'__FILE__' cannot be undefined}。@ref{Predefined Macros} 的目标宏（例如 @code{__x86_64__} 或
+@code{__SIZEOF_*__} 家族）不受保护，可以在源代码中重定义或取消定义，
+并且所有名字都可以用 @option{-D} 和 @option{-U} 从命令行设置或删除；
+见 @ref{Preprocessor
+Options}。
+
+@node Object-like and Function-like Macros
+@subsection 类对象宏与类函数宏
+
+@cindex 类对象宏
+@cindex 类函数宏
+@cindex 宏实参
+类对象宏在其名字作为标识符出现的每一处都展开，即使同名类函数宏不会被
+调用的位置也是如此。类函数宏仅当名字之后的下一个记号是左括号时才
+展开；空白和换行可以分隔两者，调用也可以跨越多行：
+
+@example
+#define ADD(a, b) a + b
+ADD(1, 2)      @r{展开为} 1 + 2
+ADD            @r{保持为} ADD
+ADD
+(1, 2)         @r{展开为} 1 + 2
+@end example
+
+实参由逗号分隔。每个实参是一段可以为空的预处理记号序列；实参内部的
+括号必须配平，括号内的逗号不分割实参。括号之间没有任何记号的调用提供
+一个空实参：
+
+@example
+#define PAIR(a, b) a | b
+PAIR(,)        @r{两个空实参}
+#define WRAP(x) [x]
+WRAP()         @r{展开为} [ ]
+@end example
+
+@noindent
+由于空调用仍提供@emph{一个}实参，形参多于一个的宏不能用空括号调用：
+@code{PAIR()} 被拒绝并报 @samp{macro "PAIR" passed 1 argument(s)
+but takes 2}。
+
+如果实参个数与形参个数不一致，调用被拒绝：
+
+@example
+macro "F" passed 1 argument(s) but takes 2
+macro "F" passed 1 argument(s) but takes 2 or more   @r{（可变参数）}
+unterminated argument list in macro invocation
+@end example
+
+替换之前，每个实参都被完全宏展开，但作为 @code{#} 或 @code{##}
+操作数的实参不经预展开直接使用（@pxref{The Stringize Operator}、
+@pxref{Token Pasting}）。展开后的实参替换形参，得到的替换列表随后与
+输入的其余部分一起被重新扫描（@pxref{Rescanning and Hiding}）。
+
+@node The Stringize Operator
+@subsection 字符串化运算符
+
+@cindex 字符串化运算符
+@cindex @code{#} 运算符
+在类函数宏的替换列表中，@code{#} 后跟一个形参名会把该形参替换为一个
+字符串字面量，其内容是@emph{未展开}实参的拼写。前导和末尾空白被去掉，
+内部每一段连续空白被替换为单个空格。实参中字符串与字符字面量内的
+反斜杠和双引号用反斜杠转义。空实参字符串化为 @samp{""}：
+
+@example
+#define S(x) # x
+S(x)           @r{展开为} "x"
+S(  x   y  )   @r{展开为} "x y"
+S("a\b")       @r{展开为} "\"a\\b\""
+S()            @r{展开为} ""
+@end example
+
+替换列表中后跟的不是形参的 @code{#} 是一个错误
+（@samp{'#' is not followed by a macro parameter}）。@code{#} 也可以
+写成二合字符 @code{%:}。
+
+@node Token Pasting
+@subsection 记号粘贴
+
+@cindex 记号粘贴
+@cindex 占位记号
+@cindex @code{##} 运算符
+@code{##} 运算符把两侧的记号粘贴为一个记号。它的操作数是原始的
+（未经预展开的）实参；空操作数变成一个@dfn{占位记号}，粘贴完成后
+消失，因此一侧为空的粘贴原样给出另一侧。粘贴从左到右进行，结果必须
+能重新词法分析为单个合法的预处理记号：
+
+@example
+#define CAT(a, b) a ## b
+CAT(1, 2)      @r{展开为} 12
+CAT(x, )       @r{展开为} x
+CAT(, y)       @r{展开为} y
+CAT(, )        @r{展开为空}
+CAT(1, +)      @r{error: pasting "1" and "+" does not give a valid
+                  preprocessing token}
+@end example
+
+@code{##} 不得出现在替换列表的开头或结尾
+（@samp{'##' cannot appear at either end of a macro expansion}）。
+粘贴也适用于类对象宏，其粘贴在替换之前进行。粘贴得到的
+记号参与重新扫描，因此可以命名另一个宏：
+
+@example
+#define CAT(a, b) a ## b
+#define ab Q
+CAT(a, b)      @r{展开为} Q
+@end example
+
+@node Variadic Macros and VA OPT
+@subsection 可变参数宏与 VA_OPT
+
+@cindex 可变参数宏
+@cindex @code{__VA_ARGS__}
+@cindex @code{__VA_OPT__}
+最后一个形参为 @code{...} 的宏是@dfn{可变参数宏}。调用的可变实参
+（包括逗号）在替换列表中以 @code{__VA_ARGS__} 提供；对
+@code{__VA_ARGS__} 字符串化时保留逗号，逗号与记号之间用单个空格
+分隔：
+
+@example
+#define SUM(...) sum(__VA_ARGS__)
+SUM(1, 2, 3)   @r{展开为} sum(1, 2, 3)
+#define STRV(...) # __VA_ARGS__
+STRV(1, 2, 3)  @r{展开为} "1, 2, 3"
+@end example
+
+@code{__VA_OPT__(@var{content})} 在可变实参非空时展开为
+@var{content}，否则展开为空。其内容按当前宏的替换列表展开，因此形参
+和嵌套的 @code{__VA_OPT__} 在其中都有效。惯用法是省略空可变实参之前
+的逗号：
+
+@example
+#define LOG(fmt, ...) printf(fmt __VA_OPT__(,) __VA_ARGS__)
+LOG("x")            @r{展开为} printf("x")
+LOG("x %d", 1)      @r{展开为} printf("x", 1)
+@end example
+
+在非可变宏中，@code{__VA_OPT__} 展开为空，@code{__VA_ARGS__} 保持为
+普通标识符；C23 要求此时给出诊断，但本预处理器不发出。
+
+可变参数宏可以以少于具名形参的实参个数调用，仅当缺少的恰好是可变
+部分；@code{#define F(a, ...) a} 以 @code{F(1)} 调用时提供空的
+@code{__VA_ARGS__}。
+
+@node Rescanning and Hiding
+@subsection 重新扫描与隐藏集
+
+@cindex 重新扫描
+@cindex 隐藏集
+@cindex 递归宏
+替换之后，替换列表与输入的其余部分一起被重新扫描，其中出现的宏名字
+再次展开。为防止递归循环，展开器给每个来自宏的记号打上该宏的名字
+标记（@dfn{隐藏集}，Prosser 算法）。已对某个宏隐藏的名字不再被该宏
+展开，而是保留为标识符：
+
+@example
+#define S S
+S             @r{展开为} S
+#define A B
+#define B A
+A             @r{展开为} A
+#define f(x) x f
+f(1)          @r{展开为} 1 f
+@end example
+
+隐藏集随记号传播，因此经由另一个宏调用的自引用宏仍在一轮之后停止：
+@code{#define g f} 配合 @code{#define f(x) x f} 把 @code{g(1)(2)}
+变成 @code{1 f(2)}。
+
+@node Builtins in Macro Bodies
+@subsection 宏体中的内建宏
+
+@cindex @code{__LINE__}
+@cindex @code{__FILE__}
+动态内建宏在宏的替换列表被展开时替换，而不是在宏定义时替换，并且
+它们总是取宏@emph{调用}的位置（C23 6.10.10.1），而不是 @code{#define}
+的位置 --- 因此 @code{#define HERE __LINE__} 报告每次使用的行号，
+而像 @code{assert} 这样的类函数宏报告调用者的文件和行。类函数调用的
+展开点是调用本身；标准没有规定跨越多行的调用报告哪一行，本实现遵循
+gcc 取宏名字所在行（clang 取右括号所在行）。@code{#line} 指令调整
+@code{__LINE__} 和 @code{__FILE__} 的每一次使用，无论是直接使用还是
+来自宏替换列表内部：调用的假定行和文件在展开之前记录在每个记号的
+位置中，因此在展开中任何地方出现的内建宏都报告假定位置（C23 6.10.6）。
+
+@node Predefined Macros
+@section 预定义宏
+
+@cindex 预定义宏
+编译器在读取任何源文件之前预定义以下宏
+（@file{C23/PP/Types.lean}，@code{predefinedMacrosFor}）。
+
+所有值都是记号拼写。第一个表列出每次编译都会定义的宏，第二个表列出
+依赖命令行选项的宏。
+
+@multitable @columnfractions 0.38 0.10 0.52
+@headitem Macro @tab Value @tab Meaning
+@item @code{__STDC__} @tab 1 @r{hosted conforming implementation}
+@item @code{__STDC_VERSION__} @tab @code{202311L} @r{C23; @code{201710L} with @option{-std=c17} or @option{-std=gnu17}, @code{201112L} with @option{-std=c11} or @option{-std=gnu11}}
+@item @code{__STDC_HOSTED__} @tab 1 @r{hosted environment}
+@item @code{__STDC_UTF_16__} @tab 1 @r{UTF-16 @code{char16_t}}
+@item @code{__STDC_UTF_32__} @tab 1 @r{UTF-32 @code{char32_t}}
+@item @code{__STDC_LIB_EXT1__} @tab @code{201112L} @r{Annex K bounds-checking interfaces provided}
+@item @code{__STDC_EMBED_NOT_FOUND__} @tab 0 @r{@code{#embed} status}
+@item @code{__STDC_EMBED_FOUND__} @tab 1 @r{@code{#embed} status}
+@item @code{__STDC_EMBED_EMPTY__} @tab 2 @r{@code{#embed} status}
+@item @code{__x86_64__} @tab 1 @r{x86-64 target}
+@item @code{__x86_64} @tab 1 @r{x86-64 target}
+@item @code{__linux__} @tab 1 @r{Linux target}
+@item @code{__linux} @tab 1 @r{Linux target}
+@item @code{__unix__} @tab 1 @r{Unix target}
+@item @code{__CHAR_BIT__} @tab 8 @r{bits in @code{char}}
+@item @code{__SIZEOF_INT__} @tab 4
+@item @code{__SIZEOF_LONG__} @tab 8
+@item @code{__SIZEOF_LONG_LONG__} @tab 8
+@item @code{__SIZEOF_SHORT__} @tab 2
+@item @code{__SIZEOF_POINTER__} @tab 8
+@item @code{__SIZEOF_FLOAT__} @tab 4
+@item @code{__SIZEOF_DOUBLE__} @tab 8
+@item @code{__SIZEOF_LONG_DOUBLE__} @tab 16
+@item @code{__SIZEOF_SIZE_T__} @tab 8
+@item @code{__SIZEOF_WCHAR_T__} @tab 4
+@item @code{__SIZEOF_PTRDIFF_T__} @tab 8
+@item @code{__ORDER_LITTLE_ENDIAN__} @tab 1234
+@item @code{__BYTE_ORDER__} @tab 1234 @r{little-endian}
+@item @code{__LP64__} @tab 1 @r{64-bit ABI}
+@item @code{_LP64} @tab 1 @r{64-bit ABI}
+@item @code{__ELF__} @tab 1 @r{ELF object format}
+@item @code{__ATOMIC_RELAXED} @tab 0 @r{memory orders of the @code{__atomic} builtins}
+@item @code{__ATOMIC_CONSUME} @tab 1
+@item @code{__ATOMIC_ACQUIRE} @tab 2
+@item @code{__ATOMIC_RELEASE} @tab 3
+@item @code{__ATOMIC_ACQ_REL} @tab 4
+@item @code{__ATOMIC_SEQ_CST} @tab 5
+@item @code{__DEC32_MANT_DIG__} @tab 7 @r{precision of @code{_Decimal32}}
+@item @code{__DEC64_MANT_DIG__} @tab 16 @r{precision of @code{_Decimal64}}
+@item @code{__DEC128_MANT_DIG__} @tab 34 @r{precision of @code{_Decimal128}}
+@item @code{__DEC32_MIN_EXP__} @tab @code{(-94)} @r{exponent range of @code{_Decimal32}}
+@item @code{__DEC32_MAX_EXP__} @tab 97
+@item @code{__DEC64_MIN_EXP__} @tab @code{(-382)} @r{exponent range of @code{_Decimal64}}
+@item @code{__DEC64_MAX_EXP__} @tab 385
+@item @code{__DEC128_MIN_EXP__} @tab @code{(-6142)} @r{exponent range of @code{_Decimal128}}
+@item @code{__DEC128_MAX_EXP__} @tab 6145
+@item @code{__DEC32_MIN__} @tab @code{1E-95DF} @r{smallest positive normal @code{_Decimal32}}
+@item @code{__DEC32_MAX__} @tab @code{9.999999E96DF} @r{largest finite @code{_Decimal32}}
+@item @code{__DEC32_EPSILON__} @tab @code{1E-6DF} @r{difference between 1 and the least representable value > 1}
+@item @code{__DEC32_SUBNORMAL_MIN__} @tab @code{0.000001E-95DF} @r{smallest positive subnormal @code{_Decimal32}}
+@item @code{__DEC64_MIN__} @tab @code{1E-383DD} @r{smallest positive finite @code{_Decimal64}}
+@item @code{__DEC64_MAX__} @tab @code{9.999999999999999E384DD} @r{largest finite @code{_Decimal64}}
+@item @code{__DEC64_EPSILON__} @tab @code{1E-15DD} @r{difference between 1 and the least representable value > 1}
+@item @code{__DEC64_SUBNORMAL_MIN__} @tab @code{0.000000000000001E-383DD} @r{smallest positive subnormal @code{_Decimal64}}
+@item @code{__DEC128_MIN__} @tab @code{1E-6143DL} @r{smallest positive normal @code{_Decimal128}}
+@item @code{__DEC128_MAX__} @tab @code{9.999999999999999999999999999999999E6144DL} @r{largest finite @code{_Decimal128}}
+@item @code{__DEC128_EPSILON__} @tab @code{1E-33DL} @r{difference between 1 and the least representable value > 1}
+@item @code{__DEC128_SUBNORMAL_MIN__} @tab @code{0.000000000000000000000000000000001E-6143DL} @r{smallest positive subnormal @code{_Decimal128}}
+@item @code{__DEC_EVAL_METHOD__} @tab 0 @r{decimal evaluation method (indeterminate)}
+@item @code{__DECIMAL_BID_FORMAT__} @tab 1 @r{decimal types use the binary-integer-decimal (BID) encoding}
+@item @code{__STDC_IEC_60559_DFP__} @tab @code{202311L} @r{C23 decimal floating-point support; not defined outside C23 mode}
+@item @code{__c23cc__} @tab 1 @r{compiler identification}
+@end multitable
+
+@multitable @columnfractions 0.38 0.10 0.52
+@headitem Macro @tab Value @tab Defined when
+@item @code{__STRICT_ANSI__} @tab 1 @r{an ISO spelling @option{-std=c11}, @option{-std=c17} or @option{-std=c23} (or an alias) is given}
+@item @code{__OPTIMIZE__} @tab 1 @r{@option{-O1} or higher}
+@item @code{__NO_INLINE__} @tab 1 @r{@option{-O0} (the default)}
+@end multitable
+
+@cindex 动态预定义宏
+@cindex @code{__FILE__}
+@cindex @code{__LINE__}
+@cindex @code{__DATE__}
+@cindex @code{__TIME__}
+四个宏是动态的：它们在每次使用时求值，而不是固定的表项
+（@file{C23/PP/Macro.lean}）。
+
+@table @code
+@item __FILE__
+一个字符串字面量，内容是当前输入文件的拼写，即它在命令行或
+@code{#include} 中被指定的名字，或最后一个 @code{#line} 指令设置的
+名字。
+@item __LINE__
+一个十进制常量，当前假定输入行（从 1 开始）：物理行加上最后一个
+@code{#line} 指令的偏移。
+@item __DATE__
+固定的字符串字面量 @code{"Jan  1 2025"}；编译器不读取墙上时钟日期，
+因此翻译日期不可得，提供这个实现定义的有效日期（C23 6.10.10.2 正是
+如此允许）。
+@item __TIME__
+固定的字符串字面量 @code{"00:00:00"}（C23 6.10.10.2，同一规则）。
+@end table
+
+@cindex 未定义的宏
+以下常见宏被有意@emph{不}预定义；每一个都经过检查，确认能原样通过
+预处理器而不被展开：
+@code{__GNUC__}、@code{__GNUC_MINOR__}、@code{__clang__}、@code{__VERSION__}、@code{__INT_MAX__}、@code{__LONG_MAX__}、@code{__SIZE_TYPE__}、@code{__PTRDIFF_TYPE__}、@code{__STDC_ISO_10646__}、@code{__BIGGEST_ALIGNMENT__}、@code{__OPTIMIZE__}、@code{__CHAR_UNSIGNED__}、@code{__FLT_EVAL_METHOD__}、@code{__amd64__}、@code{__amd64}、@code{__ORDER_BIG_ENDIAN__}、@code{__ORDER_PDP_ENDIAN__}、@code{__SIZEOF_WINT_T__}、@code{__SIZEOF_INT128__}、@code{__STDC_NO_DYNAMIC_INIT__}、@code{__STDC_EMBED__}、@code{__STDC_NO_VLA__}、@code{__STDC_11__}、@code{__unix} 和 @code{__FLOAT_WORD_ORDER__}。诸如 @code{__STDC_VERSION_COMPLEX_H__}
+之类的特性测试宏由程序包含的库头文件提供，而不是由编译器定义；见
+@ref{C Library}。
+
+命令行定义与宏表按如下方式交互
+（@file{C23/Driver/Options.lean}；完整选项参考见 @ref{Preprocessor
+Options}）。@option{-D@var{name}[=@var{value}]} 在编译之前定义一个宏，
+默认值为 @code{1}；只接受紧随的拼写。值像源文本一样被词法分析，因此
+@option{-DY=2+3} 定义 @code{Y} 为记号 @code{2 + 3}。@option{-D}
+甚至可以设置或覆盖 @ref{Defining and Undefining Macros} 中受保护的名字，
+@option{-U@var{name}} 从宏表中删除一个预定义宏。对于
+@code{__FILE__} 这样的动态内建宏，@option{-U} 把该内建从宏表中删除，
+于是它在任何地方都不再展开：宏体内的使用、文本行上的直接使用以及
+@code{#if defined(__FILE__)} 都报告它未定义。

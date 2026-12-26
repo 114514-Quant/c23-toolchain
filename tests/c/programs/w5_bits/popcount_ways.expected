@@ -1,0 +1,18 @@
+pop[0]=0 k=0 s=0 t=0 r=0
+pop[1]=1 k=1 s=1 t=1 r=1
+pop[2]=8 k=8 s=8 t=8 r=8
+pop[3]=32 k=32 s=32 t=32 r=32
+pop[4]=2 k=2 s=2 t=2 r=2
+pop[5]=46 k=46 s=46 t=46 r=46
+pop[6]=32 k=32 s=32 t=32 r=32
+pop[7]=64 k=64 s=64 t=64 r=64
+sweep bad=0
+parity bad=0
+rev bad=0 rev(1)=80000000 rev(0x12345678)=1e6a2c48
+ctz bad=0 ctz(0x40000)=18 ctz(0)=32
+np2(0)=1
+np2(1)=1
+np2(2)=2
+np2(3)=4
+np2(5)=8
+np2(300)=512

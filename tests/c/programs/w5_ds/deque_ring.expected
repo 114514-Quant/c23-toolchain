@@ -1,0 +1,20 @@
+i= 0 v=3 size=1 cap=4
+i= 1 v=1 size=2 cap=4
+i= 2 v=4 size=3 cap=4
+i= 3 v=1 size=4 cap=4
+i= 4 v=5 size=5 cap=8
+i= 5 v=9 size=6 cap=8
+i= 6 v=2 size=7 cap=8
+i= 7 v=6 size=8 cap=8
+i= 8 v=5 size=9 cap=16
+i= 9 v=3 size=10 cap=16
+i=10 v=5 size=11 cap=16
+i=11 v=8 size=12 cap=16
+i=12 v=9 size=13 cap=16
+i=13 v=7 size=14 cap=16
+front=8 back=7
+mid: 8 6 2 4 3 1 1 5 9 5 3 5 9 7
+removed: 8 7 6 9 2 5
+left: 4 3 1 1 5 9 5 3
+winmax: 4 5 9 9 9 9 6 6 8 9 9
+naive : 4 5 9 9 9 9 6 6 8 9 9

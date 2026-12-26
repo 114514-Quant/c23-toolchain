@@ -1,0 +1,6 @@
+row 1: [item] [qty] [note]
+row 2: [widget] [3] [plain, simple]
+row 3: [gadget] [1] [says "xl"]
+row 4: [nut] [12] [bulk]
+row 5: [bolt] [7] []
+rows 5 cols 3 cells 15

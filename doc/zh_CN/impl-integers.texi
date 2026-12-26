@@ -1,0 +1,49 @@
+@c doc/impl-integers.texi -- DOC-IMPL-INT
+@node Integers implementation
+@section 整数实现
+@cindex 整数，实现定义行为
+@cindex 扩展整数类型
+@cindex 整数转换等级
+@cindex 有符号整数转换，上溢
+@cindex 有符号整数的按位运算
+@cindex 负值的右移
+
+本节说明 @command{c23cc} 在 ISO/IEC 2024 附录 J.3.6 标记为对整数属于实现定义行为的各个方面中的行为。每一项先引用标准的要求，再说明本实现的做法，并给出定义该行为的源文件和检查它的测试。
+
+@itemize @bullet
+@item
+@cite{实现中存在的扩展整数类型（6.2.5）。}
+
+@command{c23cc} 不定义任何扩展整数类型。实现的整数类型恰好是 C23 的标准整数类型——@code{_Bool}、@code{char}、@code{signed char}、@code{unsigned char}、@code{short}、@code{unsigned short}、@code{int}、@code{unsigned int}、@code{long}、@code{unsigned long}、@code{long long} 和 @code{unsigned long long}（即 @file{C23/Core/Types.lean} 中的 @code{IntKind} 枚举）——再加上 C23 6.7.2.2 节的位精确整数类型 @code{_BitInt(N)}。没有 @code{__int128}，也没有其他扩展类型。
+
+@code{_BitInt(N)} 是 C23 规定的标准类型，不是扩展整数类型，因此它的存在不属于实现定义行为：@command{c23cc} 支持 @code{1 <= N <= 65535}。最大宽度在 @code{<limits.h>} 中以 @code{BITINT_MAXWIDTH} 65535 报告，@file{C23/Sema/Decl.lean} 中的语义检查会以诊断 @samp{_BitInt width exceeds BITINT_MAXWIDTH (65535)} 拒绝更宽的声明。@code{N <= 64} 的 @code{_BitInt(N)} 对象占据能容纳 @code{N} 位的 1、2、4 或 8 字节中最小者，并以该大小作为其对齐（@file{C23/Core/Types.lean} 中的 @code{IntKind.size}）。
+
+宽（@dfn{wide}）@code{_BitInt(N)}（@code{N > 64}）以小端序存储为 @code{ceil(N/64)} 个 8 字节的 limb——limb 0 保存第 0--63 位，limb @code{ceil(N/64)-1} 保存包括符号在内的最高有效位——大小为 @code{ceil(N/64)*8}，对齐为 8（@file{C23/Core/Types.lean} 中的 @code{IntKind.limbs} 与 @code{IntKind.size}）。最高 limb 中第 @code{N-1} 位之上的位是填充位：它们总是被读作第 @code{N-1} 位的符号扩展，并且每个跨越调用边界、比较或非零测试的值都会先被规范化，使填充位保持该符号扩展（@file{C23/IR/LowerExpr.lean} 中的 @code{wideNormOf}），因此填充位不规范的 limb 位模式与其规范化后的形式表示同一个值，任何程序都无法观察到差别。
+
+宽 @code{_BitInt} 并不支持窄类型支持的全部构造。语义检查会以诊断拒绝：宽 @code{_BitInt} 类型的位域（@samp{bit-field of wide _BitInt is not supported}）、施加于宽 @code{_BitInt} 的 @code{_Atomic}（@samp{'_Atomic' is not supported for wide _BitInt}）、宽 @code{_BitInt} 类型的内联汇编操作数（@samp{inline asm operand of wide _BitInt is not supported}）以及宽 @code{_BitInt} 类型的 @code{__builtin_va_arg}（@samp{__builtin_va_arg of wide _BitInt is not supported}）。宽 @code{_BitInt} 的算术、比较、转换和传参/返回是支持的，并降级为对 @file{libc/src/bitint/bitint.c} 中运行时辅助函数的调用。
+
+@item
+@cite{任一扩展整数类型相对于具有相同精度的另一扩展整数类型的等级（6.3.1.1）。}
+
+本实现没有扩展整数类型，因此相同精度的扩展类型之间的相对等级问题不会出现。标准类型的等级遵循 C23 6.3.1.1 节：@code{_Bool} 最低，其后依次是 @code{char}/@code{signed char}/@code{unsigned char}、@code{short}/@code{unsigned short}、@code{int}/@code{unsigned int}、@code{long}/@code{unsigned long}，@code{long long}/@code{unsigned long long} 最高。在本目标上 @code{long} 与 @code{long long} 精度相同（8 字节），但 @code{long long} 的等级更高。
+
+位精确类型 @code{_BitInt(N)} 是按宽度排等级的标准类型：@code{_BitInt(N)} 的等级低于同宽度的标准类型，高于所有更窄的类型（@file{C23/Core/Types.lean} 中的 @code{IntKind.rank} 函数把它编码为 @code{10*N - 1}；例如 @code{_BitInt(32)} 的等级低于 @code{int}、高于 @code{short}）。@file{C23/Sema/Types.lean} 中的整型提升和常用算术转换使用这些等级；@file{C23/Spec/Obligations.lean} 中的证明义务 @code{Obl.promote_*} 和 @code{Obl.uac_*} 覆盖了它们。
+
+@item
+@cite{把整数转换为有符号整数类型而该值无法用该类型的对象表示时，转换的结果或引发的信号（6.3.1.3）。}
+
+不引发信号，也不产生诊断。当整数值被转换为无法表示它的有符号整数类型时，结果是目标类型中与源值模 @math{2^N} 同余的唯一值，其中 @code{N} 是目标类型的宽度——即二进制补码回绕，与 C23 6.3.1.3p2 节对无符号目标类型规定的归约相同。
+
+该规则在 @file{C23/Core/Types.lean} 中以 @code{IntKind.wrap} 实现一次，并由 @file{C23/Sema/ExprOps.lean} 中的 @code{convertInt} 应用于每一次整数到整数的转换（无论隐式还是显式）；整型常量表达式按同一规则折叠（@file{C23/Sema/ConstEval.lean} 中的 @code{evalInt?}）。测试 @file{tests/c/lang/types_int/conv_to_signed_static.c} 和 @file{tests/c/lang/types_int/wrap64_print.c} 检查例如 @code{(signed char)200} 为 @code{-56}、@code{(int)4294967295L} 为 @code{-1}。证明义务 @code{Obl.wrap_inRange}（回绕后的值始终在目标类型范围内）和 @code{Obl.wrap_id}（值可表示时转换为恒等）在 @file{C23/Proofs/SConst.lean} 中得到证明。
+
+向 @code{_Bool} 的转换根本不是模归约：任何非零值都转换为 1（C23 6.3.1.2 节，@file{C23/Sema/ExprOps.lean} 中的 @code{toBoolOf}）。
+
+@item
+@cite{有符号整数的某些按位运算的结果（6.5.1）。}
+
+有符号整数以二进制补码表示，@code{&}、@code{|} 和 @code{^} 运算符在常用算术转换之后对操作数的二进制补码位模式进行运算（@file{C23/Sema/ExprOps.lean} 中的 @code{arithBinary}）；其结果与对应无符号运算产生的位模式相同，并按公共的有符号类型解释。例如 @code{-1 & 255} 为 @code{255}，@code{-2 & 255} 为 @code{254}（@file{tests/c/lang/expr_arith/bit_03_signed.c}）。
+
+对负有符号值的右移是带符号扩展的算术移位：结果等于操作数除以 @code{2^E2} 并向负无穷舍入，这是 C23 6.5.7p5 节对负的 @code{E1} 允许的选择（@file{C23/Sema/ConstEval.lean} 中的 @code{evalIntBinT}、@file{C23/IR/LowerExpr.lean} 中的 @code{intBinOf}，IR 运算 @code{ashr}；@file{C23/Spec/IRSem.lean} 中的 @code{Spec.evalIntBin}）。测试 @file{tests/c/lang/w5_expr2/shift_02_promote.c} 检查 @code{-8 >> 1} 为 @code{-4}、@code{-7 >> 1} 为 @code{-4}、@code{-1 >> 1} 为 @code{-1}。
+
+对负值的左移，以及任何移位计数为负或不小于提升后左操作数宽度的移位，是未定义行为而不是实现定义行为：参考语义 @file{C23/Spec/IRSem.lean} 中的 @code{Spec.evalIntBin} 对这些情形不产生值。
+@end itemize

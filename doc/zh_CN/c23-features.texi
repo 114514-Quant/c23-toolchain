@@ -1,0 +1,297 @@
+@c doc/zh_CN/c23-features.texi —— 中文版，译自 doc/c23-features.texi（ZH-STD）
+@node C23 Language Features
+@section C23 语言特性
+@cindex C23 语言特性
+@cindex 语言特性，支持状态
+@cindex 支持状态
+
+本节列出 @command{c23cc} 实现的 C23 语言特性（@w{ISO/IEC 9899:2024}，第 6.4 条到第 6.10 条），按标准条款组织，并给出每一项特性的支持状态：@dfn{已支持}（supported）、@dfn{部分支持}（partial）或@dfn{不支持}（not supported）。
+
+一项特性的状态由它的测试套件决定，而不是仅凭检查代码。目录 @file{spec/catalog/lang.json}（语言）和 @file{spec/catalog/pp.json}（预处理器）中的每一项特性都由 @file{tests/c/} 下至少一个端到端测试来检验；每个测试在 @code{// FEATURES:} 头注释中声明它覆盖的特性。当前通过的测试集合记录在 @file{reports/ratchet.json} 中，分为两个列表：@code{c23cc}（针对独立测试运行时运行的测试）和 @code{c23cc_hostlibc}（针对宿主构建的 C 库运行的测试）。当一项特性的所有测试都出现在棘轮中时，它被报告为@emph{已支持}；当它的一部分测试失败时，被报告为@emph{部分支持}；当实现直接拒绝该构造时，被报告为@emph{不支持}。语言测试位于 @file{tests/c/lang/} 下（例如 @file{tests/c/lang/c23decl/constexpr-int.c}），预处理器测试位于 @file{tests/c/pp/} 下，负向测试位于 @file{tests/c/neg/} 下；负向测试检查一个非法程序会被诊断拒绝，因此一个通过的负向测试就是该诊断存在的证据。凡是从测试或源码都无法确认的状态，本节会明确说明，并在 Texinfo 源码中用 @code{DOC-UNCLEAR} 注释标记该陈述。
+
+跨越多项特性的已知缺口收集在 @xref{Known Limitations}。
+
+@menu
+* C23 Lexical Elements::
+* C23 Predefined Constants::
+* BitInt::
+* Atomic::
+* Complex::
+* thread-local::
+* auto::
+* typeof::
+* constexpr::
+* Attributes::
+* alignas alignof::
+* static-assert::
+* empty initializer::
+* compound literals::
+* variable length arrays::
+* unnamed parameters::
+* tag redefinition::
+* enum fixed underlying type::
+* zero length arrays::
+* C23 Constant Expressions::
+* C23 Diagnostics::
+* C23 Preprocessing Directives::
+* C23 Unsupported Features::
+@end menu
+
+@node C23 Lexical Elements
+@subsection C23 词法元素
+@cindex 词法元素，C23
+@cindex 关键字，C23
+@cindex 二合字符
+@cindex 注释
+
+@table @asis
+@item 关键字（6.4.1）
+
+所有 C23 关键字都能被识别，包括 C23 新增的关键字：@code{alignas}、@code{alignof}、@code{bool}、@code{constexpr}、@code{false}、@code{nullptr}、@code{static_assert}、@code{thread_local}、@code{true}、@code{typeof} 和 @code{typeof_unqual}。备选拼写 @code{_Alignas}、@code{_Alignof}、@code{_Bool}、@code{_Static_assert} 和 @code{_Thread_local} 映射到相同的关键字（@file{C23/Core/Token.lean}）。保留字 @code{_Atomic}、@code{_BitInt}、@code{_Complex}、@code{_Decimal32}、@code{_Decimal64}、@code{_Decimal128}、@code{_Generic}、@code{_Imaginary} 和 @code{_Noreturn} 也被识别；其中 @code{_BitInt}、@code{_Atomic}（作为限定符）和 @code{_Complex} 会被类型系统接受，如下文所述。测试：@code{lang/lex/keywords_basic}、@code{lang/lex/keywords_c23}、@code{lang/w5_lex/kw_bool_true_false}、@code{lang/w5_lex/kw_c23_spellings}。
+
+@item 标识符（6.4.2）
+
+标识符可以包含通用字符名（@code{\u} 和 @code{\U}）；测试 @code{lang/lex/ident_basic}、@code{lang/lex/ident_ucn}。
+
+@item 整数常量（6.4.4.1）
+
+支持十进制、八进制、十六进制和@emph{二进制}常量（@code{0b1010}、@code{0B11111111}），并支持数字分隔符（@code{0b1'0'1}、@code{1'000'000}）。后缀 @code{u}/@code{U}、@code{l}/@code{L}、@code{ll}/@code{LL} 以及 C23 位精确后缀 @code{wb}/@code{uwb} 都被接受。整数常量的类型遵循 6.4.4.1 的表格（测试 @code{lang/lex/int_dec_types}、@code{lang/lex/int_suffix_types}）。末尾数字分隔符（@code{1'}）被拒绝（负向测试 @code{neg/c23/lex_digit_sep_trailing}），含错误数字的二进制常量（@code{0b2}，负向测试 @code{neg/c23/lex_int_bin_bad_digit}）以及没有数字的 @code{0x}（@code{neg/c23/lex_int_hex_no_digits}）同样被拒绝。
+
+@item 浮点常量（6.4.4.2）
+
+带 @code{f}/@code{l} 后缀的十进制和十六进制浮点常量受支持（测试 @code{lang/w5_lex/float_types}、@code{lang/lex/float_hex_basic}）。没有数字的十进制指数（@code{1e}）被拒绝（负向测试 @code{neg/c23/lex_float_exp_no_digits}）。
+
+@item 字符常量与转义（6.4.4.4）
+
+带前缀 @code{u8}、@code{u}、@code{U} 和 @code{L} 的字符常量受支持。@code{u8} 字符常量的类型是 @code{char8_t}（一个字节），@code{u} 的类型是 @code{char16_t}（两个字节），@code{U}/@code{L} 的类型是 @code{char32_t}（四个字节）；测试 @code{lang/lex/char_prefix_basic}、@code{lang/lex/char_prefix_unicode}、@code{lang/w5_lex/char_ucn}。字符和字符串字面量接受简单转义、八进制转义、十六进制转义和通用字符名。格式错误的转义会被诊断拒绝：不完整的 UCN（@code{'\u123'}）、超出范围的 UCN（@code{'\U00110000'}）、空花括号的定界转义（@code{'\u@{@}'}）以及超出类型范围的十六进制转义（@code{'\x1100'}）都会被拒绝（@code{neg/c23/lex_char_ucn_incomplete}、@code{neg/c23/lex_char_ucn_out_of_range}、@code{neg/c23/lex_char_delimited_escape_empty}、@code{neg/c23/lex_char_hex_escape_out_of_range}）。
+
+@item 字符串字面量（6.4.5）
+
+带前缀 @code{u8}、@code{u}、@code{U} 和 @code{L} 的字符串字面量受支持。@code{u8"ab"} 是 @code{char8_t} 数组（含终止符共三个字节），@code{u"ab"} 是 @code{char16_t} 数组，@code{U"ab"}/@code{L"ab"} 是四字节元素数组（测试 @code{lang/lex/string_prefix_sizes}）。相邻字符串字面量会被拼接；拼接不同编码前缀的字面量是允许的，结果采用带前缀字面量的编码（C23 6.4.5p5；测试 @code{lang/w5_lex/string_concat_types}）。
+
+@item 注释与行拼接（6.4.9、5.1.1.2）
+
+@code{/* ... */} 和 @code{//} 两种注释都受支持，紧跟换行的反斜杠会把多个物理行拼接为一行（测试 @code{lang/lex/comments_basic}、@code{lang/w5_lex/comment_splice}）。
+
+@item 二合字符（6.4.6）
+
+二合字符 @code{<:}、@code{:>}、@code{<%}、@code{%>}、@code{%:} 和 @code{%:%:} 被识别为对应标点符号的备选拼写（@file{C23/Core/Token.lean}）；测试 @code{lang/lex/digraphs_basic}。
+@end table
+
+@node C23 Predefined Constants
+@subsection C23 预定义常量
+@cindex true、false、nullptr
+@cindex nullptr 常量
+@cindex nullptr_t 类型
+
+@code{true}、@code{false} 和 @code{nullptr} 是 C23 中的关键字，并被如此识别（@file{C23/Core/Token.lean}）；它们不需要包含 @code{<stdbool.h>} 或 @code{<stddef.h>}。@code{true} 和 @code{false} 的类型是 @code{bool}，值分别为 1 和 0。@code{nullptr} 的类型是 @code{nullptr_t}，@code{<stddef.h>} 将其声明为 @code{typedef typeof(nullptr) nullptr_t;}（@file{include/stddef.h}）。@code{nullptr} 可以转换为任何指针类型和 @code{bool}；把它用于算术运算或把它转换为整数类型会被诊断拒绝（负向测试 @code{neg/c23/nullptr_arith} 和 @code{neg/c23/nullptr_to_int}）。测试：@code{lang/c23decl/nullptr-basic}、@code{lang/c23decl/nullptr-t}、@code{lang/lex/predef_nullptr_t}、@code{libc/freestanding/t06_stddef_nullptr}。
+
+@node BitInt
+@subsection 位精确整数类型 _BitInt
+@cindex _BitInt
+@cindex 位精确整数类型
+@cindex wb，整数常量后缀
+
+位精确整数类型 @code{_BitInt(@var{N})} 和 @code{unsigned _BitInt(@var{N})} 受支持，对有符号类型 @var{N} 介于 2 和 65535 之间，对无符号类型介于 1 和 65535 之间；@code{<limits.h>} 中的最大宽度 @code{BITINT_MAXWIDTH} 为 65535（@file{C23/Core/Types.lean}）。存储为能容纳 @var{N} 位的 1、2、4、8 或 16 字节中最小的一种；更宽的类型使用多个 16 字节单元，因此 @code{sizeof(_BitInt(65535))} 为 8192 字节。超过 @code{BITINT_MAXWIDTH} 的宽度会被拒绝，报 @code{error: _BitInt width exceeds BITINT_MAXWIDTH (65535)}；宽度为零报 @code{error: _BitInt width must be a positive constant}；有符号宽度为一报 @code{error: signed _BitInt of width 1 is invalid (minimum width is 2)}。整数常量带后缀 @code{wb} 和 @code{uwb} 时具有相应的位精确类型（测试 @code{lang/w5_lex/int_bitint}：@code{5wb}、@code{-7wb}、@code{7uwb}）。@code{_BitInt} 类型不参与整数提升；其转换秩低于相同宽度的标准整数类型（@file{C23/Sema/Types.lean}）。
+
+@node Atomic
+@subsection _Atomic
+@cindex _Atomic
+@cindex 原子对象
+@cindex stdatomic.h
+
+@code{_Atomic} 限定符和 @code{_Atomic(T)} 类型说明符受支持，并提供头文件 @code{<stdatomic.h>}（@pxref{Atomic Operations}）。原子对象支持其未限定类型的操作，外加 C23 6.2.5p35 的语义：对 @code{atomic_int} 及其他原子对象的加载和存储通过 @code{<stdatomic.h>} 的操作完成（@code{atomic_load}、@code{atomic_store}、@code{atomic_fetch_add}、@dots{}），且 @code{atomic_is_lock_free} 对所有受支持的类型返回 1。@code{__STDC_NO_ATOMICS__} 未被定义。
+
+@node Complex
+@subsection 复数浮点类型 _Complex
+@cindex _Complex
+@cindex 复数浮点类型
+@cindex 复数算术
+
+复数浮点类型 @code{float _Complex}、@code{double _Complex} 和 @code{long double _Complex} 受支持（6.2.5、6.7.2），@code{_Complex} 既可以放在实数类型关键字之前也可以放在之后（@file{C23/Sema/Types.lean}）。它们的大小分别为 8、16 和 32 字节；每个类型持有两个对应实数类型的实浮点值。 常用算术转换、运算符 @code{+ - * / == != && || !}、强制转换和赋值遵循 6.3.1.6 到 6.3.1.8；两个非常量复数操作数的乘法和除法会调用 libgcc 辅助函数 @code{__mulsc3}、@code{__muldc3}、@code{__mulxc3}、@code{__divsc3}、@code{__divdc3} 和 @code{__divxc3}，使无穷大和 NaN 的处理与 gcc 一致。复数值按 x86-64 psABI 在 @code{xmm0}/@code{xmm1} 中返回（@code{long double _Complex} 用 @code{%st(0)}/@code{%st(1)}）。提供头文件 @code{<complex.h>}；参见 @xref{Complex Arithmetic Header}。@code{_Imaginary} 能被识别为关键字，但不提供任何虚数类型。测试：@code{p3/complex/}。
+
+@node thread-local
+@subsection thread_local
+@cindex thread_local
+@cindex 线程局部存储
+
+@code{thread_local}（以及备选拼写 @code{_Thread_local}）对具有静态存储期的对象受支持，可用于文件作用域，也可用于带 @code{static} 或 @code{extern} 的块作用域。对象是真正的线程局部存储：每个线程拥有自己的副本，并在创建线程时初始化——@code{pthread_create} 把 TLS 初始化映像（@code{.tdata}）复制到新线程的 TLS 块中，而主线程的块在进程启动时从 @code{PT_TLS} 段建立（@pxref{TLS ABI}）。提供头文件 @code{<threads.h>}，且 @code{__STDC_NO_THREADS__} 未被定义（@pxref{Threads}）。不带 @code{static} 或 @code{extern} 的块作用域 @code{thread_local} 声明会被拒绝，报 @code{error: _Thread_local at block scope requires static or extern storage}，正如 C23 6.7.1p5 所要求（负向测试 @code{lang/w5_spec/n05_tls_block}）。测试：@code{lang/storage/tls/tl01_zero} 到 @code{tl06_struct}。
+
+@node auto
+@subsection auto 类型推断
+@cindex auto 类型推断
+
+@code{auto} 作为带类型推断的存储类说明符，对带初始化器的块作用域声明受支持；声明的类型是初始化器的类型，并按 C23 6.7.10 的规定调整顶层限定符（测试 @code{lang/c23decl/auto-basic}、@code{auto-ptr}、@code{auto-qual}）。@code{auto} 在 C23 不允许它的地方会被拒绝：没有初始化器时（@code{auto x;}，负向测试 @code{neg/c23/auto_no_initializer}），以及在无定义的声明的形参列表中（@code{int f(auto x);}，负向测试 @code{neg/c23/auto_in_prototype}）。文件作用域的 @code{auto} 声明会被拒绝（@code{error: not inside a function}）。
+
+@node typeof
+@subsection typeof 与 typeof_unqual
+@cindex typeof
+@cindex typeof_unqual
+
+@code{typeof(@var{expr})} 和 @code{typeof(@var{type-name})} 受支持，@code{typeof_unqual} 也受支持，它会从结果中去除顶层限定符（@file{C23/Parse/Decl.lean}）。GNU 拼写 @code{__typeof__}、@code{__typeof}、@code{__typeof_unqual__} 和 @code{__typeof_unqual} 也被接受。把 @code{typeof} 或 @code{typeof_unqual} 用作标识符会被拒绝（负向测试 @code{neg/c23/typeof_as_identifier} 和 @code{neg/c23/typeof_unqual_as_identifier}）。测试：@code{lang/c23decl/typeof-basic}、@code{typeof-arr}、@code{typeof-generic}、@code{generic-typeof}。
+
+@node constexpr
+@subsection constexpr 对象
+@cindex constexpr
+@cindex 来自 constexpr 对象的常量表达式
+
+@code{constexpr} 对象声明在文件作用域和块作用域受支持，适用于所有可作常量的类型：算术类型（整数、浮点、@code{_Complex}）、空指针和 @code{nullptr_t}，以及聚合类型（结构体、联合体、数组），包括嵌套组合。@code{constexpr} 声明要求有初始化器；初始化器必须是在对象类型中可精确表示的常量表达式（指针初始化器必须是空指针常量），且类型不得是 volatile、@code{_Atomic} 或可变修改类型（@file{C23/Sema/Decl.lean}、@file{C23/Sema/Init.lean}）。@code{constexpr} 函数声明会被拒绝（负向测试 @code{neg/c23/constexpr_function}），非常量初始化器（@code{neg/c23/constexpr_nonconst_init}）和缺失初始化器（@code{lang/w5_spec/n13_constexpr_no_init}）同样会被拒绝。
+
+@code{constexpr} 对象的值可用于任何常量表达式中，包括数组边界、case 标签、枚举器值和静态初始化器。对于聚合类型的 @code{constexpr} 对象，编译器会保留该对象的完整值树，因此像 @code{p.x} 这样的成员选择（包括通过嵌套结构体）会折叠为该成员的编译期常量，且整个对象可用于初始化其他静态对象。对 @code{constexpr} 数组的下标访问不是整数常量表达式，与其他聚合访问的处理一致。
+
+@node Attributes
+@subsection 属性
+@cindex 属性
+@cindex nodiscard 属性
+@cindex deprecated 属性
+@cindex fallthrough 属性
+@cindex maybe_unused 属性
+@cindex noreturn 属性
+@cindex unsequenced 属性
+@cindex reproducible 属性
+
+属性说明符序列 @code{[[@var{attr}]]}、@code{[[@var{ns}::@var{attr}]]} 和 @code{[[@var{attr}(@var{args})]]} 会在声明、结构体和联合体成员、枚举器、标签、语句和类型上被解析（@file{C23/Parse/Decl.lean}）。GNU 拼写 @code{__attribute__((...))} 也会被解析然后丢弃。
+
+@code{__has_c_attribute} 能识别七个标准属性 @code{deprecated}、@code{fallthrough}、@code{maybe_unused}、@code{nodiscard}、@code{noreturn}、@code{reproducible} 和 @code{unsequenced}，对它们每个都展开为 1，对未知属性展开为 0（@file{C23/PP/Directive.lean}）。除此之外，属性只被解析、不产生效果：不会为未知属性发出警告，标准属性也不会改变诊断或代码生成。测试：@code{lang/c23decl/attr-basic}、@code{attr-nodiscard}、@code{attr-maybe-unused}、@code{attr-noreturn}、@code{attr-struct-enum}、@code{attr-unknown}。
+
+@node alignas alignof
+@subsection alignas 与 alignof
+@cindex alignas
+@cindex alignof
+@cindex 对齐
+
+@code{alignas}（和 @code{_Alignas}）在结构体成员、对象以及 @code{alignas(@var{type-name})} 形式上受支持。@code{alignof}（和 @code{_Alignof}）在类型名上受支持。对表达式应用 @code{_Alignof} 也是受支持的，包括带括号的形式 @code{_Alignof(@var{expr})} 和不带括号的形式 @code{_Alignof @var{unary-expression}}（@pxref{Alignof on Expressions}）；测试 @code{lang/struct/s08_alignof_expr} 通过。测试：@code{lang/struct/al01_alignas_member}、@code{al02_alignas_var}、@code{al03_alignas_type}。
+
+@node static-assert
+@subsection static_assert
+@cindex static_assert
+@cindex 静态断言
+
+@code{static_assert}（和 @code{_Static_assert}）受支持，可以带一个或两个实参：在 C23 中消息是可选的（测试 @code{lang/c23decl/sassert-nomsg}、@code{sassert-c23-kw}）。@code{static_assert} 允许出现在文件作用域和块作用域（@code{sassert-file-scope}、@code{sassert-block-scope}）。失败的断言是编译期诊断（特性 @code{lang.diag.static-assert}，测试 @code{lang/w5_const/neg_sassert_*}）。
+
+@node empty initializer
+@subsection 空初始化器
+@cindex 空初始化器
+
+空初始化器 @code{@{@}} 对标量、数组、结构体和嵌套聚合受支持，并将对象零初始化（测试 @code{lang/c23decl/empty-braces-scalar}、@code{empty-braces-array}、@code{empty-braces-2d}、@code{empty-braces-struct}、@code{empty-braces-static}）。
+
+@node compound literals
+@subsection 复合字面量
+@cindex 复合字面量
+@cindex 复合字面量中的存储类
+
+复合字面量 @code{(@var{type})@{@var{init}@}} 在文件作用域（在那里它指称可用于静态初始化器的静态对象）和块作用域都受支持。复合字面量内部的存储类说明符，如 @code{(static int[])@{5@}}，会被接受（@file{C23/Parse/Decl.lean}）；测试 @code{lang/w5_init/compound_static}、@code{compound_auto}。
+
+@node variable length arrays
+@subsection 变长数组
+@cindex VLA
+@cindex 变长数组
+
+带运行时边界的块作用域数组受支持，包括二维 VLA 和一维 VLA 的 @code{sizeof}（测试 @code{lang/decl/t41_vla_basic}、@code{t42_vla_sizeof}、@code{t43_vla_2d}、@code{t46_vla_sizeof_expr}、@code{t47_vla_runtime_size}、@code{lang/expr_ptr/szvla_basic}、@code{lang/w5_declr/a09_vla_sizeof}、@code{a10_vla_2d}）。同样受支持的还有：作为函数形参的 VLA（@code{lang/decl/t44_vla_func_param}、@code{lang/w5_declr/a11_vla_param}）、指向 VLA 类型的指针（@code{int (*p)[n]}，测试 @code{lang/decl/t45_vla_ptr}）、二维 VLA 的 @code{sizeof}（@code{szvla_2d}），以及大小表达式带副作用的 VLA（副作用只求值一次，测试 @code{szvla_eval}）。文件作用域的 VLA 会被拒绝（负向测试 @code{lang/w5_const/neg_vla_filescope} 和 @code{lang/w5_declr/n08_neg_vla_file_scope}）。
+
+@node unnamed parameters
+@subsection 未命名形参与 f(void)
+@cindex 未命名形参
+@cindex f(void)
+
+在函数@emph{定义}中，形参可以没有名字，如 @code{int pick(int a, int) @{ ... @}}（C23 6.9.6；测试 @code{lang/decl/t49_param_unnamed}、@code{lang/w5_declr/f04_unnamed_params}）。在@emph{声明}中，@code{f()} 表示 @code{f(void)}（C23 6.7.7.4）；测试 @code{lang/w5_declr/f03_empty_parens}。
+
+@node tag redefinition
+@subsection 兼容的标签重定义
+@cindex 标签重定义
+
+在同一作用域内以兼容的定义重定义 @code{struct}、@code{union} 或 @code{enum} 标签是允许的，如 C23 所规定（测试 @code{lang/c23decl/tag-redecl}、@code{tag-redecl-block}、@code{tag-redecl-enum}、@code{lang/w5_tags/p40_tag_redecl_c23}）；以不兼容的定义重定义会被拒绝（@code{tag-redecl-neg}）。
+
+@node enum fixed underlying type
+@subsection 带固定底层类型的枚举
+@cindex 带固定底层类型的枚举
+@cindex 固定底层类型，枚举
+
+枚举可以声明固定的底层类型，如 @code{enum F : int @{ A = 7, B = 9 @};}（@file{C23/Parse/Decl.lean}）。底层类型决定枚举能容纳的值及其大小；枚举的值恰好是底层类型的值。带固定类型的枚举还可以前向声明（@code{enum F : int;}），之后再以兼容的底层类型补全。测试：@code{lang/bitint_enum/enum_fixed_basic}、@code{enum_fixed_values}、@code{enum_fixed_sizes}、@code{enum_fixed_promote}、@code{lang/w5_tags/p31_enum_fixed_uchar}、@code{lang/w5_tags/p34_enum_fwd_decl}。
+
+@node zero length arrays
+@subsection 零长度数组
+@cindex 零长度数组
+
+零长度数组作为 GNU 扩展被接受：@code{int a[0];} 和 @code{int f[1 && 0];} 可以编译，且此类数组的 @code{sizeof} 为 0。C23 本身要求维度大于零，因此这是超出标准的扩展。
+
+@node C23 Constant Expressions
+@subsection C23 常量表达式
+@cindex 常量表达式
+@cindex 整数常量表达式
+
+整数常量表达式支持算术、位运算、移位、逻辑、关系和相等运算符，以及 @code{sizeof}、@code{_Alignof}、强制转换、枚举器和 @code{constexpr} 对象（测试 @code{lang/w5_const/ice_*}）。引用 @code{constexpr} 对象的常量表达式——包括在另一个 @code{constexpr} 初始化器中——会被折叠（参见 @ref{constexpr}）。
+
+@node C23 Diagnostics
+@subsection C23 诊断
+@cindex C23 构造的诊断
+
+以下非法 C23 构造会被编译期诊断拒绝（负向测试，全部通过）：@code{auto} 缺少初始化器或出现在原型中（@code{neg/c23/auto_no_initializer}、@code{neg/c23/auto_in_prototype}）；@code{constexpr} 函数和非常量初始化器（@code{neg/c23/constexpr_function}、@code{neg/c23/constexpr_nonconst_init}）；对 @code{nullptr} 的算术运算或整数转换（@code{neg/c23/nullptr_arith}、@code{neg/c23/nullptr_to_int}）；把 @code{typeof} 用作标识符（@code{neg/c23/typeof_as_identifier}、@code{neg/c23/typeof_unqual_as_identifier}）；格式错误的整数、浮点和字符常量及数字分隔符（@code{neg/c23/lex_int_bin_bad_digit}、@code{neg/c23/lex_int_hex_no_digits}、@code{neg/c23/lex_digit_sep_trailing}、@code{neg/c23/lex_float_exp_no_digits}、@code{neg/c23/lex_char_*}）。
+
+@node C23 Preprocessing Directives
+@subsection C23 预处理指令
+@cindex 预处理指令，C23
+@cindex #embed
+@cindex embed 指令
+@cindex __has_embed
+@cindex __has_include
+@cindex __has_c_attribute
+@cindex __VA_OPT__
+@cindex #elifdef
+@cindex #warning
+
+C23 预处理器特性实现于 @file{C23/PP/Directive.lean}：
+
+@table @asis
+@item #embed（6.10.9）
+
+@code{#embed "@var{file}"} 展开为逗号分隔的字符常量列表，文件每个字节对应一个。参数 @code{limit(@var{n})} 和 @code{if_empty(@var{tokens})} 受支持（测试 @code{lang/w5_ppcond/e01_embed_basic}、@code{e02_embed_limit}、@code{e03_embed_if_empty}、@code{pp/misc/embed_scalar}）。@code{prefix(@var{tokens})} 和 @code{suffix(@var{tokens})} 参数把 token 序列分别紧贴在嵌入字节列表之前和之后，与 C23 6.10.4.4 和 6.10.4.3 的规定完全一致：标准不会插入分隔逗号，因此程序员需要把所需的逗号作为 token 的一部分提供。例如，对于一个三字节的文件，@code{#embed "@var{file}" prefix(0xEF, 0xBB, 0xBF, ) suffix(,)} 展开为 @code{0xEF, 0xBB, 0xBF,97,98,99,}，这是一个合法的初始化列表；如果写成不带尾逗号的 @code{prefix(0xEF, 0xBB, 0xBF)}，最后一个 prefix token 会与第一个字节常量连在一起，程序无法编译，这正是标准要求的行为（@file{C23/PP/Directive.lean}；测试 @code{pp/misc/embed_prefix_suffix}）。
+
+@item __has_embed（6.10.2）
+
+@code{__has_embed("@var{file}")} 在文件无法读取时展开为 0，非空时为 1，为空时为 2；对应的宏 @code{__STDC_EMBED_NOT_FOUND__}、@code{__STDC_EMBED_FOUND__} 和 @code{__STDC_EMBED_EMPTY__} 被预定义（@file{C23/PP/Types.lean}）。
+
+@item __has_c_attribute（6.10.2）
+
+@code{__has_c_attribute(@var{attr})} 对七个标准属性展开为 1，否则为 0（参见 @ref{Attributes}）。
+
+@item __has_include（6.10.1）
+
+@code{__has_include("@var{file}")} 和 @code{__has_include(<@var{file}>)} 在能找到头文件时展开为 1，否则为 0。
+
+@item #elifdef 与 #elifndef（6.10.1）
+
+C23 条件指令 @code{#elifdef} 和 @code{#elifndef} 受支持，包括在 @code{#if} 链中 @code{#else} 之后被拒绝的情形（负向测试 @code{neg/pp/elifdef_no_name}、@code{lang/w5_ppcond/n05_elifdef_after_else}）。
+
+@item #if 中的 true 和 false（6.10.1）
+
+标识符 @code{true} 和 @code{false} 在不是宏形参时会在 @code{#if} 表达式中展开为 1 和 0（测试 @code{pp/cond/c36_truefalse}）。
+@end table
+
+@node C23 Unsupported Features
+@subsection 不支持的 C23 特性
+@cindex 不支持的 C23 特性
+
+以下 C23 特性能被词法分析器识别，但会被类型系统拒绝，或者在实现中缺失：
+
+@table @asis
+@item _Imaginary
+
+关键字 @code{_Imaginary} 能被识别，但未实现虚数类型；任何使用该类型说明符的地方都会被拒绝，报 @code{error: expected declaration specifiers (at '_Imaginary')}。复数类型 @code{_Complex} @emph{是}受支持的（参见 @ref{Complex}）。
+
+@item _Decimal32、_Decimal64、_Decimal128
+
+十进制浮点类型已完整受支持，采用 IEEE 754-2008 的 BID 编码：字面量后缀 @code{df}、@code{dd} 和 @code{dl}（及其大写形式）、@code{<float.h>} 的十进制宏、@code{<math.h>} 的十进制函数以及十进制字符串转换。参见 @ref{Decimal Floating Library}。
+
+@item 原子操作
+
+@code{_Atomic} 和 @code{<stdatomic.h>} @emph{是}受支持的（参见 @ref{Atomic}）。
+
+@item 线程
+
+线程@emph{是}受支持的：提供 @code{<threads.h>}，且 @code{thread_local} 对象是真正的线程局部存储（参见 @ref{thread-local}）。
+
+@item constexpr 函数
+
+@code{constexpr} 函数声明会被拒绝（@code{neg/c23/constexpr_function}）；只有 @code{constexpr} @emph{对象}受支持。
+@end table

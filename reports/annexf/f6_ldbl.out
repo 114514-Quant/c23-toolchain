@@ -1,0 +1,21 @@
+LDBL_MANT_DIG=64 LDBL_DIG=18 LDBL_MAX_EXP=16384
+LDBL_EPSILON=0x8p-66 LDBL_MIN=0x8p-16385
+1/3 = 0xa.aaaaaaaaaaaaaabp-5
+PASS 1/3 has 64-bit mantissa (0xa.aaaaaaaaaaaaaaabp-5)
+1/3L: near=0xa.aaaaaaaaaaaaaabp-5 up=0xa.aaaaaaaaaaaaaabp-5 down=0xa.aaaaaaaaaaaaaaap-5
+NOTE long double arithmetic honors fesetround
+flags after 1L/0L: divzero=1 invalid=0
+NOTE x87 division flags visible
+PASS (double)huge long double -> inf
+PASS (double)0.1L == 0.1
+PASS (float)0.1L == 0.1f
+PASS (long double)0.1 extends double exactly (differs from 0.1L)
+printf 0.100000: 0.333333
+printf 0xa.aaaaaaaaaaaaaabp-5: 0xc.ccccccccccccccdp-7
+printf 0.142857: 0.333333
+strtold 0.1 = 0xc.ccccccccccccccdp-7
+PASS strtold(0.1) == 0.1L
+sqrtl(2) = 0xb.504f333f9de6484p-3
+PASS sqrtl(2) correctly rounded
+PASS fmal(1,3,-2) == 1
+long double probe done: 0 failures

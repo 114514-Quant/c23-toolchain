@@ -1,0 +1,48 @@
+@c doc/impl-arrays.texi -- DOC-IMPL-ARRAYS
+@node Arrays and pointers implementation
+@section Arrays and pointers implementation
+@cindex pointer to integer conversion
+@cindex integer to pointer conversion
+@cindex pointer subtraction
+@cindex ptrdiff_t
+
+This section describes the behavior of @command{c23cc} in the areas that
+Annex J.3.8 of ISO/IEC 9899:2024 marks as implementation-defined for
+arrays and pointers.  Each item quotes the requirement of the standard
+and states what this implementation does.
+
+@itemize @bullet
+@item
+@cite{The result of converting a pointer to an integer or vice versa (6.3.2.3).}
+
+Pointers and integers are converted only by explicit casts; there is no
+implicit conversion between them, except for null pointer constants and
+@code{nullptr_t} (@code{convertCast} in @file{C23/Sema/ExprOps.lean}).
+All pointers are 8 bytes wide, like @code{long} and @code{unsigned long}
+(@code{intptr_t} and @code{uintptr_t} in @code{<stdint.h>}), and the
+conversion in either direction preserves the bit pattern: the integer
+result of @code{(uintptr_t)p} is the 64-bit address value of @code{p},
+and the pointer result of @code{(T *)i} is the address whose value is
+the integer @code{i} reduced modulo @math{2^64}.  A cast to a narrower
+integer type truncates to the target width (modulo @math{2^N}); no
+signal is raised.  The null pointer converts to the integer 0, and the
+integer 0 --- like any null pointer constant or @code{nullptr} ---
+converts to every pointer type and yields the null pointer
+(@code{nullToPtr} lowers to the constant 0 in
+@file{C23/IR/LowerExpr.lean}).
+
+@item
+@cite{The size of the result of subtracting two pointers to elements of the same array (6.5.7).}
+
+The result of subtracting two pointers to elements of the same array
+has type @code{ptrdiff_t}, which is @code{long} --- an 8-byte signed
+type with @code{PTRDIFF_MAX} equal to @code{INT64_MAX}
+(@code{CType.ptrdiffT} in @file{C23/Core/Types.lean};
+@file{tests/c/lang/types_int/ptrdiff_static.c}).  The value is the byte
+difference between the two addresses divided by the size of the element
+type, with signed division truncating toward zero (the @code{ptrDiff}
+node built by @code{pointerArith} in @file{C23/Sema/ExprOps.lean},
+built by @code{ptrDiffOf} in @file{C23/IR/LowerExpr.lean}); for
+@code{char} pointers the result is the byte difference itself
+(@file{tests/c/lang/expr_ptr/arith_diff.c}).
+@end itemize

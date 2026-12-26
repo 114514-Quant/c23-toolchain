@@ -1,0 +1,14 @@
+scene: 7 shapes, total area 700.16
+  circle x3
+  rect   x2
+  tri    x2
+sorted by area:
+   0. circle at (8,1) area=3.14 perim=6.28 bbox=2x2
+   1. tri    at (5,5) area=6.00 perim=12.00 bbox=3x4
+   2. tri    at (9,9) area=24.00 perim=24.00 bbox=6x8
+   3. rect   at (2,7) area=25.00 perim=20.00 bbox=5x5
+   4. rect   at (0,0) area=36.00 perim=26.00 bbox=4x9
+   5. circle at (1,2) area=153.86 perim=43.96 bbox=14x14
+   6. circle at (4,4) area=452.16 perim=75.36 bbox=24x24
+biggest: circle area=452.16
+sizeof Shape=20 union=8 BBox=16

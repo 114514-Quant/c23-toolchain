@@ -1,0 +1,39 @@
+== easy puzzle ==
+easy: solved in 4208 steps, matches reference grid
+534678912
+672195348
+198342567
+859761423
+426853791
+713924856
+961537284
+287419635
+345286179
+== hard puzzle (Inkala) ==
+hard: solved in 56778 steps, matches reference grid
+812475369
+453619728
+967238145
+134782596
+578963412
+296154837
+621547983
+345896271
+789321654
+== anti-brute-force puzzle ==
+antibrute: solved in 69175316 steps, matches reference grid
+987654321
+246173985
+351928746
+128537694
+634892157
+795461832
+519286473
+472319568
+863745219
+== low-clue puzzle: solution count (cap 100) ==
+solutions found: 100 (hit cap)
+multiple-solution check ok
+== determinism: re-solving the easy puzzle ==
+determinism check ok (4208 steps both runs)
+== summary: all ok (0 failures) ==

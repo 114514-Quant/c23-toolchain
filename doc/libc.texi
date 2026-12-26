@@ -1,0 +1,455 @@
+@c doc/libc.texi -- DOC-LIBC
+@node C Library
+@chapter C Library
+
+@cindex C library
+@cindex hosted implementation
+@cindex static library
+
+This chapter documents the C library of the lean-c23 toolchain: the
+standard headers in @file{include/} and the library sources under
+@file{libc/}.  The library is a @dfn{hosted} implementation:
+@code{__STDC_HOSTED__} is @code{1} (@file{C23/PP/Types.lean}).  It is
+delivered as a single static archive, @file{libc.a}, together with the
+startup object @file{crt1.o}; there is no shared library and no dynamic
+loader, because executables are static non-PIE @code{ET_EXEC} images
+(@pxref{Data Model and Type Layout}).
+
+Threads and atomics @emph{are} provided: @code{<threads.h>} (built on
+the POSIX threads of this libc) and @code{<stdatomic.h>} are real
+implementations, and the compiler predefines neither
+@code{__STDC_NO_THREADS__} nor @code{__STDC_NO_ATOMICS__}
+(@pxref{Threads}, @pxref{Atomic Operations}).  Complex arithmetic is
+provided too: @code{<complex.h>} and the complex functions are
+implemented (@pxref{Complex Arithmetic Header}).  The library supports exactly one locale,
+@samp{"C"}, whose multibyte character encoding is UTF-8; @code{setlocale}
+accepts only @samp{"C"} and the empty string, both of which select
+@samp{"C"} (@file{libc/src/locale/locale.c}).  All operating-system
+services are obtained directly from the Linux kernel through raw system
+calls (@file{libc/arch/x86_64/syscall.s}); the library never links
+against a host libc.  @xref{System Call Interface}.
+
+@menu
+* Library Organization::
+* Library Status Summary::
+* Differences from the System C Library::
+* Basic Library Headers::
+* Floating-Point Environment Signals and Nonlocal Jumps::
+* Character Handling and Localization::
+* Mathematics Exact Functions::
+* Mathematics Exponential and Power Functions::
+* Mathematics Trigonometric Hyperbolic and Special Functions::
+* Decimal Floating Library::
+* Type-Generic Bit and Checked Arithmetic Headers::
+* Streams and Files::
+* Formatted Output::
+* Formatted Input::
+* Numeric Conversion Functions::
+* General Utilities::
+* String Handling::
+* Date and Time::
+* Wide Character and Unicode Utilities::
+@end menu
+
+@node Library Organization
+@section Library Organization
+
+@cindex library organization
+@cindex sysroot
+@cindex building the library
+
+The library consists of the public headers, the compiled archive and a
+small set of assembly support files.  This section describes the sysroot
+layout that a build produces, the two ways the library can be built, and
+how the @command{c23cc} driver links a program against the library.
+
+@menu
+* Library Sysroot Layout::
+* Building the C Library::
+* Library Source Areas::
+* Library Assembly Files::
+* Internal Contract Headers::
+* Startup and Termination Sequence::
+* Linking the C Library::
+@end menu
+
+@node Library Sysroot Layout
+@subsection Library Sysroot Layout
+
+@cindex sysroot layout
+@cindex header files, location of
+@cindex library archive
+
+The public headers are the 42 files in @file{include/}, one for each
+standard header the implementation provides.  They are the
+@dfn{specification} of the library: every header declares exactly the C23
+interface of its standard counterpart, is written in C23 plus the
+compiler builtins, and carries an include guard
+(@file{docs/DESIGN.md}).  The headers are locked specification
+artifacts: @file{specs.lock.json} records the hash of every header, and
+the header comments mark them as Wave-1 headers that are hash-locked
+after review.
+
+Two headers, @code{<stddef.h>} and @code{<stdint.h>}, are usable in
+freestanding programs that link no library code at all; the remaining
+compiler-provided headers (@code{<stdarg.h>}, @code{<stdbool.h>},
+@code{<stdalign.h>}, @code{<iso646.h>}, @code{<stdnoreturn.h>}) need no
+library support either.  The freestanding tests under
+@file{tests/c/libc/freestanding} and @file{tests/c/libc/w5_freestanding}
+check this subset.
+
+A build of the library produces a @dfn{sysroot} directory,
+@file{build/sysroot} for the @command{c23cc} build or
+@file{build/hostroot} for the host reference build
+(@pxref{Building the C Library}).  The sysroot contains:
+
+@smallexample
+@group
+build/sysroot/
+|-- include/          the 42 public headers
+`-- lib/
+    |-- crt1.o        startup object (from libc/arch/x86_64/crt1.s)
+    |-- libc.a        the library archive
+    `-- lib<name>.a   empty stub archives (libm.a, libpthread.a, ...)
+@end group
+@end smallexample
+
+The @file{lib/lib@var{name}.a} entries are empty archives
+(@file{libm.a}, @file{libpthread.a}, @file{librt.a}, @file{libdl.a},
+@file{libutil.a}, @file{libresolv.a}, @file{libcrypt.a},
+@file{libxnet.a}): everything a glibc build line asks for beyond
+@option{-lc} is provided by @file{libc.a} itself, and the empty
+archives let @option{-lm} or @option{-lpthread} link, as with musl.
+
+The driver locates the sysroot through the @option{--sysroot=@var{dir}}
+option, else through the @env{C23_SYSROOT} environment variable, else in
+the @file{build/sysroot} directory three levels above the
+@command{c23cc} binary, if that directory exists
+(@file{C23/Driver/Main.lean}).
+
+@node Building the C Library
+@subsection Building the C Library
+
+@cindex building the library
+@cindex host reference build
+@cindex build_libc.py
+
+The library is built by @file{scripts/build_libc.py}, which compiles
+every C source under @file{libc/src/} and every assembly file in
+@file{libc/arch/x86_64/} into a sysroot.  It supports two modes:
+
+@itemize @bullet
+@item
+@option{--cc c23cc} --- the real, self-contained build.  Each C source
+is compiled by @command{c23cc} with @option{-O1}, the assembly files are
+assembled by the @command{c23cc} assembler, and the resulting objects
+are archived into @file{lib/libc.a} with @command{c23ar}.  The output
+is @file{build/sysroot}.
+
+@item
+@option{--cc host} --- the host reference build.  Sources are compiled
+with the clang bundled with the Lean toolchain
+(@option{-std=c2x} @option{-nostdinc} @option{-ffreestanding}
+@option{-fno-builtin} @option{-fno-stack-protector}
+@option{-fno-pic}), and the archive is created with
+@command{llvm-ar}.  The output is @file{build/hostroot}.  This mode
+exists to develop and test the library before @command{c23cc} can
+compile it.
+@end itemize
+
+The script attempts every source, prints a JSON summary (the number of
+sources, the number compiled, and the failures) and exits with status 1
+if any source failed.
+
+@node Library Source Areas
+@subsection Library Source Areas
+
+@cindex source areas
+@cindex library sources
+
+Sources live in @file{libc/src/<area>/}, one directory per functional
+area:
+
+@multitable @columnfractions .20 .80
+@headitem Area @tab Contents
+@item @file{conv} @tab numeric conversion: @code{strtol} and friends, @code{strtod} and friends, @code{strfrom} and friends, and the multibyte conversion functions of @code{<stdlib.h>}
+@item @file{ctype} @tab character classification and case mapping
+@item @file{errno} @tab the @code{errno} object
+@item @file{locale} @tab @code{setlocale} and @code{localeconv}
+@item @file{malloc} @tab memory management
+@item @file{math/exact} @tab exact and manipulation functions of @code{<math.h>}: @code{fma}, @code{fmod}, @code{frexp}, @code{ldexp}, @code{nextafter}, rounding, ordering
+@item @file{math/trans} @tab transcendental functions of @code{<math.h>}: @code{exp}, @code{log}, @code{pow}, @code{sin}, @code{cos}, @code{tan} and friends
+@item @file{printf} @tab formatted output core shared by all @code{printf} variants
+@item @file{scanf} @tab formatted input core shared by all @code{scanf} variants
+@item @file{signal} @tab signal handling
+@item @file{stdio} @tab stream operations
+@item @file{stdlib} @tab integer arithmetic, @code{rand}, @code{qsort}
+@item @file{string} @tab string and memory functions, @code{strerror}
+@item @file{wchar} @tab wide-character utilities
+@item @file{wctype} @tab wide-character classification
+@end multitable
+
+@node Library Assembly Files
+@subsection Library Assembly Files
+
+@cindex assembly support files
+@cindex system call wrappers
+
+The directory @file{libc/arch/x86_64/} contains the assembly support
+files of the library:
+
+@table @file
+@item crt1.s
+The process entry point @code{_start}.  It loads @code{argc},
+@code{argv} and @code{envp} from the initial process stack and calls
+@code{__libc_start_main} (@file{libc/src/process/start.c}).
+
+@item syscall.s
+The raw system-call wrappers @code{__syscall0} through
+@code{__syscall6} declared in @file{libc/src/internal/syscall.h}.
+
+@item setjmp.s
+@code{setjmp} and @code{longjmp}, saving the callee-saved registers in
+the @code{jmp_buf} layout fixed by @file{include/setjmp.h}.  It also
+implements the POSIX extensions: @code{__sigsetjmp} (the expansion of
+the @code{sigsetjmp} macro), @code{siglongjmp}, @code{_setjmp} and
+@code{_longjmp}, which share the same register-save core and add
+signal-mask save and restore around it.
+
+@item sigrestorer.s
+The signal-return trampoline @code{__c23_sigrestorer}: the kernel
+returns from a signal handler into this trampoline, which issues
+@code{SYS_rt_sigreturn}.
+@end table
+
+@node Internal Contract Headers
+@subsection Internal Contract Headers
+
+@cindex internal contract headers
+@cindex locked headers
+
+Two internal headers are locked contracts between library tasks and are
+not part of the public interface:
+
+@table @file
+@item libc/src/internal/syscall.h
+Declares @code{__syscall0} through @code{__syscall6} and
+@code{__syscall_ret}, declared in @file{libc/arch/x86_64/syscall.s},
+and defines the @code{SYS_*} system-call numbers used by the library
+(for example @code{SYS_read} 0, @code{SYS_write} 1, @code{SYS_open} 2,
+@code{SYS_close} 3, @code{SYS_mmap} 9, @code{SYS_gettimeofday} 96,
+@code{SYS_exit_group} 231 and @code{SYS_openat} 257).  A raw call
+returns the kernel result, or @code{-errno} in the range
+@code{[-4095, -1]}; @code{__syscall_ret} converts that to the C
+convention of setting @code{errno} and returning @code{-1}.
+
+@item libc/src/internal/stdio_impl.h
+Defines @code{struct _c23_FILE} --- the full type behind the opaque
+@code{FILE} of @file{include/stdio.h} --- with the @code{_C23_F_*}
+stream flags, and the internal interfaces shared by the stdio, printf
+and scanf implementations: @code{__c23_fwrite_bytes}, @code{__c23_fgetc},
+@code{__c23_fungetc}, @code{__c23_fflushall}, @code{__c23_vformat} and
+@code{__c23_vscan}.
+@end table
+
+@node Startup and Termination Sequence
+@subsection Startup and Termination Sequence
+
+@cindex program startup
+@cindex _start
+
+@file{crt1.o} provides the ELF entry point @code{_start}.  It loads
+@code{argc}, @code{argv} and @code{envp} from the initial process stack
+and calls @code{__libc_start_main} (@file{libc/src/process/start.c}),
+which stores @code{environ}, calls @code{main} and passes its return
+value to @code{exit}.  @code{exit} runs the @code{atexit} handlers in
+reverse registration order, flushes all open streams and terminates;
+@code{quick_exit} runs the @code{at_quick_exit} handlers without
+flushing; @code{_Exit} terminates immediately; @code{abort} raises
+@code{SIGABRT} and terminates with status @code{128 + SIGABRT = 134}
+(@file{libc/src/process/exit.c}).  @xref{Program Startup and Termination}.
+
+@node Linking the C Library
+@subsection Linking the C Library
+
+@cindex linking the library
+@cindex default libraries
+
+By default the driver links, in this order: the startup object
+@file{crt1.o} (from the sysroot, or a builtin minimal @code{_start} if
+the sysroot has none), the user objects, and then the libraries.
+@option{-lc} is added implicitly unless @option{-nostdlib} is given or
+@option{-lc} was already requested; @file{libc.a} is searched for in the
+@option{-L} directories and then in the sysroot @file{lib/} directory,
+and is linked last (@file{C23/Driver/Main.lean}).  @option{-nostdlib}
+omits both @file{crt1.o} and @file{libc.a}; @option{-nostartfiles}
+omits @file{crt1.o} only.  If the sysroot has no @file{libc.a}, the
+implicit @option{-lc} is silently skipped; an explicit @option{-l}
+that cannot be found is an error.
+
+@node Library Status Summary
+@section Library Status Summary
+
+@cindex library status
+@cindex header status
+@cindex implementation status
+
+The table below lists all 42 public headers and the implementation
+status of each.  The status was determined by comparing every function
+declaration in the headers with the symbols defined in the archive
+produced by @command{scripts/build_libc.py --cc host}
+(@command{nm build/hostroot/lib/libc.a}); for header-only interfaces
+(macros and types) it reflects the content of the header itself.
+
+@menu
+* Function Coverage::
+@end menu
+
+@table @asis
+@item Complete
+Every function declared by the header is defined in @file{libc.a}, and
+the header provides the full C23 interface it documents.
+
+@item Partial
+Some functions declared by the header are not defined in
+@file{libc.a}.
+@end table
+
+@multitable @columnfractions .30 .20 .50
+@headitem Header @tab Status @tab Documented in
+@item @code{<assert.h>} @tab Complete @tab @ref{Basic Library Headers}
+@item @code{<complex.h>} @tab Complete @tab @ref{Complex Arithmetic Header}
+@item @code{<ctype.h>} @tab Complete @tab @ref{Character Handling and Localization}
+@item @code{<dirent.h>} @tab Complete @tab @ref{POSIX File Status and Directories}
+@item @code{<errno.h>} @tab Complete @tab @ref{Basic Library Headers}
+@item @code{<fcntl.h>} @tab Complete @tab @ref{POSIX File Status and Directories}
+@item @code{<fenv.h>} @tab Complete @tab @ref{Floating-Point Environment Signals and Nonlocal Jumps}
+@item @code{<float.h>} @tab Complete @tab @ref{Basic Library Headers}
+@item @code{<getopt.h>} @tab Complete @tab @ref{POSIX Unistd}
+@item @code{<inttypes.h>} @tab Complete @tab @ref{Basic Library Headers}
+@item @code{<iso646.h>} @tab Complete @tab @ref{Basic Library Headers}
+@item @code{<limits.h>} @tab Complete @tab @ref{Basic Library Headers}
+@item @code{<locale.h>} @tab Complete @tab @ref{Character Handling and Localization}
+@item @code{<math.h>} @tab Complete @tab @ref{Mathematics Exact Functions}
+@item @code{<poll.h>} @tab Complete @tab @ref{POSIX Time Extensions}
+@item @code{<pthread.h>} @tab Complete @tab @ref{Threads}
+@item @code{<pwd.h>} @tab Complete @tab @ref{POSIX Supplementary Interfaces}
+@item @code{<sched.h>} @tab Complete @tab @ref{Scheduling Yield}
+@item @code{<semaphore.h>} @tab Complete @tab @ref{Semaphores}
+@item @code{<setjmp.h>} @tab Complete @tab @ref{Floating-Point Environment Signals and Nonlocal Jumps}
+@item @code{<signal.h>} @tab Complete @tab @ref{Floating-Point Environment Signals and Nonlocal Jumps}
+@item @code{<stdalign.h>} @tab Complete @tab @ref{Basic Library Headers}
+@item @code{<stdarg.h>} @tab Complete @tab @ref{Basic Library Headers}
+@item @code{<stdatomic.h>} @tab Complete @tab @ref{Atomic Operations}
+@item @code{<stdbool.h>} @tab Complete @tab @ref{Basic Library Headers}
+@item @code{<stdbit.h>} @tab Complete @tab @ref{Type-Generic Bit and Checked Arithmetic Headers}
+@item @code{<stdckdint.h>} @tab Complete @tab @ref{Type-Generic Bit and Checked Arithmetic Headers}
+@item @code{<stddef.h>} @tab Complete @tab @ref{Basic Library Headers}
+@item @code{<stdint.h>} @tab Complete @tab @ref{Basic Library Headers}
+@item @code{<stdio.h>} @tab Complete @tab @ref{Streams and Files}
+@item @code{<stdlib.h>} @tab Complete @tab @ref{General Utilities}
+@item @code{<stdnoreturn.h>} @tab Complete @tab @ref{Basic Library Headers}
+@item @code{<string.h>} @tab Complete @tab @ref{String Handling}
+@item @code{<strings.h>} @tab Complete @tab @ref{POSIX Extensions}
+@item @code{<tgmath.h>} @tab Complete @tab @ref{Type-Generic Bit and Checked Arithmetic Headers}
+@item @code{<threads.h>} @tab Complete @tab @ref{Threads}
+@item @code{<termios.h>} @tab Complete @tab @ref{POSIX Supplementary Interfaces}
+@item @code{<time.h>} @tab Complete @tab @ref{Date and Time}
+@item @code{<uchar.h>} @tab Complete @tab @ref{Wide Character and Unicode Utilities}
+@item @code{<unistd.h>} @tab Complete @tab @ref{POSIX Unistd}
+@item @code{<wchar.h>} @tab Complete @tab @ref{Wide Character and Unicode Utilities}
+@item @code{<wctype.h>} @tab Complete @tab @ref{Wide Character and Unicode Utilities}
+@end multitable
+
+In addition to the C23 interfaces, @code{<setjmp.h>} provides the POSIX
+extensions under POSIX visibility: @code{sigjmp_buf}, the
+@code{sigsetjmp} and @code{siglongjmp} macros, and the @code{_setjmp}
+and @code{_longjmp} functions, declared in
+@file{include/bits/posix_setjmp.h} and implemented in
+@file{libc/src/setjmp/setjmp.s}.
+
+@node Function Coverage
+@subsection Function Coverage
+
+@cindex function coverage
+@cindex narrowing operations
+
+Every function declared in the public headers is defined in
+@file{libc.a}, including the C23 narrowing operations (7.12.14):
+@code{daddl}, @code{ddivl}, @code{dfmal}, @code{dmull}, @code{dsqrtl},
+@code{dsubl}, @code{fadd}, @code{faddl}, @code{fdiv}, @code{fdivl}, @code{ffma},
+@code{ffmal}, @code{fmul}, @code{fmull}, @code{fsqrt}, @code{fsqrtl},
+@code{fsub} and @code{fsubl} are all defined in the archive.
+
+The POSIX nonlocal-jump extensions declared under
+@code{_XOPEN_SOURCE} are covered too: @code{sigsetjmp},
+@code{siglongjmp}, @code{sigjmp_buf}, @code{_setjmp} and
+@code{_longjmp} (@pxref{Floating-Point Environment Signals and
+Nonlocal Jumps}).
+
+@node Differences from the System C Library
+@section Differences from the System C Library
+
+@cindex glibc, differences from
+@cindex system C library, differences from
+
+This library is written from scratch against the C23 standard and the
+Linux @code{x86-64} system-call ABI; it is not a port of, nor a layer
+over, the system C library (glibc).  Where behavior differs from a
+typical glibc installation, this manual documents the difference in the
+section that covers the interface.  The differences a program ported
+from glibc is most likely to meet are:
+
+@itemize @bullet
+@item
+@emph{Delivery and linking.}  The library is a single static archive
+@file{libc.a} plus the startup object @file{crt1.o}; executables are
+static non-PIE @code{ET_EXEC} images.  There is no shared
+@file{libc.so}, no dynamic loader and no @code{dlopen}; glibc's
+split-out libraries (@file{libm}, @file{libpthread}, @file{librt},
+@file{libdl}, @file{libutil}, @file{libresolv}, @file{libcrypt},
+@file{libxnet}) exist only as empty stub archives so that build lines
+asking for @option{-lm} or @option{-lpthread} link unchanged.
+
+@item
+@emph{Locale support.}  Exactly one locale, @samp{"C"}, exists; its
+multibyte character encoding is UTF-8.  @code{setlocale} accepts only
+@samp{"C"} and the empty string, both selecting @samp{"C"}; glibc
+instead loads locales from its locale archive and supports arbitrary
+@var{language}[_@var{territory}][.@var{codeset}] names.
+
+@item
+@emph{Error and signal messages.}  @code{strerror} carries the same
+message table and wording glibc uses, so diagnostic strings match;
+there is no @code{NLSPATH} catalog or translation layer behind it.
+
+@item
+@emph{Pseudo-random sequences.}  @code{rand}/@code{srand},
+@code{random}/@code{srandom} and @code{rand_r} reproduce glibc's
+generators bit for bit (the TYPE_3 additive-feedback generator and the
+three-step reentrant LCG), so a given seed yields the same sequence as
+with glibc.
+
+@item
+@emph{@code{<stdatomic.h>} initialization.}  The C11 spelling
+@code{ATOMIC_VAR_INIT(@var{e})} is accepted in every language mode,
+where glibc's @code{stdatomic.h} defines it only in C17 and earlier
+modes; code shared with glibc builds should use the plain initializer
+(@pxref{Atomic Initialization}).
+
+@item
+@emph{Stdio stream allocation.}  @code{FILE} objects and their buffers
+are allocated dynamically, one allocation per @code{fopen},
+@code{fdopen}, @code{fmemopen} or @code{popen} call, and
+@code{fclose} releases both again.  The number of streams a program can
+keep open is limited only by the process's file-descriptor limit and by
+available memory; @code{FOPEN_MAX} (16) is the guaranteed minimum, not
+an upper limit (@pxref{Streams and Files}).
+
+@item
+@emph{No GNU extensions of the loader or dynamic linker.}  Interfaces
+that glibc implements through its dynamic loader (@code{dlopen},
+@code{dlsym}) do not exist, and the ELF auxiliary-vector and
+@code{vDSO} fast paths are not used: every system call is a raw
+@code{syscall} instruction (@pxref{System Call Interface}).
+@end itemize

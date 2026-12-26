@@ -1,0 +1,329 @@
+/* GCC-native DFP oracle for the PH3-DFP-BID-RT expected-value generator.
+ *
+ * Reads one command per line from stdin, writes one response line per
+ * command.  Values are raw BID bit patterns in hex (bid32: 8 digits,
+ * bid64: 16, bid128: hi then lo, 32 digits).  Strings for FS are
+ * hex-encoded so they cannot contain whitespace.
+ *
+ * Commands:
+ *   FM <m>            set decimal rounding mode via __dfp_set_round
+ *   FS <w> <hexstr>   strtod32/64/128 with endptr -> bits, then end offset
+ *   CV <sw> <dw> <a>  decimal width conversion -> bits in dw
+ *   TB <w> <f> <a>    decimal -> binary (f: 32/64/80) -> binary bits
+ *   FB <w> <f> <b>    binary bits (f) -> decimal w -> bits
+ *   FI <w> <v>        int64 (decimal text) -> decimal w bits
+ *   FU <w> <v>        uint64 (decimal text) -> decimal w bits
+ *   TI <w> <a>        decimal w -> int64 with range check (0 when invalid)
+ *   TU <w> <a>        decimal w -> uint64 with range check (0 when invalid)
+ */
+#define __STDC_WANT_DECIMAL_FP__ 1
+
+#include <float.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+
+extern _Decimal32 strtod32(const char *, char **);
+extern _Decimal64 strtod64(const char *, char **);
+extern _Decimal128 strtod128(const char *, char **);
+extern void __dfp_set_round(int);
+
+typedef union { _Decimal32 d; uint32_t u; } U32;
+typedef union { _Decimal64 d; uint64_t u; } U64;
+typedef union { _Decimal128 d; uint64_t u[2]; } U128;
+typedef union { float d; uint32_t u; } F32;
+typedef union { double d; uint64_t u; } F64;
+typedef union { long double d; uint64_t u[2]; } F80;
+
+static const char *skipws(const char *p)
+{
+	while (*p == ' ' || *p == '\t')
+		p++;
+	return p;
+}
+
+static uint64_t hx(const char *p, int n)
+{
+	uint64_t v = 0;
+	int i;
+	for (i = 0; i < n; i++) {
+		char c = p[i];
+		v = v << 4 | (uint64_t)(c <= '9' ? c - '0' : (c | 32) - 'a' + 10);
+	}
+	return v;
+}
+
+static void hexdec(char *out, const char *p)
+{
+	while (p[0] && p[1]) {
+		*out++ = (char)hx(p, 2);
+		p += 2;
+	}
+	*out = 0;
+}
+
+static void p32(uint32_t v) { printf("%08x\n", v); }
+static void p64(uint64_t v) { printf("%016llx\n", (unsigned long long)v); }
+static void p128(uint64_t hi, uint64_t lo)
+{
+	printf("%016llx%016llx\n", (unsigned long long)hi, (unsigned long long)lo);
+}
+
+int main(void)
+{
+	static char line[16384], buf[8192];
+	while (fgets(line, sizeof line, stdin)) {
+		char cmd[8];
+		int n = 0;
+		if (sscanf(line, "%7s%n", cmd, &n) != 1) {
+			puts("err");
+			continue;
+		}
+		const char *p = skipws(line + n);
+		if (!strcmp(cmd, "FM")) {
+			__dfp_set_round((int)strtol(p, NULL, 10));
+			puts("ok");
+		} else if (!strcmp(cmd, "FS")) {
+			int w = (int)strtol(p, (char **)&p, 10);
+			char *end;
+			p = skipws(p);
+			hexdec(buf, p);
+			if (w == 32) {
+				U32 v;
+				v.d = strtod32(buf, &end);
+				p32(v.u);
+				printf("%d\n", (int)(end - buf));
+			} else if (w == 64) {
+				U64 v;
+				v.d = strtod64(buf, &end);
+				p64(v.u);
+				printf("%d\n", (int)(end - buf));
+			} else {
+				U128 v;
+				v.d = strtod128(buf, &end);
+				p128(v.u[1], v.u[0]);
+				printf("%d\n", (int)(end - buf));
+			}
+		} else if (!strcmp(cmd, "CV")) {
+			int sw = (int)strtol(p, (char **)&p, 10);
+			int dw = (int)strtol(p, (char **)&p, 10);
+			p = skipws(p);
+			if (sw == 32) {
+				U32 a;
+				a.u = (uint32_t)hx(p, 8);
+				if (dw == 64) {
+					U64 r;
+					r.d = (_Decimal64)a.d;
+					p64(r.u);
+				} else {
+					U128 r;
+					r.d = (_Decimal128)a.d;
+					p128(r.u[1], r.u[0]);
+				}
+			} else if (sw == 64) {
+				U64 a;
+				a.u = hx(p, 16);
+				if (dw == 32) {
+					U32 r;
+					r.d = (_Decimal32)a.d;
+					p32(r.u);
+				} else {
+					U128 r;
+					r.d = (_Decimal128)a.d;
+					p128(r.u[1], r.u[0]);
+				}
+			} else {
+				U128 a;
+				a.u[0] = hx(p + 16, 16);
+				a.u[1] = hx(p, 16);
+				if (dw == 32) {
+					U32 r;
+					r.d = (_Decimal32)a.d;
+					p32(r.u);
+				} else {
+					U64 r;
+					r.d = (_Decimal64)a.d;
+					p64(r.u);
+				}
+			}
+		} else if (!strcmp(cmd, "TB")) {
+			int w = (int)strtol(p, (char **)&p, 10);
+			int f = (int)strtol(p, (char **)&p, 10);
+			p = skipws(p);
+			if (w == 32) {
+				U32 a;
+				a.u = (uint32_t)hx(p, 8);
+				if (f == 32) {
+					F32 r;
+					r.d = (float)a.d;
+					p32(r.u);
+				} else if (f == 64) {
+					F64 r;
+					r.d = (double)a.d;
+					p64(r.u);
+				} else {
+					F80 r;
+					r.d = (long double)a.d;
+					p128(r.u[1] & 0xffffULL, r.u[0]);
+				}
+			} else if (w == 64) {
+				U64 a;
+				a.u = hx(p, 16);
+				if (f == 32) {
+					F32 r;
+					r.d = (float)a.d;
+					p32(r.u);
+				} else if (f == 64) {
+					F64 r;
+					r.d = (double)a.d;
+					p64(r.u);
+				} else {
+					F80 r;
+					r.d = (long double)a.d;
+					p128(r.u[1] & 0xffffULL, r.u[0]);
+				}
+			} else {
+				U128 a;
+				a.u[0] = hx(p + 16, 16);
+				a.u[1] = hx(p, 16);
+				if (f == 32) {
+					F32 r;
+					r.d = (float)a.d;
+					p32(r.u);
+				} else if (f == 64) {
+					F64 r;
+					r.d = (double)a.d;
+					p64(r.u);
+				} else {
+					F80 r;
+					r.d = (long double)a.d;
+					p128(r.u[1] & 0xffffULL, r.u[0]);
+				}
+			}
+		} else if (!strcmp(cmd, "FB")) {
+			int w = (int)strtol(p, (char **)&p, 10);
+			int f = (int)strtol(p, (char **)&p, 10);
+			p = skipws(p);
+			if (f == 32) {
+				F32 b;
+				b.u = (uint32_t)hx(p, 8);
+				if (w == 32) {
+					U32 r;
+					r.d = (_Decimal32)b.d;
+					p32(r.u);
+				} else if (w == 64) {
+					U64 r;
+					r.d = (_Decimal64)b.d;
+					p64(r.u);
+				} else {
+					U128 r;
+					r.d = (_Decimal128)b.d;
+					p128(r.u[1], r.u[0]);
+				}
+			} else if (f == 64) {
+				F64 b;
+				b.u = hx(p, 16);
+				if (w == 32) {
+					U32 r;
+					r.d = (_Decimal32)b.d;
+					p32(r.u);
+				} else if (w == 64) {
+					U64 r;
+					r.d = (_Decimal64)b.d;
+					p64(r.u);
+				} else {
+					U128 r;
+					r.d = (_Decimal128)b.d;
+					p128(r.u[1], r.u[0]);
+				}
+			} else {
+				F80 b;
+				b.u[0] = hx(p + 16, 16);
+				b.u[1] = hx(p, 16);
+				if (w == 32) {
+					U32 r;
+					r.d = (_Decimal32)b.d;
+					p32(r.u);
+				} else if (w == 64) {
+					U64 r;
+					r.d = (long double)b.d;
+					p64(r.u);
+				} else {
+					U128 r;
+					r.d = (long double)b.d;
+					p128(r.u[1], r.u[0]);
+				}
+			}
+		} else if (!strcmp(cmd, "FI") || !strcmp(cmd, "FU")) {
+			int w = (int)strtol(p, (char **)&p, 10);
+			long long v = strtoll(p, NULL, 10);
+			if (cmd[1] == 'I') {
+				if (w == 32) {
+					U32 r;
+					r.d = (_Decimal32)v;
+					p32(r.u);
+				} else if (w == 64) {
+					U64 r;
+					r.d = (_Decimal64)v;
+					p64(r.u);
+				} else {
+					U128 r;
+					r.d = (_Decimal128)v;
+					p128(r.u[1], r.u[0]);
+				}
+			} else {
+				unsigned long long uv = (unsigned long long)v;
+				if (w == 32) {
+					U32 r;
+					r.d = (_Decimal32)uv;
+					p32(r.u);
+				} else if (w == 64) {
+					U64 r;
+					r.d = (_Decimal64)uv;
+					p64(r.u);
+				} else {
+					U128 r;
+					r.d = (_Decimal128)uv;
+					p128(r.u[1], r.u[0]);
+				}
+			}
+		} else if (!strcmp(cmd, "TI") || !strcmp(cmd, "TU")) {
+			int w = (int)strtol(p, (char **)&p, 10);
+			p = skipws(p);
+			_Decimal128 v;
+			if (w == 32) {
+				U32 a;
+				a.u = (uint32_t)hx(p, 8);
+				v = (_Decimal128)a.d;
+			} else if (w == 64) {
+				_Decimal64 t;
+				U64 a;
+				a.u = hx(p, 16);
+				t = a.d;
+				v = (_Decimal128)t;
+			} else {
+				U128 a;
+				a.u[0] = hx(p + 16, 16);
+				a.u[1] = hx(p, 16);
+				v = a.d;
+			}
+			if (cmd[1] == 'I') {
+				long long o = 0;
+				if (v > -9223372036854775809.0DD &&
+				    v < 9223372036854775808.0DD)
+					o = (long long)v;
+				printf("%lld\n", o);
+			} else {
+				unsigned long long o = 0;
+				if (v > -1.0DD && v < 18446744073709551616.0DD)
+					o = (unsigned long long)v;
+				printf("%llu\n", o);
+			}
+		} else {
+			puts("err");
+		}
+		fflush(stdout);
+	}
+	return 0;
+}

@@ -1,0 +1,178 @@
+@c doc/invoke-codegen.texi -- DOC-INV-DIALECT
+@node Code Gen Options
+@section Code Gen Options
+@cindex code generation options
+@cindex code generation, fixed strategy
+
+@command{c23cc} has a single, fixed code generation strategy: it lowers the
+IR to x86-64 assembly with scalar SSE2 code for @code{float} and
+@code{double} and x87 code for @code{long double}, and always uses a frame
+pointer.  By default it produces static, position-dependent code; with
+@option{-fPIC} it produces position-independent code instead
+(@pxref{-fPIC}).  Only a few options beginning with @option{-f} are
+recognized: the ones this section describes --- @option{-fsyntax-only}, the
+position-independence options
+@option{-fPIC}/@option{-fpic}/@option{-fno-pic}/@option{-fno-PIC}
+and @option{-fPIE}/@option{-fpie}/@option{-fno-pie}/@option{-fno-PIE}
+--- and
+@option{-fpermissive}, @option{-ftls-model=} and @option{-fmax-errors=},
+described in their own sections; every other one is accepted, produces an
+@samp{unrecognized command-line option} warning, and is ignored
+(@file{C23/Driver/Options.lean}).  This section describes what the common
+ones would control in other compilers and what this toolchain does instead.
+
+@table @code
+@item -f@var{option}
+@opindex f
+Any code generation option.  Accepted, but produces an
+@samp{unrecognized command-line option} warning and is ignored, whatever
+@var{option} is (@file{C23/Driver/Options.lean}).  The exceptions are
+@option{-fsyntax-only}, described next, the position-independence options
+@option{-fPIC}/@option{-fpic}/@option{-fno-pic}/@option{-fno-PIC} and
+@option{-fPIE}/@option{-fpie}/@option{-fno-pie}/@option{-fno-PIE}, described below, and
+@option{-fpermissive}, @option{-ftls-model=} and @option{-fmax-errors=},
+described in their own sections.
+
+@item -fsyntax-only
+@opindex fsyntax-only
+Stop after semantic analysis: check the program, report diagnostics, and
+produce no assembly, object file or executable (@file{C23/Driver/Main.lean}).
+This is the only @option{-f} option that stops the compilation early.  Combined with
+@option{-E}, preprocessing still runs and its output is written as usual.
+
+@anchor{-fPIC}
+@item -fPIC
+@itemx -fpic
+@opindex fPIC
+@opindex fpic
+Generate position-independent code suitable for shared libraries
+(@file{C23/Driver/Options.lean}, @file{C23/CG/Pic.lean}).  Accesses to
+preemptible symbols --- all non-@code{static} global symbols, whether or
+not they are defined in this module, extern declarations and weak symbols
+--- and their addresses --- are lowered to a load of
+the symbol's GOT slot with @code{sym@@GOTPCREL(%rip)}, and calls to
+preemptible functions go through the PLT (@code{name@@PLT}); the assembler
+and linker resolve these to @code{R_X86_64_REX_GOTPCRELX}/@code{R_X86_64_PLT32}
+relocations, so objects link with @command{ld.lld -shared} with zero text
+relocations.  TU-local @code{static} symbols and @code{.L} labels keep direct
+%rip-relative addressing; @code{__thread} variables switch from the static
+case's local-exec model (@code{sym@@tpoff}) to the initial-exec model
+(@code{sym@@gottpoff}).  The macro @code{__PIC__} (and @code{__pic__}) is defined to
+@code{2} when this option is active.  @option{-fno-pic}/@option{-fno-PIC}
+restore the default static, position-dependent code generation.
+
+@item -fPIE
+@itemx -fpie
+@opindex fPIE
+@opindex fpie
+Generate code for a position-independent executable (@file{C23/Driver/Options.lean},
+@file{C23/CG/Pic.lean}): like @option{-fPIC}, accesses to preemptible symbols go
+through the GOT and calls to preemptible functions through the PLT, but the code
+additionally assumes that every symbol resolves inside the final executable, so
+the link needs no symbol to be preemptible (@pxref{Link Options}).  The macros
+@code{__PIE__} and @code{__pie__} are defined to @code{2} while this option is
+active (as is @code{__PIC__}; GCC defines @code{__PIE__} to @code{1} for
+@option{-fpie}, c23cc always uses @code{2}).  @option{-fno-pie}/@option{-fno-PIE}
+turn the PIE code generation back off and remove the @code{__PIE__}/@code{__pie__}
+macros; the last of @option{-fPIE}/@option{-fpie}/@option{-fno-pie}/
+@option{-fno-PIE} on the command line wins, and @option{-fno-pie} leaves the
+@option{-fPIC} state alone, so after @option{-fPIE -fno-pie} the
+@code{__PIC__}/@code{__pic__} macros are still defined.  The link option
+@option{-pie} implies @option{-fPIE} for the compilations of the same
+invocation.  With @option{-fsyntax-only} no code is generated, so a
+@option{-fPIE}-family option is reported as unused there
+(@samp{c23cc: warning: option '-fpie' is not used in this compilation mode and
+was ignored}); with @option{-E} the macros are defined and the option is
+accepted silently.
+
+@item -fomit-frame-pointer
+@itemx -fno-omit-frame-pointer
+@opindex fomit-frame-pointer
+@opindex fno-omit-frame-pointer
+Omit (or keep) the frame pointer.  Accepted, but produces an @samp{unrecognized command-line option} warning, and is ignored: every function has
+a frame pointer.  The prologue is always @code{pushq %rbp; movq %rsp, %rbp}
+followed by @code{subq $@var{N}, %rsp} when the function needs stack space,
+and the epilogue restores @code{%rsp} from @code{%rbp} with @code{leave}
+(@file{C23/CG/Frame.lean}); frame slots and incoming stack arguments are
+always addressed relative to @code{%rbp}.
+
+@item -fstack-protector
+@itemx -fstack-protector-all
+@itemx -fstack-protector-strong
+@itemx -fno-stack-protector
+@opindex fstack-protector
+@opindex fstack-protector-all
+@opindex fstack-protector-strong
+@opindex fno-stack-protector
+Emit stack-protector canaries against stack-smashing attacks.  Accepted, but
+produces an @samp{unrecognized command-line option} warning, and is ignored:
+no canary word or check is ever emitted; the prologue and epilogue
+are exactly the fixed sequence described under
+@option{-fomit-frame-pointer} above (@file{C23/CG/Frame.lean}).
+
+@item -fcommon
+@itemx -fno-common
+@opindex fcommon
+@opindex fno-common
+Choose how tentative definitions (@code{int x;} at file scope) are emitted.
+Accepted, but produces an @samp{unrecognized command-line option} warning, and is ignored: a tentative definition always becomes an ordinary,
+zero-initialized definition in @code{.bss}; the object format has no common
+symbols at all (@file{C23/CG/Main.lean}, @file{C23/Sema/Stmt.lean}).
+
+@item -fwrapv
+@opindex fwrapv
+Assume signed arithmetic wraps around.  Accepted, but produces an @samp{unrecognized command-line option} warning, and is ignored: this is
+always the behavior.  Signed addition, subtraction and multiplication wrap
+in two's complement; only division by zero, @code{INT_MIN / -1} and shift
+counts greater than or equal to the width are undefined
+(@file{C23/Spec/IRSem.lean}).
+
+@item -ftrapv
+@opindex ftrapv
+Trap on signed overflow.  Accepted, but produces an @samp{unrecognized command-line option} warning, and is ignored: no trap is generated;
+signed overflow wraps as described for @option{-fwrapv}.
+
+@item -fshort-enums
+@opindex fshort-enums
+Give enumerations the smallest integer type that fits their values.
+Accepted, but produces an @samp{unrecognized command-line option} warning
+and is ignored: enumeration sizes already follow the C23 rule --- the
+underlying type is @code{int} when every enumerator value fits, otherwise
+the first of @code{unsigned int}, @code{long}, @code{unsigned long},
+@code{long long} and @code{unsigned long long} that fits, or the fixed
+underlying type of a C23 @code{enum} with a fixed underlying type
+(@file{C23/Sema/Decl.lean}).  An enumeration is never smaller than
+@code{int}, so this option would have nothing to change.
+
+@item -ffast-math
+@opindex ffast-math
+Relax floating-point rules for speed.  Accepted, but produces an @samp{unrecognized command-line option} warning, and is ignored:
+floating-point arithmetic is always compiled to the IEEE operations of the
+target (@code{addss}/@code{mulsd}/@code{sqrtss}/@dots{} for @code{float}
+and @code{double}, x87 for @code{long double}) with no relaxation
+(@file{C23/CG/ISelFloat.lean}).
+
+@item -fstrict-aliasing
+@itemx -fno-strict-aliasing
+@opindex fstrict-aliasing
+Enable (or disable) optimizations based on type aliasing rules.  Accepted, but produces an @samp{unrecognized command-line option} warning, and is ignored: no pass assumes two pointers of different types do not
+alias, and the optimizer never reorders or deletes memory accesses based on
+aliasing (@file{C23/Opt/Pipeline.lean}).
+
+@item -fdata-sections
+@itemx -ffunction-sections
+@opindex fdata-sections
+@opindex ffunction-sections
+Place each function or data object in its own section.  Accepted, but produces an @samp{unrecognized command-line option} warning, and is ignored: every function is emitted into the single @code{.text} section and
+every global into @code{.data}, @code{.rodata} or @code{.bss}
+(@code{.tdata}/@code{.tbss} for thread-local objects)
+(@file{C23/CG/Frame.lean}, @file{C23/CG/Main.lean}).
+@end table
+
+Any other option beginning with @option{-f} is accepted and ignored in the
+same way.  The options that do influence the generated code are the
+position-independence options @option{-fPIC}/@option{-fpic} (and
+@option{-fno-pic}/@option{-fno-PIC}, which restore the default), the
+position-independent-executable options @option{-fPIE}/@option{-fpie} (and
+@option{-fno-pie}/@option{-fno-PIE}, which restore the default) and the
+optimization level (@pxref{Optimize Options}).

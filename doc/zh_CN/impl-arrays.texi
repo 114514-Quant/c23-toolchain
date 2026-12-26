@@ -1,0 +1,21 @@
+@c doc/impl-arrays.texi -- DOC-IMPL-ARRAYS
+@node Arrays and pointers implementation
+@section 数组与指针实现
+@cindex 指针到整数的转换
+@cindex 整数到指针的转换
+@cindex 指针减法
+@cindex ptrdiff_t
+
+本节说明 ISO/IEC 9899:2024 附录 J.3.8 中就数组与指针标记为实现定义的方面上 @command{c23cc} 的行为。每一项先引用标准的要求，再说明本实现的做法。
+
+@itemize @bullet
+@item
+@cite{指针与整数相互转换的结果（6.3.2.3）。}
+
+指针与整数之间只在显式强制转换时发生转换；除空指针常量和 @code{nullptr_t} 之外，二者之间没有隐式转换（@code{convertCast}，@file{C23/Sema/ExprOps.lean}）。所有指针的宽度都是 8 字节，与 @code{long} 和 @code{unsigned long} 相同（@code{intptr_t} 和 @code{uintptr_t} 在 @code{<stdint.h>} 中），并且两个方向的转换都保留位模式：@code{(uintptr_t)p} 的整数结果就是 @code{p} 的 64 位地址值，而 @code{(T *)i} 的指针结果是其值为整数 @code{i} 对 @math{2^64} 取模的地址。向更窄整数类型的强制转换会截断到目标宽度（对 @math{2^N} 取模）；不会引发信号。空指针转换为整数 0，而整数 0——与任何空指针常量或 @code{nullptr} 一样——转换为每一种指针类型并产生空指针（@code{nullToPtr} 在 @file{C23/IR/LowerExpr.lean} 中降级为常量 0）。
+
+@item
+@cite{同一数组两个元素指针相减结果的大小（6.5.7）。}
+
+同一数组两个元素指针相减的结果类型为 @code{ptrdiff_t}，即 @code{long}——一个 8 字节有符号类型，@code{PTRDIFF_MAX} 等于 @code{INT64_MAX}（@code{CType.ptrdiffT}，@file{C23/Core/Types.lean}；@file{tests/c/lang/types_int/ptrdiff_static.c}）。其结果为两个地址之间的字节差除以元素类型的大小，有符号除法向零截断（由 @file{C23/Sema/ExprOps.lean} 中 @code{pointerArith} 构造、@file{C23/IR/LowerExpr.lean} 中 @code{ptrDiffOf} 构建的 @code{ptrDiff} 节点）；对 @code{char} 指针而言，结果就是字节差本身（@file{tests/c/lang/expr_ptr/arith_diff.c}）。
+@end itemize

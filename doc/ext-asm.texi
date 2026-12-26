@@ -1,0 +1,296 @@
+@c doc/ext-asm.texi -- DOC-EXT-ASM
+@node Inline Asm
+@chapter Inline Asm
+@cindex inline asm
+@cindex asm statement
+@cindex GNU extensions, inline asm
+
+The @command{c23cc} compiler supports the GNU C inline assembly
+statement, in both its @dfn{basic} and its @dfn{extended} form, for the
+x86-64 target.  Inline asm lets a C function emit hand-written machine
+instructions --- @code{syscall}, @code{cpuid}, @code{rdtsc},
+@code{bswap}, atomic operations, and the like --- while the compiler
+still tracks the C variables the assembly reads and writes.  The
+checking is done in @file{C23/Sema/Asm.lean}, the lowering to the
+intermediate representation in @file{C23/IR/LowerAsm.lean}, and the
+register allocation and template expansion in
+@file{C23/CG/InlineAsm.lean}; the emitted text is assembled by the
+built-in assembler (@pxref{The Assembler}).
+
+@menu
+* Basic Asm::            @code{__asm__ ("...")} with no operands.
+* Extended Asm::         @code{:} outputs, inputs and clobbers.
+* Asm Goto Labels::      @code{goto} with C label targets.
+* Asm Constraints::      Constraint letters and modifiers.
+* Asm Template Modifiers::  @code{%b}, @code{%w}, @code{%k}, @code{%q}, @dots{}
+* Inline Asm Limitations::  What is not supported.
+@end menu
+
+@node Basic Asm
+@section Basic Asm
+@cindex basic asm
+
+The basic form passes an assembly template through to the assembler
+verbatim:
+
+@example
+__asm__ (".text");
+__asm__ ("my_label:");
+@end example
+
+A basic @code{asm} may appear inside a function or at file scope.  It
+is always implicitly volatile: the text is emitted exactly where the
+statement appears, in program order, and is never moved across
+@code{asm volatile} statements.  An @code{asm} whose template is
+followed by operand colons is parsed as extended asm
+(@ref{Extended Asm}), even when every operand list is empty; with
+empty lists the template is still emitted verbatim.  The
+@code{asm goto} form, which transfers control to C labels, is
+described in @ref{Asm Goto Labels}.
+
+@node Extended Asm
+@section Extended Asm
+@cindex extended asm
+
+The extended form binds C expressions to assembly operands:
+
+@example
+__asm__ @var{qualifiers} ("@var{template}" : @var{outputs} : @var{inputs} : @var{clobbers});
+@end example
+
+@var{qualifiers} is usually @code{volatile}; without it the compiler
+may delete an @code{asm} whose outputs are unused.  @var{outputs} is a
+comma-separated list of @code{[@var{name}] "@var{constraint}"
+(@var{expression})} entries, @var{inputs} the same without the
+@code{=} of an output constraint, and @var{clobbers} a list of
+register or special names the assembly destroys.
+
+@smallexample
+long a = 4, b = 5, sum;
+__asm__ ("addq %1, %0" : "+r"(a) : "r"(b));
+sum = a;                       /* 9 */
+@end smallexample
+
+Output expressions must be modifiable lvalues (variables, dereferences,
+array elements, structure members --- not bit-fields, not constants, not
+rvalues).  Input expressions are converted to rvalues, so any scalar
+expression may be an input.  An output marked @code{+} is both read and
+written: its old value is passed to the assembly as an input and the
+result is stored back afterwards.  A plain @code{=} output is written
+only; the compiler assumes the assembly does not read it and does not
+pass its old value in.
+
+The compiler stores register outputs back to their lvalues after the
+@code{asm} completes, and a @code{memory} clobber or a memory output
+makes the compiler assume the assembly may have written to any memory
+that is reachable, so cached values are reloaded afterwards.
+
+@node Asm Goto Labels
+@section Asm Goto Labels
+@cindex asm goto
+
+The @code{goto} qualifier turns an extended @code{asm} into a
+control-flow transfer: the template may jump to C labels given in a
+trailing colon-separated list.
+
+@example
+__asm__ @var{qualifiers} goto ("@var{template}" : @var{outputs} : @var{inputs} : @var{clobbers} : @var{labels});
+@end example
+
+@var{labels} is a comma-separated list of C labels, referenced from
+the template as @code{%l@var{n}} (numbered like the other operands,
+after all outputs and inputs, where a read-write @code{+} output also
+occupies the input number of its implicit initial value) or
+@code{%l[@var{name}]}.  Every label
+must be referenced by a jump in the template, and the @code{asm} must
+be written so that each label is reached only when that is valid at
+the jump site.  An @code{asm goto} is implicitly volatile.
+
+The template's fallthrough path continues with the next statement;
+a jump to a label transfers control to that label's statement.  The
+compiler implements the dispatch with a hidden selector output that
+the template's label jumps set, so outputs are stored back on every
+path out of the @code{asm}:
+
+@example
+int r = 0;
+__asm__ goto ("movl $5, %0\n\tjmp %l1" : "=r"(r) : : : done);
+r = 7;              /* skipped when the asm jumps */
+done:
+return r;           /* 5 */
+@end example
+
+@node Asm Constraints
+@section Asm Constraints
+@cindex asm constraints
+
+Each operand carries one constraint string: at most one kind letter
+(or matching digit) plus the modifiers @code{=} (output only),
+@code{+} (read-modify-write output) and @code{&} (early clobber).  The
+supported kind letters are:
+
+@table @asis
+@item @code{r}, @code{q}
+A general register operand.  The compiler allocates one of the seven
+general registers it keeps for inline asm (@code{%rax}, @code{%rcx},
+@code{%rdx}, @code{%rsi}, @code{%rdi}, @code{%r8}, @code{%r9}).
+@item @code{a}, @code{b}, @code{c}, @code{d}, @code{S}, @code{D}
+A fixed register: @code{%rax}, @code{%rbx}, @code{%rcx}, @code{%rdx},
+@code{%rsi}, @code{%rdi} respectively.  Two operands pinned to the same
+fixed register, or a fixed register that is also clobbered, are
+rejected with @samp{asm operands/clobbers conflict on %rax}.
+@item @code{Q}
+One of the four byte-accessible registers @code{%rax}, @code{%rbx},
+@code{%rcx}, @code{%rdx} (GCC's @code{Q} class on x86-64); the
+compiler picks one that the template's fixed registers leave free.
+@item @code{m}
+A memory operand.  The operand must be an lvalue; its @emph{address} is
+passed to the assembly, and the template refers to it with the usual
+memory-operand syntax, e.g. @code{"movl %1, %0"} with both operands
+@code{m}.  An @code{m} output is written in place, no store-back is
+emitted.
+@item @code{i}
+An immediate operand, folded before code generation: an integer
+constant expression prints as @code{$}@var{n}, and a @dfn{link-time
+address constant} --- @code{&@var{obj}}, a function designator,
+@code{&@var{arr}[const]} --- prints as @code{$}@var{sym} (plus its
+offset); with @code{%p}/@code{%P} it prints bare (@pxref{Asm Template
+Modifiers}).
+@item @code{n}
+An immediate @emph{integer} operand; the expression must be an integer
+constant expression and is folded before code generation.  Address
+constants are not accepted.
+@item @code{I}
+An immediate integer in the range 0 to 31 (the shift-amount range of
+the x86-64 shift instructions).
+@item @code{Z}
+An immediate integer operand like @code{i}: the x86-64 32-bit
+zero-extending immediate, accepted by GCC for the 32-bit arithmetic
+instructions; it is folded like @code{i}.
+@item @code{x}
+An SSE register operand.  Float operands may also sit under a
+general-purpose constraint (@code{r}, @code{q}, @code{g}, the fixed
+letters): they are punned through a same-size scratch slot, and an
+integer under @code{x} is punned the same way, so the register class
+always matches the operand type.
+@item @code{t}, @code{u}
+The x87 registers @code{%st(0)} (top of stack) and @code{%st(1)}.  The
+operand holds a @code{long double}, @code{double} or @code{float}
+value in an x87 register: inputs are loaded with @code{fld} before the
+template runs (a @code{t} input ends up in @code{%st(0)}, a @code{u}
+input in @code{%st(1)}), and outputs are stored back with
+@code{fstp}/@code{fst} and popped after it, so a @code{t} output is
+consumed from the top of the x87 stack.  Following GCC, an input the
+template pops should also be listed in the clobber list.
+@item @code{g}
+A general register, memory, or immediate operand, chosen by the
+compiler.
+@item @code{p}
+A valid memory @emph{address} operand.  Unlike @code{m} the operand is
+an rvalue whose @emph{value} is the address (a pointer or integer), so
+the compiler loads it into a register the template dereferences; a
+link-time address constant (@code{&@var{obj}}, @code{&@var{arr}[const]})
+is folded like an @code{i} operand instead.  Under @code{%a} a register
+operand prints as @code{(%}@var{reg}@code{)} and a folded constant as
+@code{@var{sym}+@var{off}(%rip)}; bare, a register prints as its name
+and a constant as @code{$}@var{sym}.  @code{p} is input-only: an output
+constraint @code{=p} is rejected.
+@end table
+
+A digit @code{0}--@code{9} is a @dfn{matching constraint}: the input is
+bound to the same register as the numbered output operand, so the
+assembly can use one register for both.  The digit must reference an
+existing output operand that is a register output; matching to a
+memory output, to a @code{+} (read-modify-write) output, or to a
+nonexistent operand is rejected.
+
+A constraint string may carry several kind letters as one
+@dfn{single alternative} (@code{"rm"}, @code{"rq"}, @code{"ri"}): the
+operand is resolved to the first letter that can hold it, exactly as
+GCC resolves a single-alternative multi-letter constraint.  The
+@dfn{comma-alternative} form (@code{"@{r,m@}"}) is not supported.
+
+@node Asm Template Modifiers
+@section Asm Template Modifiers
+@cindex asm template modifiers
+
+Inside the template of an extended @code{asm}, @code{%@var{n}} inserts operand @var{n},
+@code{%[@var{name}]} inserts the operand named @var{name}, @code{%%}
+inserts a literal @code{%}, and @code{%=} inserts a number unique to
+this @code{asm} instance (useful for local labels).  An operand
+reference may carry a size modifier that selects the width of the
+register printed for a general-register operand:
+
+@table @code
+@item %b@var{n}
+8-bit form (@code{%al}, @code{%bl}, @dots{})
+@item %h@var{n}
+High-byte form of an @code{a}/@code{b}/@code{c}/@code{d} register
+(@code{%ah}, @code{%bh}, @code{%ch}, @code{%dh}); applied to any other
+register it is rejected, as in GCC
+@item %w@var{n}
+16-bit form (@code{%ax}, @dots{})
+@item %k@var{n}
+32-bit form (@code{%eax}, @dots{})
+@item %q@var{n}
+64-bit form (@code{%rax}, @dots{})
+@end table
+
+@smallexample
+unsigned char a = 0xff, b = 2;
+__asm__ ("addb %b1, %b0" : "+a"(a) : "r"(b));   /* a == 1 */
+@end smallexample
+
+Without a modifier a general-register operand prints in its natural
+width for the operand's type.  @code{%c@var{n}} prints an immediate
+without punctuation, @code{%n@var{n}} prints the @emph{negated}
+immediate without punctuation, and @code{%p@var{n}} / @code{%P@var{n}}
+print a symbol or link-time address constant bare --- no @code{$}, no
+PIC suffix --- for use in @code{.long} data and jump targets.
+@code{%a@var{n}} prints an address expression: @code{(%reg)} for a
+register operand, @code{sym+off(%rip)} for a link-time address
+constant (the @code{(%rip)} is added automatically), and the bare
+constant for an integer immediate.  A memory operand (@code{m}) is
+rejected with a diagnostic.  @code{%l@var{n}} references an @code{asm goto} label operand
+(@pxref{Asm Goto Labels}); it is only valid in the @code{asm goto}
+form and is rejected elsewhere.
+
+@node Inline Asm Limitations
+@section Inline Asm Limitations
+@cindex inline asm limitations
+
+The inline asm support is deliberately small; the following GCC
+features are not available and are rejected with diagnostics:
+
+@itemize @bullet
+@item
+Output labels (GCC's @code{%l@var{n}} on an @code{asm} output operand,
+which makes the asm jump to a label given for that output); only the
+@code{asm goto} label list is supported (@pxref{Asm Goto Labels}).
+@item
+Multiple alternatives in a constraint string.
+@item
+Constraint letters beyond those listed in @ref{Asm Constraints};
+in particular there is no @code{f} x87-stack constraint (only
+@code{t}/@code{u}), no @code{v} (lower SSE) constraint, no @code{A},
+@code{e}, @code{J}, @code{K}, @code{L}, @code{M}, @code{N} and
+@code{O}.
+@item
+Directives (@code{.word}, @code{.long}, @dots{}) inside an inline asm
+template are rejected; use file-scope basic @code{asm} for data.
+@item
+Bit-field members as @code{asm} operands (GCC accepts them); a
+bit-field operand is rejected with @samp{asm bit-field operands are
+not supported}.
+@item
+The register pool for @code{r} operands is seven general registers
+(@code{%rax}, @code{%rcx}, @code{%rdx}, @code{%rsi}, @code{%rdi},
+@code{%r8}, @code{%r9}); @code{%r10}/@code{%r11} are reserved as the
+register allocator's spill scratch.  @code{%rbx} is reachable through
+the fixed-letter constraint @code{b} and is saved and restored by the
+generated code when used; the remaining callee-saved registers
+(@code{%r12}--@code{%r15}) are not reachable from inline asm at all.
+The @code{%h} high-byte modifier is accepted by the front end, and
+templates that use it assemble correctly: @code{addb %b1, %h0} with
+@code{"+a"(c)} generates @code{addb %cl, %ah}.
+@end itemize

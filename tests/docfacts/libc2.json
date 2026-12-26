@@ -1,0 +1,271 @@
+[
+  {
+    "id": "libc2-annexk-rsize-max",
+    "probe": {
+      "src": "#define __STDC_WANT_LIB_EXT1__ 1\n#include <stdio.h>\n#include <stdint.h>\n#include <string.h>\nint main(void){ printf(\"%llu\\n\", (unsigned long long)RSIZE_MAX); return 0; }\n",
+      "cflags": []
+    },
+    "expect": "9223372036854775807",
+    "docs": [
+      {
+        "files": [
+          "doc/libc-annexk.texi",
+          "doc/zh_CN/libc-annexk.texi"
+        ],
+        "require": [
+          "RSIZE_MAX"
+        ],
+        "forbid": [
+          "RSIZE_MAX is undefined"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "libc2-annexk-types",
+    "probe": {
+      "src": "#define __STDC_WANT_LIB_EXT1__ 1\n#include <stdio.h>\n#include <string.h>\nint main(void){ printf(\"%d %d\\n\", (int)sizeof(errno_t), (int)sizeof(rsize_t)); return 0; }\n",
+      "cflags": []
+    },
+    "expect": "4 8",
+    "docs": [
+      {
+        "files": [
+          "doc/libc-annexk.texi",
+          "doc/zh_CN/libc-annexk.texi"
+        ],
+        "require": [
+          "errno_t",
+          "rsize_t"
+        ],
+        "forbid": [
+          "errno_t is unsigned"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "libc2-strcpy-s-violation",
+    "probe": {
+      "src": "#define __STDC_WANT_LIB_EXT1__ 1\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\nstatic int fired = 0;\nstatic void myh(const char *restrict m, void *restrict p, errno_t e){ (void)m; (void)p; (void)e; fired++; }\nint main(void){\n  set_constraint_handler_s(myh);\n  char dst[8] = \"init\";\n  errno_t r = strcpy_s(dst, 5, \"abcdef\");\n  printf(\"%d %d %d\\n\", (int)r, fired, dst[0] == 0);\n  return 0;\n}\n",
+      "cflags": []
+    },
+    "expect": "34 1 1",
+    "docs": [
+      {
+        "files": [
+          "doc/libc-annexk.texi",
+          "doc/zh_CN/libc-annexk.texi"
+        ],
+        "require": [
+          "strcpy_s"
+        ],
+        "forbid": [
+          "strcpy_s never calls the handler"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "libc2-snprintf-s-truncate",
+    "probe": {
+      "src": "#define __STDC_WANT_LIB_EXT1__ 1\n#include <stdio.h>\nint main(void){\n  char buf[4];\n  int n = snprintf_s(buf, sizeof buf, \"%s\", \"abcdefgh\");\n  printf(\"%s %d\\n\", buf, n);\n  return 0;\n}\n",
+      "cflags": []
+    },
+    "expect": "abc 8",
+    "docs": [
+      {
+        "files": [
+          "doc/libc-annexk-io.texi",
+          "doc/zh_CN/libc-annexk-io.texi"
+        ],
+        "require": [
+          "snprintf_s"
+        ],
+        "forbid": []
+      }
+    ]
+  },
+  {
+    "id": "libc2-printf-s-n",
+    "probe": {
+      "src": "#define __STDC_WANT_LIB_EXT1__ 1\n#include <stdio.h>\n#include <stdlib.h>\nstatic int fired = 0;\nstatic void myh(const char *restrict m, void *restrict p, errno_t e){ (void)m; (void)p; (void)e; fired = 1; }\nint main(void){\n  set_constraint_handler_s(myh);\n  printf_s(\"abc%n\", (int *)0);\n  printf(\"%d\\n\", fired);\n  return 0;\n}\n",
+      "cflags": []
+    },
+    "expect": "abc1",
+    "docs": [
+      {
+        "files": [
+          "doc/libc-annexk-io.texi",
+          "doc/zh_CN/libc-annexk-io.texi"
+        ],
+        "require": [
+          "printf_s"
+        ],
+        "forbid": []
+      }
+    ]
+  },
+  {
+    "id": "libc2-fe-dec-round",
+    "probe": {
+      "src": "#include <stdio.h>\n#include <math.h>\n#include <fenv.h>\nint main(void){\n  fe_dec_setround(FE_DEC_UPWARD);\n  _Decimal64 x = 1.0DD/3.0DD;\n  printf(\"%.1Df \", x);\n  fe_dec_setround(FE_DEC_DOWNWARD);\n  x = 1.0DD/3.0DD;\n  printf(\"%.1Df\\n\", x);\n  return 0;\n}\n",
+      "cflags": []
+    },
+    "expect": "0\\.4 0\\.3",
+    "docs": [
+      {
+        "files": [
+          "doc/libc-decimal.texi",
+          "doc/zh_CN/libc-decimal.texi"
+        ],
+        "require": [
+          "fe_dec_setround"
+        ],
+        "forbid": []
+      }
+    ]
+  },
+  {
+    "id": "libc2-dfp-quantum-add",
+    "probe": {
+      "src": "#include <stdio.h>\nint main(void){ _Decimal64 s = 1.50DD + 2.50DD; printf(\"%Df\\n\", s); return 0; }\n",
+      "cflags": []
+    },
+    "expect": "4\\.00",
+    "docs": [
+      {
+        "files": [
+          "doc/libc-decimal.texi",
+          "doc/zh_CN/libc-decimal.texi"
+        ],
+        "require": [
+          "quantized64"
+        ],
+        "forbid": []
+      }
+    ]
+  },
+  {
+    "id": "libc2-dfp-llquantexp",
+    "probe": {
+      "src": "#include <stdio.h>\n#include <math.h>\nint main(void){ printf(\"%lld %lld %lld\\n\", llquantexpd64(1.50DD), llquantexpd64(1e10DD), llquantexpd64(0.000DD)); return 0; }\n",
+      "cflags": []
+    },
+    "expect": "-2 10 -3",
+    "docs": [
+      {
+        "files": [
+          "doc/libc-decimal.texi",
+          "doc/zh_CN/libc-decimal.texi"
+        ],
+        "require": [
+          "llquantexpd64"
+        ],
+        "forbid": []
+      }
+    ]
+  },
+  {
+    "id": "libc2-fenv-encodings",
+    "probe": {
+      "src": "#include <stdio.h>\n#include <fenv.h>\nint main(void){ printf(\"%x %x %x %x %x %x\\n\", FE_INVALID, FE_DIVBYZERO, FE_OVERFLOW, FE_UNDERFLOW, FE_INEXACT, FE_ALL_EXCEPT); return 0; }\n",
+      "cflags": []
+    },
+    "expect": "1 4 8 10 20 3d",
+    "docs": [
+      {
+        "files": [
+          "doc/libc-fenv-signal.texi",
+          "doc/zh_CN/libc-fenv-signal.texi"
+        ],
+        "require": [
+          "FE_ALL_EXCEPT"
+        ],
+        "forbid": [
+          "FE_ALL_EXCEPT is 0x3f"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "libc2-fenv-round-tie",
+    "probe": {
+      "src": "#include <stdio.h>\n#include <fenv.h>\nint main(void){\n  fesetround(FE_DOWNWARD); volatile double d = 1.0 + 0x1p-53;\n  fesetround(FE_UPWARD);   volatile double u = 1.0 + 0x1p-53;\n  printf(\"%.17g %.17g\\n\", d, u);\n  return 0;\n}\n",
+      "cflags": []
+    },
+    "expect": "1 1\\.0000000000000002",
+    "docs": [
+      {
+        "files": [
+          "doc/libc-fenv-signal.texi",
+          "doc/zh_CN/libc-fenv-signal.texi"
+        ],
+        "require": [
+          "FE_DOWNWARD"
+        ],
+        "forbid": []
+      }
+    ]
+  },
+  {
+    "id": "libc2-pthread-errorcheck",
+    "probe": {
+      "src": "#include <stdio.h>\n#include <pthread.h>\n#include <errno.h>\nint main(void){\n  pthread_mutex_t m;\n  pthread_mutexattr_t a;\n  pthread_mutexattr_init(&a);\n  pthread_mutexattr_settype(&a, PTHREAD_MUTEX_ERRORCHECK);\n  pthread_mutex_init(&m, &a);\n  pthread_mutex_lock(&m);\n  int r = pthread_mutex_lock(&m);\n  printf(\"%d\\n\", r == EDEADLK);\n  return 0;\n}\n",
+      "cflags": []
+    },
+    "expect": "1",
+    "docs": [
+      {
+        "files": [
+          "doc/libc-threads-sync.texi",
+          "doc/zh_CN/libc-threads-sync.texi"
+        ],
+        "require": [
+          "PTHREAD_MUTEX_ERRORCHECK"
+        ],
+        "forbid": []
+      }
+    ]
+  },
+  {
+    "id": "libc2-getline-lengths",
+    "probe": {
+      "src": "#define _DEFAULT_SOURCE\n#include <stdio.h>\n#include <stdlib.h>\nint main(void){\n  FILE *f = fopen(\"t_dfl.txt\", \"w\");\n  fputs(\"alpha\\nbe\\nlast-no-newline\", f); fclose(f);\n  f = fopen(\"t_dfl.txt\", \"r\");\n  int i = 0; long acc = 0; ssize_t len; char *line = 0; size_t cap = 0;\n  while ((len = getline(&line, &cap, f)) != -1 && i < 3) { acc = acc*100 + len; i++; }\n  printf(\"%ld\\n\", acc);\n  free(line); fclose(f);\n  remove(\"t_dfl.txt\");\n  return 0;\n}\n",
+      "cflags": []
+    },
+    "expect": "60315",
+    "docs": [
+      {
+        "files": [
+          "doc/libc-getline.texi",
+          "doc/zh_CN/libc-getline.texi"
+        ],
+        "require": [
+          "getline"
+        ],
+        "forbid": []
+      }
+    ]
+  },
+  {
+    "id": "libc2-strfromd-quantum",
+    "probe": {
+      "src": "#include <stdio.h>\n#include <stdlib.h>\nint main(void){\n  _Decimal64 a = 1.50DD;\n  char buf[32];\n  int n = strfromd64(buf, sizeof buf, \"%f\", a);\n  printf(\"%s %d\\n\", buf, n);\n  return 0;\n}\n",
+      "cflags": []
+    },
+    "expect": "1\\.50 4",
+    "docs": [
+      {
+        "files": [
+          "doc/libc-decimal.texi",
+          "doc/zh_CN/libc-decimal.texi"
+        ],
+        "require": [
+          "strfromd64"
+        ],
+        "forbid": []
+      }
+    ]
+  }
+]

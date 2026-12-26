@@ -1,0 +1,8 @@
+nodes=10
+fail: 0 0 0 1 2 0 3 0 3
+text=ushersheishishersheededsbchceabcasdcccachesddebeaedscdahbbacsdecdcbdashedabebbsebaebhdacsdaecdeees
+he     count=6 first=2
+she    count=5 first=1
+his    count=1 first=10
+hers   count=2 first=2
+verify=1

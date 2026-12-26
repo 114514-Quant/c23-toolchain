@@ -1,0 +1,246 @@
+@c doc/libc-posix-extra.texi -- POSIX Extra Interfaces.
+@node POSIX Supplementary Interfaces
+@chapter POSIX Supplementary Interfaces
+@cindex POSIX supplementary interfaces
+@cindex uname
+@cindex resource limits
+@cindex terminal interface
+@cindex scatter-gather I/O
+@cindex user database
+
+This section documents the POSIX supplementary interfaces of the C
+library: system identification (@code{uname}), resource limits and
+usage (@code{getrlimit}, @code{setrlimit}, @code{getrusage}), device
+control (@code{ioctl}), the terminal interface (@code{<termios.h>}),
+scatter-gather I/O (@code{readv}, @code{writev}) and the user database
+(@code{getpwuid}, @code{getpwnam}).  The declarations live in the
+headers @file{include/sys/utsname.h}, @file{include/sys/resource.h},
+@file{include/sys/ioctl.h}, @file{include/termios.h},
+@file{include/sys/uio.h} and @file{include/pwd.h}; the implementations
+are the C files under @file{libc/src/posix/extra/}.
+
+All of these facilities are thin wrappers over the Linux system calls
+listed in @file{libc/src/internal/syscall.h}; every wrapper converts a
+failed system call (@code{-errno} result) into a @code{-1} return value
+with @code{errno} set, like the rest of the library.
+
+@menu
+* System Identification::       @code{uname} and @code{struct utsname}.
+* Resource Limits::             @code{getrlimit} and @code{setrlimit}.
+* Resource Usage::              @code{getrusage}.
+* Device Control::              @code{ioctl} and window size.
+* Terminal Interface::          @code{<termios.h>}.
+* Scatter-Gather I/O::          @code{readv} and @code{writev}.
+* User Database::               @code{getpwuid} and @code{getpwnam}.
+@end menu
+
+@node System Identification
+@section System Identification
+@cindex uname
+@cindex system name
+
+@file{include/sys/utsname.h} declares @code{struct utsname} and the
+function @code{uname}:
+
+@example
+struct utsname @{
+    char sysname[65];     /* operating system name */
+    char nodename[65];    /* name within the network */
+    char release[65];     /* operating system release */
+    char version[65];     /* operating system version */
+    char machine[65];     /* hardware identifier */
+    char domainname[65];  /* NIS/YP domain name */
+@};
+
+int uname(struct utsname *buf);
+@end example
+
+The six 65-byte fields are the layout of the kernel's
+@code{struct new_utsname}, which the @code{uname} system call
+(SYS_uname, 63) fills in one object, so the structure must not be
+changed (@file{include/sys/utsname.h}).  On this target @code{sysname}
+is @code{"Linux"} and @code{machine} is @code{"x86_64"}; the other
+fields are kernel-provided strings.  @code{uname} returns 0 on success;
+a null @var{buf} fails with @code{EFAULT}.
+
+@node Resource Limits
+@section Resource Limits
+@cindex resource limits
+@cindex getrlimit
+@cindex setrlimit
+@cindex RLIMIT_STACK
+
+@file{<sys/resource.h>} declares the limit structure and the two
+functions that read and write it:
+
+@example
+struct rlimit @{
+    rlim_t rlim_cur;   /* soft limit */
+    rlim_t rlim_max;   /* hard limit */
+@};
+
+int getrlimit(int resource, struct rlimit *rlp);
+int setrlimit(int resource, const struct rlimit *rlp);
+@end example
+
+@code{rlim_t} is @code{unsigned long}, the kernel's
+@code{__kernel_ulong_t}; @code{RLIM_INFINITY} is @code{((rlim_t)-1)},
+the kernel's ``no limit'' value.  The resource indices are the Linux
+numbers (@code{RLIMIT_CPU} 0 through @code{RLIMIT_RTTIME} 15); the
+header defines all sixteen, of which the catalog requires
+@code{RLIMIT_STACK}, @code{RLIMIT_NOFILE} and @code{RLIMIT_CORE}
+(@file{include/sys/resource.h}).
+
+@code{getrlimit} passes the index and the output pointer to
+SYS_getrlimit (97); @code{setrlimit} passes a copy of the structure to
+SYS_setrlimit (160).  Both return 0 on success and @code{-1} with
+@code{errno} set on failure: @code{EINVAL} for an out-of-range
+@var{resource} or a soft limit above the hard limit, @code{EPERM} for
+raising the hard limit without privilege.
+
+@node Resource Usage
+@section Resource Usage
+@cindex getrusage
+@cindex RUSAGE_SELF
+
+@code{getrusage} reports the resources consumed by the process:
+
+@example
+int getrusage(int who, struct rusage *r_usage);
+@end example
+
+@code{who} is @code{RUSAGE_SELF} (0), @code{RUSAGE_CHILDREN} (-1) or
+@code{RUSAGE_THREAD} (1).  @code{struct rusage} holds two
+@code{struct timeval} members (@code{ru_utime}, @code{ru_stime})
+followed by fourteen @code{long} counters (@code{ru_maxrss},
+@code{ru_minflt}, @code{ru_majflt}, @code{ru_nvcsw}, @dots{}), which is
+the kernel ABI filled by SYS_getrusage (98)
+(@file{include/sys/resource.h}).  The wrapper passes @var{who} through
+unchanged; an invalid @var{who} fails with @code{EINVAL}.
+
+@node Device Control
+@section Device Control
+@cindex ioctl
+@cindex TIOCGWINSZ
+@cindex window size
+
+@code{<sys/ioctl.h>} declares the variadic device-control function:
+
+@example
+int ioctl(int fd, int request, ...);
+@end example
+
+The third argument, when the caller supplies one, is forwarded to the
+kernel unchanged (SYS_ioctl, 16); callers of requests that take no
+argument pass a null pointer, as with every other C library
+(@file{libc/src/posix/extra/ioctl.c}).  The header defines the
+terminal window-size requests @code{TIOCGWINSZ} (0x5413) and
+@code{TIOCSWINSZ} (0x5414) with their @code{struct winsize} argument
+(four @code{unsigned short} members: @code{ws_row}, @code{ws_col},
+@code{ws_xpixel}, @code{ws_ypixel}), and the generic requests
+@code{FIONREAD} (0x541b, bytes available for reading) and
+@code{FIONBIO} (0x5421, non-blocking mode).  On a descriptor that is
+not a terminal the window-size requests fail with @code{ENOTTY}; on a
+descriptor that is not open, with @code{EBADF}.
+
+@node Terminal Interface
+@section Terminal Interface
+@cindex termios
+@cindex terminal
+@cindex tcgetattr
+@cindex tcsetattr
+
+@code{<termios.h>} declares the POSIX terminal interface on the kernel
+@code{struct termios} (asm-generic @code{termbits.h}, which the header
+mirrors byte for byte: four mode words, the line-discipline byte,
+@code{NCCS} = 32 control characters and the two speed fields):
+
+@example
+typedef unsigned int tcflag_t;
+typedef unsigned char cc_t;
+typedef unsigned int speed_t;
+
+int tcgetattr(int fd, struct termios *termios_p);
+int tcsetattr(int fd, int optional_actions,
+              const struct termios *termios_p);
+void cfmakeraw(struct termios *termios_p);
+speed_t cfgetispeed(const struct termios *termios_p);
+speed_t cfgetospeed(const struct termios *termios_p);
+int cfsetispeed(struct termios *termios_p, speed_t speed);
+int cfsetospeed(struct termios *termios_p, speed_t speed);
+@end example
+
+@code{tcgetattr} is @code{ioctl(fd, TCGETS, ...)} and @code{tcsetattr}
+maps @code{TCSANOW}, @code{TCSADRAIN} and @code{TCSAFLUSH} onto
+@code{TCSETS}, @code{TCSETSW} and @code{TCSETSF}
+(@file{libc/src/posix/extra/termios.c}); an invalid
+@var{optional_actions} fails with @code{EINVAL}.  @code{cfmakeraw}
+clears the input, output and local mode bits that a raw stream must not
+have, selects 8-bit no-parity framing and sets @code{VMIN} = 1,
+@code{VTIME} = 0.  The speed helpers read and write the
+@code{c_ispeed} and @code{c_ospeed} members, which the kernel fills in
+on @code{TCGETS}; the @code{B0} through @code{B4000000} constants are
+the kernel's baud encodings.
+
+@node Scatter-Gather I/O
+@section Scatter-Gather I/O
+@cindex readv
+@cindex writev
+@cindex iovec
+
+@code{<sys/uio.h>} declares the scatter-gather buffers and the two
+functions that consume them:
+
+@example
+struct iovec @{
+    void  *iov_base;   /* base address of the buffer */
+    size_t iov_len;    /* length of the buffer */
+@};
+
+ssize_t readv(int fd, const struct iovec *iov, int iovcnt);
+ssize_t writev(int fd, const struct iovec *iov, int iovcnt);
+@end example
+
+@code{struct iovec} is both the POSIX layout and the kernel ABI, so
+the array is passed to SYS_readv (19) and SYS_writev (20) unchanged
+(@file{libc/src/posix/extra/uio.c}).  @code{readv} scatters the data
+into the buffers in array order and @code{writev} gathers it from
+them; both return the number of bytes transferred, which may be less
+than requested.  The kernel rejects a negative or over-@code{IOV_MAX}
+(1024) @var{iovcnt} with @code{EINVAL}, a bad descriptor with
+@code{EBADF} and an inaccessible buffer with @code{EFAULT}.
+
+@node User Database
+@section User Database
+@cindex passwd
+@cindex getpwuid
+@cindex getpwnam
+@cindex /etc/passwd
+
+@code{<pwd.h>} declares the account structure and the two lookup
+functions:
+
+@example
+struct passwd @{
+    char *pw_name;     /* user name */
+    char *pw_passwd;   /* encrypted password (usually "x") */
+    uid_t pw_uid;      /* user id */
+    gid_t pw_gid;      /* group id */
+    char *pw_gecos;    /* real name / comment field */
+    char *pw_dir;      /* home directory */
+    char *pw_shell;    /* shell program */
+@};
+
+struct passwd *getpwuid(uid_t uid);
+struct passwd *getpwnam(const char *name);
+@end example
+
+The user database is the @file{/etc/passwd} file, one account per line
+with seven colon-separated fields
+@code{name:passwd:uid:gid:gecos:dir:shell}.  Each call rescans the
+file (SYS_open, SYS_read, SYS_close) and returns the first matching
+entry, parsed into a static buffer; the result stays valid until the
+next @code{getpwuid} or @code{getpwnam} call, the POSIX non-reentrant
+convention (@file{libc/src/posix/extra/pwent.c}).  A null pointer is
+returned when no entry matches or the file cannot be read; a null
+@var{name} returns a null pointer without touching the file.

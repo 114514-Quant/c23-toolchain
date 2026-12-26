@@ -1,0 +1,23 @@
+PASS rint(2.5) == 2 (nearest-even)
+PASS rint(3.5) == 4
+PASS nearbyint(2.5) == 2
+PASS roundeven(2.5) == 2
+PASS round(2.5) == 3 (away from zero)
+PASS trunc(-2.5) == -2
+PASS floor(-2.5) == -3
+PASS ceil(-2.5) == -2
+PASS lrint(2.5) == 2
+PASS lround(2.5) == 3
+PASS rint(2.5) downward == 2
+PASS rint(-2.1) downward == -3
+PASS nearbyint(2.1) downward == 2
+PASS lrint(2.9) downward == 2
+PASS rint(2.1) upward == 3
+PASS rint(-2.9) upward == -2
+PASS lrint(2.1) upward == 3
+PASS rint(2.9) towardzero == 2
+PASS rint(-2.9) towardzero == -2
+PASS rint(2.5) raises FE_INEXACT
+PASS nearbyint(2.5) raises nothing
+PASS rint(3.0) exact raises nothing
+nearest-integer probe done: 0 failures

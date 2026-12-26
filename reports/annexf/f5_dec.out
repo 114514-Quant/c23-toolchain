@@ -1,0 +1,34 @@
+0.1  = 0x1.999999999999ap-4 (want 0x1.999999999999ap-4)
+1e23 = 0x1.52d02c7e14af6p+76 (want 0x1.52d02c7e14af6p+76)
+min sub = 0x0.0000000000001p-1022 (want 0x0.0000000000001p-1022)
+max = 0x1.fffffffffffffp+1023 (want 0x1.fffffffffffffp+1023)
+0.5 = 0x1p-1, 2^-1022 = 0x1p-1022
+0.10000000000000001 9.9999999999999992e+22 4.9406564584124654e-324
+0.1 0.333333333333333
+0 2 2 4
+-0 -2
+0.2 0.3
+1e+03
+8e+02
+PASS strtod 0.1
+PASS strtod 1e23
+PASS strtod 5e-324
+PASS strtod 1e-300
+PASS strtod 8.98846567431158e307 (=2^1023)
+PASS strtod DBL_MAX literal
+PASS strtod near DBL_MIN (hard case)
+PASS strtod 1e-40
+PASS strtod 1+epsilon digits
+PASS strtod exact power of two
+PASS strtod pi digits
+PASS strtod -0.0
+PASS strtod -1e9999 -> -inf
+PASS strtod hex strtod
+PASS strtod hex subnormal
+PASS scanf %lf correctly rounded
+strtod 0.1: near=0x1.999999999999ap-4 down=0x1.9999999999999p-4 up=0x1.999999999999ap-4
+NOTE strtod honors rounding mode
+0.100000
+0xc.ccccccccccccccdp-7
+strfromd: 0.10000000000000001
+F.5 decimal probe done: 0 failures

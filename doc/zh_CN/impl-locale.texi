@@ -1,0 +1,87 @@
+@c doc/impl-locale.texi -- LOCALE-IMPL
+@node Locale-specific behavior implementation
+@section 区域设置相关行为的实现
+
+@cindex 区域设置，实现定义行为
+@cindex 实现定义行为，区域设置
+@cindex C 区域设置
+
+本节记录 C23 附录 J.4 中列出的本地化方面的实现定义行为。库恰好支持一个区域设置，@samp{C}，以 UTF-8 作为多字节编码（@file{docs/DESIGN.md}；@file{libc/src/locale/locale.c}）。没有区域设置文件加载，没有 @code{LC_*} 环境变量处理，库中任何地方都没有依赖区域设置的行为：下面每个函数的行为都如同调用过 @code{setlocale(LC_ALL, "C")} 且仅此而已。
+
+@itemize @bullet
+@item
+@cite{源字符集和执行字符集中超出基本字符集的附加成员（5.2.1）。}
+
+无。源字符集和执行字符集恰好是 7 位 ASCII 字符集；基本字符集之外没有附加成员（@file{docs/DESIGN.md}）。
+
+@item
+@cite{执行字符集中超出基本字符集的附加多字节字符的存在、含义和表示（5.2.2）。}
+
+无。多字节编码是 UTF-8（@file{docs/DESIGN.md}），因此基本集之外的多字节字符只以 Unicode 标量值的 UTF-8 编码形式出现；没有定义任何附加多字节字符。
+
+@item
+@cite{用于多字节字符编码的移位状态（5.2.2）。}
+
+无。UTF-8 是无状态编码：@code{mbstate_t} 是一个含两个 @code{unsigned int} 成员的结构，@code{__c23_count} 和 @code{__c23_value}（@file{include/uchar.h}、@file{include/wchar.h}），并且 @code{mbsinit} 对空指针或零计数报告初始状态（@file{libc/src/wchar/wchar.c}）。初始状态是唯一的状态。
+
+@item
+@cite{相继可打印字符的书写方向（5.2.3）。}
+
+从左到右（@file{docs/DESIGN.md}）。
+
+@item
+@cite{小数点字符（7.1.1）。}
+
+句点 @samp{.}，由 @code{localeconv()} 为 @samp{C} 区域设置报告（@file{libc/src/locale/locale.c}）。
+
+@item
+@cite{可打印字符的集合（7.4、7.32.2）。}
+
+7 位 ASCII 可打印字符 U+0020 至 U+007E：@code{isprint} 对 @code{c >= 0x20 && c < 0x7F} 返回非零，@code{iswprint} 对 @code{wint_t} 行为相同（@file{libc/src/ctype/ctype.c}、@file{libc/src/wctype/wctype.c}）。
+
+@item
+@cite{控制字符的集合（7.4、7.32.2）。}
+
+7 位 ASCII 控制字符 U+0000 至 U+001F 以及 U+007F：@code{iscntrl} 对 @code{(c >= 0 && c < 0x20) || c == 0x7F} 返回非零，@code{iswcntrl} 对 @code{wint_t} 行为相同（@file{libc/src/ctype/ctype.c}、@file{libc/src/wctype/wctype.c}）。
+
+@item
+@cite{isalpha、isblank、islower、ispunct、isspace、isupper、iswalpha、iswblank、iswlower、iswpunct、iswspace 或 iswupper 函数所测试的字符集合（7.4.2.2、7.4.2.3、7.4.2.7、7.4.2.9、7.4.2.10、7.4.2.11、7.32.2.1.2、7.32.2.1.3、7.32.2.1.7、7.32.2.1.9、7.32.2.1.10、7.32.2.1.11）。}
+
+固定的仅 ASCII 测试（@file{libc/src/ctype/ctype.c}）：@code{islower} 测试 @code{a}--@code{z}，@code{isupper} 测试 @code{A}--@code{Z}，@code{isdigit} 测试 @code{0}--@code{9}，@code{isalpha} 即 @code{islower(c) || isupper(c)}，@code{isalnum} 即 @code{isalpha(c) || isdigit(c)}，@code{isblank} 测试空格和水平制表符，@code{isspace} 测试空格和 U+0009 至 U+000D，@code{isgraph} 测试 U+0021 至 U+007E，@code{isprint} 测试 U+0020 至 U+007E，@code{ispunct} 即 @code{isgraph(c) && !isalnum(c)}，@code{isxdigit} 测试 @code{0}--@code{9}、@code{A}--@code{F} 和 @code{a}--@code{f}。0..127 之外的值（包括 @code{EOF} 和 128..255）不属于任何类别，并且在 @code{tolower} 和 @code{toupper} 中映射到自身。
+
+@item
+@cite{本地环境（7.11.1.1）。}
+
+本地环境是 @samp{C} 区域设置。@code{setlocale}（@file{libc/src/locale/locale.c}）只接受 @samp{C} 区域设置：空的 @code{locale} 实参返回当前设置（@samp{C}）；空字符串、@samp{C}，或别名 @samp{POSIX}、@samp{C.UTF-8} 和 @samp{C.utf8} 之一选择 @samp{C}（这些别名都应答 @samp{C}，如同 glibc 对 @samp{POSIX} 的做法）；任何其他请求返回空指针并保持当前设置不变。超出 @code{LC_ALL} 至 @code{LC_TIME} 范围的 @code{category} 也返回空指针。全部六个类别宏（@code{LC_ALL}、@code{LC_CTYPE}、@code{LC_COLLATE}、@code{LC_MONETARY}、@code{LC_NUMERIC}、@code{LC_TIME}）始终持有 @samp{C}。
+
+@item
+@cite{数值转换函数接受的附加主题序列（7.24.1、7.31.4.1）。}
+
+@code{strtol}、@code{strtoll}、@code{strtoul} 和 @code{strtoull} 在基数为 0 或 2 时接受 @code{0b} 或 @code{0B} 前缀，遵循 C23 二进制字面量语法（@file{libc/src/conv/strtol.c}）。@code{strtod}、@code{strtof} 和 @code{strtold} 不区分大小写地接受 @code{inf}、@code{infinity}、@code{nan} 和 @code{nan(}@var{n-char-sequence}@code{)}，并接受带或不带二进制指数部分的十六进制浮点常量（@file{libc/src/conv/strtod.c}）。不接受 C23 要求之外的主题序列。
+
+@item
+@cite{执行字符集的排序序列（7.26.4.3、7.31.4.4.2）。}
+
+排序次序就是 ASCII 码值的次序。@code{strcoll} 即 @code{strcmp}，@code{strxfrm} 是恒等变换，@code{wcscoll} 即 @code{wcscmp}，@code{wcsxfrm} 原样复制（@file{libc/src/string/string.c}）。
+
+@item
+@cite{strerror 函数建立的错误消息字符串的内容（7.26.6.3）。}
+
+@code{strerror} 返回固定的英文字符串，每个 @code{errno} 值一条，来自 @file{libc/src/string/strerror.c} 中的表（例如 @code{EDOM} 映射到 @samp{Numerical argument out of domain}，@code{EILSEQ} 映射到 @samp{Invalid or incomplete multibyte or wide character}）。表外的错误号产生 @samp{Unknown error N}，其中 @var{N} 是十进制错误号。
+
+@item
+@cite{时间和日期的格式（7.29.3.5、7.31.5.1）。}
+
+@code{strftime}（@file{libc/src/time/strftime.c}）以 @samp{C} 区域设置的值支持 C23 7.27.5.1 的每一种转换：@code{%a} 和 @code{%A} 产生星期几的缩写和全名，@code{%b}、@code{%h} 和 @code{%B} 产生月份名，@code{%c} 等价于 @code{"%a %b %e %H:%M:%S %Y"}，@code{%D} 和 @code{%x} 等价于 @code{"%m/%d/%y"}，@code{%F} 等价于 @code{"%Y-%m-%d"}，@code{%X} 和 @code{%T} 等价于 @code{"%H:%M:%S"}，@code{%p} 产生 @samp{AM} 或 @samp{PM}，@code{%r} 等价于 @code{"%I:%M:%S %p"}，@code{%R} 等价于 @code{"%H:%M"}。@code{E} 和 @code{O} 修饰符被接受，行为与不加修饰符的转换相同。@code{%z} 产生 @code{+0000}，@code{%Z} 产生 @code{UTC}，因为只有 UTC 可用。@code{wcsftime}（@file{libc/src/wchar/wstr.c}）支持这些转换的一个子集；其 @code{%x} 为 @code{"%m/%d/%y"}，与 @code{strftime} 的相同。
+
+@item
+@cite{towctrans 函数支持的字符映射（7.32.1）。}
+
+@code{wctrans} 恰好接受两个属性名，@code{"tolower"} 和 @code{"toupper"}；任何其他名字，包括空指针，都产生空的 @code{wctrans_t}（@file{libc/src/wctype/wctype.c}）。这两个描述符映射到 @code{towlower} 和 @code{towupper}，无法识别的描述符使 @code{towctrans} 原样返回其实参。大小写映射就是 ASCII @code{A}--@code{Z} / @code{a}--@code{z} 的移位：恰好这 7 位字母发生变化，其他每个宽字符都映射到自身。
+
+@item
+@cite{iswctype 函数支持的字符分类（7.32.1）。}
+
+@code{wctype} 接受的十二个标准类别名：@code{alnum}、@code{alpha}、@code{cntrl}、@code{digit}、@code{graph}、@code{lower}、@code{print}、@code{punct}、@code{space}、@code{upper}、@code{xdigit}、@code{blank}；每个描述符映射到相应的 @code{isw...} 测试（@file{libc/src/wctype/wctype.c}）。任何其他名字产生空的 @code{wctype_t}。
+
+@end itemize

@@ -1,0 +1,4 @@
+main
+atexit-from-main
+atexit-from-ctor
+dtor

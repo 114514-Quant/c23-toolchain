@@ -1,0 +1,30 @@
+@c doc/impl-identifiers.texi -- DOC-IMPL-CORE
+@node Identifiers implementation
+@section 标识符实现
+@cindex 标识符，其中允许的字符
+@cindex 通用字符名，标识符中的
+@cindex 美元符号，标识符中的
+
+@itemize @bullet
+@item
+@cite{标识符中还可以出现哪些额外的多字节字符，以及它们与通用字符名的对应关系（6.4.2）。}
+
+除了构成普通标识符的字母、数字和下划线之外，还可以出现另外两类字符：
+
+@itemize @minus
+@item
+美元符号 @code{$} 可以出现在标识符中的任何位置，包括作为第一个字符。
+
+@item
+任何标量值不低于 U+0080 的字符都可以出现在标识符中。源文件按 UTF-8 读入，这样的字符在标识符中由它的 UTF-8 字节序列表示。
+@end itemize
+
+标识符中接受通用字符名（@code{\u@var{hhhh}} 和 @code{\U@var{hhhhhhhh}}）。它们按 C23 第 6.4.3 条的要求进行验证：指定标量值小于 U+00A0 的字符的通用字符名会被拒绝，U+0024（@code{$}）、U+0040（@code{@@}）和 U+0060（@code{`}）除外；U+D800 到 U+DFFF 范围内的字符同样被拒绝。通用字符名@emph{不会}被转换成它所指定的字符：它按书写原样保留在标识符的拼写中。因此，用通用字符名写出的标识符与用同一字符的 UTF-8 编码写出的标识符是@emph{不同的}标识符，因为二者的拼写不同。例如，@code{abé} 和 @code{ab\u00e9} 命名两个不同的对象（@file{C23/Lex/PPTok.lean}）。
+@end itemize
+
+@itemize @bullet
+@item
+@cite{标识符中有效初始字符的数目（5.2.5.2、6.4.2）。}
+
+标识符中有效初始字符的数目没有限制。词法分析器保留每个标识符的完整拼写，并将其用于所有比较，因此两个仅在任意多个初始字符之后才有差异的标识符仍然保持不同，无论标识符的长度如何（@file{C23/Lex/Literal.lean}）。
+@end itemize

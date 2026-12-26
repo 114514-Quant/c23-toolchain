@@ -1,0 +1,285 @@
+@c doc/target-syscall.texi -- DOC-TARGET-SYS
+@node System Call Interface
+@section 系统调用接口
+@cindex 系统调用接口
+@cindex 系统调用，原始系统调用
+@cindex 库的内核接口
+
+C 库只通过原始 Linux 系统调用与操作系统打交道。没有逐函数的封装层，也不使用内核提供的 vDSO 之类的快速路径：库中几乎所有与内核的交互都是一条 @code{syscall} 指令，由原始系统调用封装 @code{__syscall0} 到 @code{__syscall6} 之一执行；这些封装以汇编实现于 @file{libc/arch/x86_64/syscall.s}，并在 @file{libc/src/internal/syscall.h} 中声明。少数无法通过 C 可调用的封装完成的序列——线程创建蹦床（@file{libc/arch/x86_64/clone.s}）、线程指针设置（@file{libc/arch/x86_64/tls.s}）和信号返回蹦床（@file{libc/arch/x86_64/sigrestorer.s}）——直接在各自的汇编中执行 @code{syscall}。需要错误转换的库函数把原始结果交给 @code{__syscall_ret}（@file{libc/src/errno/errno.c}）处理，它把内核的@emph{负数 errno}约定转换为 C 的 @code{errno} 约定。
+
+@menu
+* Raw System Call Wrappers::
+* System Call Numbers Used by the Library::
+* System Call Error Handling::
+@end menu
+
+@node Raw System Call Wrappers
+@subsection 原始系统调用封装
+@cindex 原始系统调用封装
+@cindex @code{syscall} 指令，寄存器约定
+
+x86-64 Linux 内核的系统调用约定是：
+
+@multitable @columnfractions 0.30 0.70
+@headitem 寄存器 @tab 作用
+@item @code{%rax} @tab 进入时是系统调用号；返回时是结果值。
+@item @code{%rdi}, @code{%rsi}, @code{%rdx}, @code{%r10}, @code{%r8}, @code{%r9}
+@tab 系统调用实参 1 到 6，按此顺序。
+@item @code{%rcx} @tab 被 @code{syscall} 指令破坏（它接收返回地址）。
+@item @code{%r11} @tab 被 @code{syscall} 指令破坏（它接收保存的 @code{%rflags}）。
+@end multitable
+
+返回时，@minus{}4095 到 @minus{}1 范围内的结果表示系统调用失败，该值是取负后的内核错误号；其他任何值都是成功结果。注意第四个实参放在 @code{%r10} 中，而不是像 C 调用约定那样放在 @code{%rcx} 中（@pxref{Calling Conventions}）：内核 ABI 之所以用 @code{%r10}，正是因为 @code{syscall} 会破坏 @code{%rcx}。
+
+这些封装是可从 C 调用的汇编函数，每种实参个数一个，声明在 @file{libc/src/internal/syscall.h} 中：
+
+@smallexample
+long __syscall0(long n);
+long __syscall1(long n, long a);
+long __syscall2(long n, long a, long b);
+long __syscall3(long n, long a, long b, long c);
+long __syscall4(long n, long a, long b, long c, long d);
+long __syscall5(long n, long a, long b, long c, long d, long e);
+long __syscall6(long n, long a, long b, long c, long d, long e, long f);
+@end smallexample
+
+@noindent
+每个封装把系统调用号作为@emph{第一个} C 实参，其后是系统调用实参，并原样返回内核结果，不做任何错误转换。汇编代码把 C 实参搬进内核寄存器，然后执行 @code{syscall}；例如 @code{__syscall3}（@file{libc/arch/x86_64/syscall.s}）把 @code{%rdi} 复制到 @code{%rax}（调用号），把 @code{%rsi} 复制到 @code{%rdi}，把 @code{%rdx} 复制到 @code{%rsi}，把 @code{%rcx} 复制到 @code{%rdx}：
+
+@smallexample
+__syscall3:
+        movq    %rdi, %rax      /* the system call number */
+        movq    %rsi, %rdi      /* system call argument 1 */
+        movq    %rdx, %rsi      /* system call argument 2 */
+        movq    %rcx, %rdx      /* system call argument 3 */
+        syscall
+        ret
+@end smallexample
+
+@code{__syscall6} 还会把它的最后一个 C 实参（第六个系统调用实参，C ABI 把它放在栈上 @code{8(%rsp)} 处）装入 @code{%r9}，这样全部六个系统调用实参都能送达内核。
+
+@node System Call Numbers Used by the Library
+@subsection 库使用的系统调用号
+@cindex 系统调用号
+
+@file{libc/src/internal/syscall.h} 定义了库使用的 @code{SYS_*} 编号：完整的 Linux x86-64 系统调用表（即 @code{<asm/unistd_64.h>} 的编号），使任何库代码都能指名自己需要的调用。下表按用途分组列出在库中至少有一个调用点的系统调用；编号就是 Linux x86-64 的编号，原样使用。
+
+@multitable @columnfractions 0.30 0.70
+@headitem 类别 @tab 系统调用（编号与名称）
+@item 基本描述符 I/O
+@tab @code{read} (0), @code{write} (1), @code{open} (2), @code{close} (3),
+@code{lseek} (8), @code{pread64} (17), @code{pwrite64} (18), @code{readv}
+(19), @code{writev} (20), @code{dup} (32), @code{dup2} (33), @code{dup3}
+(292), @code{pipe} (22), @code{pipe2} (293), @code{fcntl} (72), @code{ioctl}
+(16)
+@item 文件系统
+@tab @code{fstat} (5), @code{newfstatat} (262), @code{openat} (257),
+@code{unlink} (87), @code{unlinkat} (263), @code{rename} (82), @code{link}
+(86), @code{linkat} (265), @code{symlink} (88), @code{readlink} (89),
+@code{readlinkat} (267), @code{mkdir} (83), @code{mkdirat} (258), @code{rmdir}
+(84), @code{mknod} (133), @code{mknodat} (259), @code{chmod} (90), @code{fchmod}
+(91), @code{fchmodat} (268), @code{chown} (92), @code{fchown} (93), @code{lchown}
+(94), @code{umask} (95), @code{access} (21), @code{faccessat} (269),
+@code{utimensat} (280), @code{truncate} (76), @code{ftruncate} (77), @code{fsync}
+(74), @code{fdatasync} (75), @code{getcwd} (79), @code{chdir} (80), @code{fchdir}
+(81)
+@item 进程生命周期
+@tab @code{clone} (56), @code{fork} (57), @code{vfork} (58), @code{execve}
+(59), @code{exit} (60), @code{wait4} (61), @code{exit_group} (231),
+@code{set_tid_address} (218), @code{getpid} (39), @code{getppid} (110),
+@code{gettid} (186)
+@item 进程身份与组
+@tab @code{getuid} (102), @code{getgid} (104), @code{setuid} (105),
+@code{setgid} (106), @code{geteuid} (107), @code{getegid} (108), @code{setpgid}
+(109), @code{getpgrp} (111), @code{setsid} (112), @code{getpgid} (121),
+@code{getsid} (124)
+@item 信号
+@tab @code{rt_sigaction} (13), @code{rt_sigprocmask} (14), @code{rt_sigpending}
+(127), @code{rt_sigsuspend} (130), @code{kill} (62), @code{tgkill} (234)
+@item 内存管理
+@tab @code{mmap} (9), @code{mprotect} (10), @code{munmap} (11), @code{brk}
+(12), @code{mremap} (25), @code{msync} (26), @code{madvise} (28)
+@item 等待、睡眠与调度
+@tab @code{poll} (7), @code{select} (23), @code{pselect6} (270), @code{pause}
+(34), @code{nanosleep} (35), @code{alarm} (37), @code{clock_nanosleep} (230),
+@code{sched_yield} (24), @code{sched_getaffinity} (204)
+@item 时间与系统信息
+@tab @code{gettimeofday} (96), @code{clock_gettime} (228), @code{clock_getres}
+(229), @code{uname} (63), @code{sysinfo} (99), @code{getrlimit} (97),
+@code{getrusage} (98), @code{setrlimit} (160)
+@item 同步
+@tab @code{futex} (202)
+@end multitable
+
+@noindent
+信号返回蹦床直接执行 @code{rt_sigreturn} (15)（@pxref{Signal Return Trampoline}）；它不经过封装调用。
+
+@node System Call Error Handling
+@subsection 系统调用的错误处理
+@cindex errno
+@cindex 错误转换，系统调用
+@cindex @code{__syscall_ret}
+
+原始结果由 @code{__syscall_ret}（@file{libc/src/errno/errno.c}）转换为 C 约定：
+
+@smallexample
+long __syscall_ret(long r)
+@{
+    if ((unsigned long)r > (unsigned long)-4096L) @{ /* -errno in [-4095, -1] */
+        errno = (int)-r;
+        return -1L;
+    @}
+    return r;
+@}
+@end smallexample
+
+落在错误范围 @minus{}4095 到 @minus{}1 内的原始结果会被取负后存入 @code{errno}，并以 @minus{}1 报告；其他任何结果原样通过。内核错误号遵循 Linux x86-64 内核 ABI，原样使用，因此 @code{EINTR}、@code{EBADF} 之类的 @code{errno} 值保持其通常的内核含义。@code{errno} 是线程局部的：@code{errno} 是 @code{(*__errno_location())} 的宏，而 @code{__errno_location} 返回线程控制块内偏移 2048 处的地址，该地址由 @code{%fs} 中的线程指针寻址（@pxref{Thread-Local Storage}）；因此每个线程都有自己的 @code{errno}。
+
+@node Program Startup and Termination
+@section 程序的启动与终止
+@cindex 程序启动
+@cindex 程序终止
+@cindex 进程入口
+
+本节描述从内核启动一个程序到 @code{main} 运行之间发生的事情，以及 @code{main} 返回之后发生的事情，均按库的实现来讲（@file{libc/arch/x86_64/crt1.s}、@file{libc/src/process/start.c}、@file{libc/src/process/exit.c}）。
+
+@menu
+* Process Entry Stack Layout::
+* Process Entry Point::
+* Library Initialization Sequence::
+* Program Termination::
+* Signal Return Trampoline::
+* Builtin Startup Code::
+* Supplying Your Own Startup Code::
+@end menu
+
+@node Process Entry Stack Layout
+@subsection 进程入口的栈布局
+@cindex 入口处的栈布局
+@cindex 辅助向量
+
+内核启动程序时，初始栈指针指向实参个数，其后是实参指针数组、它的 NULL 终止符、环境指针数组、它的 NULL 终止符，最后是辅助向量（auxiliary vector），即一列（类型，值）对（@file{libc/arch/x86_64/crt1.s}）：
+
+@smallexample
+%rsp -> argc
+       argv[0] ... argv[argc-1]
+       NULL
+       envp[0] ... envp[n-1]
+       NULL
+       auxv pairs (type, value)
+@end smallexample
+
+启动代码读取实参个数、实参向量与环境向量。紧跟环境向量之后的辅助向量由 @code{__libc_start_main} 解析，用来定位程序头表（@code{AT_PHDR}、@code{AT_PHENT}、@code{AT_PHNUM}），并进而找到 @code{PT_TLS} 段（@pxref{Library Initialization Sequence}）。
+
+@node Process Entry Point
+@subsection @code{_start} 入口点
+@cindex @code{_start}
+@cindex 程序的入口点
+
+每个链接出的程序的入口符号都是 @code{_start}（@file{C23/Link/Layout.lean}）。在使用由 @file{libc/arch/x86_64/crt1.s} 汇编出的常规启动文件 @file{crt1.o} 时，@code{_start} 准备好实参并调用库启动函数：
+
+@smallexample
+_start:
+        xorl    %ebp, %ebp              /* outermost stack frame */
+        movq    (%rsp), %rsi            /* argc */
+        leaq    8(%rsp), %rdx           /* argv */
+        leaq    8(%rdx,%rsi,8), %rcx    /* envp = argv + argc + 1 */
+        leaq    main(%rip), %rdi        /* main */
+        andq    $-16, %rsp              /* 16-byte alignment for the call */
+        xorl    %eax, %eax              /* standard varargs/callee marker */
+        call    __libc_start_main
+        hlt                             /* unreachable: __libc_start_main exits */
+@end smallexample
+
+把 @code{%ebp} 清零为调试器和回溯标记出最外层栈帧；@code{andq $-16, %rsp} 把栈对齐恢复到 C ABI 在 @code{call} 之前要求的 16 字节；清零 @code{%eax} 是 ABI 对可变参数函数调用者的要求（@pxref{Calling Conventions}）。@code{_start} 从不返回：末尾的 @code{hlt} 不可达，因为 @code{__libc_start_main} 会终止进程。对 @code{main} 的引用要求程序定义 @code{main}；没有它的链接会以未定义符号错误失败。
+
+@node Library Initialization Sequence
+@subsection 库的初始化序列
+@cindex @code{__libc_start_main}
+@cindex @code{environ}
+
+@code{_start} 把 @code{main}、实参个数和两个向量交给 @code{__libc_start_main}（@file{libc/src/process/start.c}），后者按顺序执行以下初始化步骤，然后调用 @code{main}：
+
+@enumerate
+@item
+它把环境向量存入全局变量 @code{environ}，该变量定义于同一文件。@code{environ} 不在任何已安装头文件中声明，想使用它的程序必须自行声明（@code{extern char **environ;}）。
+
+@item
+它扫描辅助向量寻找 @code{AT_PHDR}、@code{AT_PHENT} 与 @code{AT_PHNUM}，并读取它们描述的程序头表，寻找 @code{PT_TLS} 段。如果扫描一无所获——本工具链自己的链接器把程序头表放在每个 @code{PT_LOAD} 段之外，因此内核报告的 @code{AT_PHDR} 为 0——启动代码就用原始系统调用从 @file{/proc/self/exe} 读取程序头，重新推导出同样的信息。
+
+@item
+它根据 @code{PT_TLS} 的描述映射一块匿名内存，其中容纳 TLS 模板和线程控制块（@code{PTHREAD_TCB_SIZE}，4096 字节），把 TLS 初始化映像复制到控制块之前，设置控制块的 @code{self} 指针，并把该块登记为主线程的 TLS 区域（@pxref{Thread-Local Storage}）。这就是 @code{_Thread_local} 对象在 @code{main} 运行之前即可使用的原因。
+
+@item
+它用 @code{set_tid_address} 为主线程申请一个线程 id，并用 @code{arch_prctl(ARCH_SET_FS)} 安装线程指针。
+
+@item
+若 @code{.fini_array} 节非空，它先用 @code{atexit} 为其登记一个运行器，使析构器在终止时运行。先登记析构器运行器、再运行构造器（与 glibc 和 musl 相同）意味着：构造器内部登记的 @code{atexit} 处理器登记在析构器运行器@emph{之后}，因此按逆序会在析构器@emph{之前}运行——与任何后登记的处理器一样。
+
+@item
+然后它运行 @code{.init_array} 构造器，其边界由链接器以 @code{__init_array_start} 与 @code{__init_array_end} 提供。
+@end enumerate
+
+@code{__libc_start_main} 从不返回：@code{main} 的值被直接传给 @code{exit}，因此即使 @code{main} 只是简单返回，@code{atexit} 处理器也会运行，打开的流也会被冲刷。
+
+@node Program Termination
+@subsection 程序终止序列
+@cindex 退出状态
+@cindex @code{atexit} 处理器
+@cindex @code{exit_group}
+
+@code{exit(status)}（@file{libc/src/process/exit.c}）分三步运行：
+
+@enumerate
+@item
+它按注册的逆序运行 @code{atexit} 处理器。最多可注册 32 个处理器（@code{_C23_ATEXIT_MAX}）；表满时 @code{atexit} 返回 @minus{}1。
+
+@item
+它通过 @code{__c23_flush_all}（定义于 @file{libc/src/stdio/stdio.c}）冲刷所有打开的流。
+
+@item
+它用 @code{exit_group} 系统调用（@code{SYS_exit_group}，231）终止进程，把 @var{status} 传给内核。
+@end enumerate
+
+@code{_Exit(status)} 跳过前两步，直接执行 @code{exit_group} 系统调用，而且是在循环中发出该调用；这个循环是防御性的，因为 @code{exit_group} 成功时不返回。@code{quick_exit} 运行自己的 @code{at_quick_exit} 处理器列表（同样最多 32 项），不冲刷流，然后以同样方式终止。
+
+@code{abort()} 先冲刷所有打开的流，然后引发 @code{SIGABRT}：它（用 @code{rt_sigprocmask} 系统调用）在信号掩码中解除对 @code{SIGABRT} 的阻塞并引发该信号，使已安装的 @code{SIGABRT} 处理器得以运行。如果处理器返回，@code{abort} 把 @code{SIGABRT} 的处置重置为 @code{SIG_DFL} 并再次引发信号，于是进程被内核以该信号终止；shell 观察到的终止状态是退出状态 134（@code{128 + SIGABRT}）。@code{abort} 不运行 @code{atexit} 处理器（@file{libc/src/process/exit.c}）。
+
+@node Signal Return Trampoline
+@subsection 信号返回蹦床
+@cindex 信号处理器返回
+@cindex @code{rt_sigreturn}
+
+x86-64 内核要求 @code{SA_RESTORER} 标志配一个有效的恢复器蹦床：信号处理器返回时，内核构造的信号帧返回到蹦床中，而不是直接返回到被打断的代码。库安装每个处理器时都带上该标志，并以 @code{__c23_sigrestorer} 作为蹦床（@file{libc/src/signal/sigaction.c}）。蹦床（@file{libc/arch/x86_64/sigrestorer.s}）把 @code{rt_sigreturn} 系统调用号（15）装入 @code{%rax} 并执行 @code{syscall}；内核随后拆除信号帧并恢复被打断的上下文。蹦床从不返回，信号掩码以 8 字节传给内核（@code{sigsetsize} 为 8）。
+
+@node Builtin Startup Code
+@subsection 内建启动代码
+@cindex 内建启动代码
+@cindex @code{_start}，内建后备
+
+当系统根（sysroot）没有提供 @file{crt1.o} 时——无论是因为没找到 sysroot，还是因为 sysroot 缺少该文件——驱动会汇编一个小的内建启动程序（@file{C23/Driver/Main.lean} 中的 @code{builtinStart}）并把它链接进来（@pxref{Link Options}）。
+内建启动代码完成以下事情：
+
+@itemize @bullet
+@item
+清零 @code{%ebp} 以标记最外层栈帧；
+
+@item
+从初始栈中读取实参个数、实参向量与环境向量，方式与 @file{crt1.s} 完全相同；
+
+@item
+以 System V 实参约定（@code{%rdi} = @code{argc}，@code{%rsi} = @code{argv}，@code{%rdx} = @code{envp}）@emph{直接}调用 @code{main}，不调用 @code{__libc_start_main}；
+
+@item
+并在 @code{main} 返回后，用 @code{exit_group} 系统调用（231）终止进程，以 @code{main} 的返回值作为终止状态。
+@end itemize
+
+这条路径上不发生任何库初始化：@code{environ} 从不设置，@code{atexit} 处理器从不运行，打开的流从不冲刷，因为 @code{exit()} 从不被调用。以这种方式链接的程序不应依赖任何在 @code{main} 返回之后仍然存活的库状态。
+
+@node Supplying Your Own Startup Code
+@subsection 不用启动文件进行链接
+@cindex @option{-nostartfiles}
+@cindex @option{-nostdlib}
+@cindex 启动代码，用户提供的
+
+使用 @option{-nostartfiles} 时，驱动既不加 @file{crt1.o} 也不加内建启动代码；@option{-nostdlib} 隐含 @option{-nostartfiles}（@file{C23/Driver/Options.lean}）。此时程序必须提供自己的 @code{_start}：链接器的入口符号是 @code{_start}（@file{C23/Link/Layout.lean}），没有它的程序映像无法链接，错误为 @samp{undefined entry symbol `_start'}。用户提供的 @code{_start} 收到与上文描述相同的初始栈（@pxref{Process Entry Stack Layout}），并且必须自行终止进程，通常用 @code{exit_group} 系统调用；从 @code{_start} 返回不受支持。

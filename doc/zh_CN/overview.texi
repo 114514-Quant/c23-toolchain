@@ -1,0 +1,204 @@
+@c doc/zh_CN/overview.texi —— 中文版，译自 doc/overview.texi（ZH-STD）
+@node Overview
+@chapter 概述
+
+@cindex lean-c23
+@cindex C23 工具链
+@cindex 自包含工具链
+@cindex 工具链，概述
+
+lean-c23 是一个面向 x86_64 Linux 的 C23 语言（ISO/IEC 9899:2024）自包含工具链。它以 Lean 4.15 编写，由编译器驱动 @command{c23cc}、归档器 @command{c23ar}、反汇编器 @command{c23-objdump}、一个 C 库以及标准头文件组成（@file{README.md}、@file{docs/DESIGN.md}）。工具链产出的程序只依赖 Linux 内核的系统调用接口，不需要任何其他运行时组件。
+
+@menu
+* What Is lean-c23::            lean-c23 是什么。
+* Toolchain Components::        工具链的组成。
+* Compilation Pipeline Stages:: 编译流水线的各个阶段。
+* Self-Contained Executables::  自包含可执行文件。
+* Building the Toolchain and the C Library:: 构建工具链与 C 库。
+* A Minimal Quick Start Example:: 一个最小的快速上手示例。
+@end menu
+
+@node What Is lean-c23
+@section lean-c23 是什么
+
+@cindex 设计目标
+@cindex Lean 4
+@cindex 纯函数，流水线阶段作为
+
+lean-c23 完全依靠自身完成 C23 程序的编译、汇编和链接：编译器驱动 @command{c23cc} 在单个进程内完成预处理、编译、汇编和链接，从不启动另一个程序（@file{C23/Driver/Main.lean}）。这是一项有意为之的设计决策，由 @file{scripts/audit_lean.py} 中的源码审计强制保证——该审计拒绝编译器源码中出现任何派生进程的用法。（Lean 工具链本身会用 Lean 自带的 C 编译器编译 @command{c23cc} 可执行文件；这是 Lean 的一部分，而不是系统依赖。）
+
+@cindex 流水线阶段
+编译流水线的每个阶段都是签名固定的纯 Lean 函数，阶段之间传递的数据类型定义在 @file{C23/Core/} 下的锁定模块中（@file{docs/DESIGN.md}）。相互递归、拆分到多个文件中的阶段（解析器、语义分析、降级）通过钩子记录（@code{Parse.Hooks}、@code{Sema.SemaHooks}、@code{IR.LowerHooks}）通信，这些钩子记录在相应的 @file{Main.lean} 文件中绑定在一起。
+
+@cindex 验证
+@cindex 证明
+正确性被视为第一级目标（@file{docs/DESIGN.md}）：编译器核心算法的证明义务在 @file{C23/Spec/Obligations.lean} 中陈述，并在 @file{C23/Proofs/} 中证明；中间表示检查器 @code{IR.verifyModule} 作为翻译验证在每次编译时运行（@file{C23/IR/Verify.lean}）。所支持的 C23 方言及其与 ISO/IEC 9899:2024 的关系在 @ref{Standards} 中描述；已知缺失的特性收集在 @ref{Known Limitations} 中。
+
+@node Toolchain Components
+@section 工具链的组成
+
+@cindex 工具链的组成
+@cindex lake build 构建的可执行文件
+
+构建会产生四个可执行文件，它们在 @file{lakefile.lean} 中声明为构建目标，并放在 @file{.lake/build/bin/} 下：
+
+@table @command
+@item c23cc
+编译器驱动。它对每个输入文件运行整条流水线（@pxref{Compilation Pipeline Stages}），并链接结果。预处理、编译、汇编和链接全部发生在同一个进程中。它接受 @file{.c}、@file{.s}、@file{.o} 和 @file{.a} 输入，以 @samp{@var{file}:@var{line}:@var{column}: error: @var{message}} 的形式报告诊断，出错时以退出状态 1 退出（@file{C23/Driver/Main.lean}）。它的命令行选项是 GCC 兼容选项的一个子集；@xref{Invoking c23cc}。
+
+@item c23ar
+归档器。它创建、列出并抽取 GNU/System V @file{ar} 格式的静态归档，包括符号索引和长名表（@file{C23/Link/Ar.lean}、@file{ArMain.lean}）。@xref{Invoking c23ar}。
+
+@item c23-objdump
+反汇编器。它读取 ELF64 目标文件或可执行文件，找到其中的可执行节，并用 @file{C23/Asm/Decode.lean} 的解码器反汇编它们（@file{ObjdumpMain.lean}）。@xref{The Assembler}。
+
+@item c23-unit
+单元测试运行器。它在开发期间运行项目的单元测试组（@file{UnitMain.lean}）；它不是正常编译流程的一部分。
+@end table
+
+@cindex C 库
+除可执行文件外，构建还会产出一个 C 库：@file{libc/src/} 下的库源码被编译为 @file{libc.a}，@file{libc/arch/x86_64/crt1.s} 中的启动代码被编译为 @file{crt1.o}，@file{include/} 下的标准头文件与它们一同安装（@file{scripts/build_libc.py}）。@xref{C Library}。
+
+@node Compilation Pipeline Stages
+@section 编译流水线的各个阶段
+
+@cindex 流水线，编译
+@cindex 编译，各阶段
+
+对每个 @file{.c} 输入，驱动 @command{c23cc} 依次运行下列阶段（@file{docs/DESIGN.md}）；每个阶段都是一个纯函数，消费上一个阶段的输出：
+
+@enumerate
+@item
+词法分析，得到预处理记号：@code{Lex.ppTokenize}（@file{C23/Lex/PPTok.lean}）完成行拼接、注释删除，并分解为预处理记号。
+
+@item
+预处理：@code{PP.preprocess}（@file{C23/PP/Directive.lean}）执行预处理指令、展开宏并求值条件包含。
+
+@item
+记号转换：@code{Lex.convertTokens} 把预处理后的预处理记号转换为实现记号。
+
+@item
+解析：@code{Parse.parseTranslationUnit}（@file{C23/Parse/Main.lean}）构建抽象语法树（AST）。
+
+@item
+语义分析：@code{Sema.analyze}（@file{C23/Sema/Main.lean}）检查并标注 AST，产出带类型的翻译单元（TAST），包括对象布局。
+
+@item
+降级：@code{IR.lowerTU}（@file{C23/IR/Main.lean}）把带类型的翻译单元降级为中间表示（@code{IR.Module}）。
+
+@item
+IR 验证：@code{IR.verifyModule}（@file{C23/IR/Verify.lean}）检查模块的良构性。这一翻译验证步骤在每次编译时都会运行。
+
+@item
+优化：@code{Opt.optimize}（@file{C23/Opt/Main.lean}）运行由优化级别选择的优化流水线（@pxref{Optimize Options}）：@option{-O1} 时进行常量折叠、控制流图清理和基于 SSA 的标量优化；@option{-O2} 时先做模块级内联，然后运行 @option{-O1} 的各遍，再加上基于 SSA 的公共子表达式消除和循环优化。每一遍的结果都由 IR 验证器检查，未通过验证的输出会被丢弃，保留该遍的输入。
+
+@item
+代码生成：@code{CG.codegen}（@file{C23/CG/Main.lean}）执行指令选择、寄存器分配和栈帧布局，产出 x86-64 汇编程序（@code{X86.AsmProgram}）。
+
+@item
+汇编：@code{Asm.assemble}（@file{C23/Asm/Assemble.lean}）把汇编程序转换为可重定位目标文件（@code{Obj.ObjFile}），@code{Elf.writeRel}（@file{C23/Elf/Rel.lean}）再把它序列化为 ELF64 可重定位目标。
+@end enumerate
+
+@cindex 链接
+@cindex 汇编输入
+@file{.s} 输入从汇编阶段进入流水线：它由 @code{Asm.parseAsm} 解析，然后像编译器输出一样被汇编。驱动（@file{C23/Driver/Main.lean}）负责编排各阶段；链接时，它收集各目标文件，加入启动代码和 C 库归档，并在 @code{Link.linkAll}（@file{C23/Link/Main.lean}）之后用 @code{Elf.writeExec}（@file{C23/Elf/Exec.lean}）写出最终的可执行文件。@xref{The Linker}。
+
+@cindex 流水线的停止点
+@option{-E}、@option{-S}、@option{-c} 和 @option{-fsyntax-only} 选项分别让流水线在预处理、代码生成、汇编和语义分析之后停止（@pxref{Overall Options}）。@option{--emit-ir} 选项不会让流水线停止：它把优化后的中间表示打印到标准错误，然后继续进行代码生成（@file{C23/Driver/Main.lean}）。
+
+@node Self-Contained Executables
+@section 自包含可执行文件
+
+@cindex 自包含性
+@cindex 静态链接
+@cindex 运行时依赖，系统调用作为唯一的
+
+@command{c23cc} 产出的可执行文件是面向 x86-64 的静态链接 ELF64 @code{ET_EXEC} 映像：第一个段加载在 @code{0x401000}，执行从符号 @code{_start} 开始（@file{docs/DESIGN.md}）。它们既不包含解释器，也不包含动态加载器：唯一的运行时依赖是 Linux 内核的系统调用接口，C 库通过 @file{libc/arch/x86_64/syscall.s} 中的小型汇编桩（@code{__syscall0} 到 @code{__syscall6}）访问它。
+
+@cindex 共享对象
+@cindex @option{-shared}
+同一个驱动在给定 @option{-shared} 时也会构建共享对象（@pxref{Shared Libraries}）：即 ELF64 @code{ET_DYN} 映像，位置无关，不链接启动代码，也不链接 C 库；留作未定义的符号成为动态导入，由加载器在该对象被加载时解析。可执行文件仍然是静态链接的 @code{ET_EXEC} 映像；只有它们受下面自包含检查的约束。
+
+@cindex 自包含检查
+自包含保证由 @file{scripts/check_selfcontained.py} 检查，它验证四件事：
+
+@enumerate
+@item
+@file{scripts/audit_lean.py} 的审计在编译器源码中找不到任何派生进程的用法；
+
+@item
+@file{tests/c/smoke/} 中的每个测试都在空的 @code{PATH} 下编译和链接，因此任何外部编译器、汇编器或链接器都不可达；
+
+@item
+@file{scripts/check_selfcontained.py} 检查每个可执行文件都是 x86-64 的静态 ELF64 @code{ET_EXEC} 文件，没有动态解释器（@code{PT_INTERP}），也没有动态段（@code{PT_DYNAMIC}）；
+
+@item
+每个可执行文件都能运行并产生期望的输出。
+@end enumerate
+
+@node Building the Toolchain and the C Library
+@section 构建工具链与 C 库
+
+@cindex 构建工具链
+@cindex lake build
+@cindex sysroot
+
+工具链从仓库根目录构建：
+
+@smallexample
+lake build
+@end smallexample
+
+这会在 @file{.lake/build/bin/} 下产出四个可执行文件（@file{lakefile.lean}）。C 库由 @file{scripts/build_libc.py} 单独构建到一个 @dfn{sysroot}（系统根）中：
+
+@smallexample
+python3 scripts/build_libc.py --cc c23cc
+@end smallexample
+
+@noindent
+这条命令用 @command{c23cc} 本身编译 @file{libc/src/} 下的库源码，并把结果安装为 @file{build/sysroot}，布局为 @file{include/}（标准头文件，从 @file{include/} 复制而来）、@file{lib/crt1.o} 和 @file{lib/libc.a}。变体 @option{--cc host} 用 Lean 工具链自带的 clang 把同样的源码构建到 @file{build/hostroot}；这个参照构建用于在编译器尚不完整时开发库，正常使用不需要它（@file{docs/DESIGN.md}）。
+
+@cindex sysroot 搜索顺序
+当 @command{c23cc} 需要 sysroot 时——用于系统头文件以及 @file{crt1.o} 和 @file{libc.a}——@file{C23/Driver/Main.lean} 按以下方式确定它：
+
+@enumerate
+@item
+@option{--sysroot=@var{dir}} 给出的目录（如果存在）；
+
+@item
+环境变量 @env{C23_SYSROOT}（如果已设置）；
+
+@item
+否则，如果 @command{c23cc} 可执行文件上三级目录处的 @file{build/sysroot} 存在，则使用它。
+@end enumerate
+
+控制头文件和库搜索路径的完整选项集在 @ref{Directory Options} 中描述。
+
+@node A Minimal Quick Start Example
+@section 一个最小的快速上手示例
+
+@cindex 快速上手
+@cindex hello world
+
+下面的会话编译、链接并运行一个最小的程序。它假设工具链已经构建且 sysroot 就绪（@pxref{Building the Toolchain and the C Library}）：
+
+@smallexample
+$ cat hello.c
+#include <stdio.h>
+int main(void) @{
+  printf("hello, world\n");
+  return 0;
+@}
+$ .lake/build/bin/c23cc hello.c -o hello
+$ ./hello
+hello, world
+@end smallexample
+
+@noindent
+由于 sysroot 是相对于 @command{c23cc} 可执行文件自动找到的（@pxref{Building the Toolchain and the C Library}），不需要任何包含或库标志。@option{-v} 选项让驱动报告它使用的 sysroot，@option{--version} 打印版本字符串（@file{C23/Driver/Main.lean}）：
+
+@smallexample
+$ .lake/build/bin/c23cc --version
+c23cc (lean-c23) 0.1
+There is NO WARRANTY, to the extent permitted by law.
+@end smallexample

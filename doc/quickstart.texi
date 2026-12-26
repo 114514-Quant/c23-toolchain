@@ -1,0 +1,586 @@
+@c doc/quickstart.texi -- PH2-DOC-QUICKSTART
+@node Getting Started
+@chapter Getting Started
+
+@cindex getting started
+@cindex tutorial
+@cindex first program
+
+This chapter walks through a complete first session with lean-c23:
+building the toolchain from source, compiling and running a small
+program, splitting a program into several files, selecting the
+language standard, enabling warnings, optimizing and debugging,
+and building a program out of a static library.  It assumes the
+repository has been checked out and Lean 4.15 is installed
+(@pxref{Building the Toolchain and the C Library}); it does not
+assume any other tool is present, because @command{c23cc} runs the
+whole pipeline in one process (@pxref{What Is lean-c23}).
+
+The chapter is a tutorial.  It shows only the most common options;
+the complete option documentation is in @ref{Invoking c23cc}, and
+the archiver is documented in @ref{Invoking c23ar}.
+
+@menu
+* Toolchain Contents::          What gets built, and where it lands.
+* Building from Source::        @command{lake build} and the C library sysroot.
+* Your First Program::          Compiling, running, and the output modes.
+* Multi-File Programs::         Compiling files separately and linking.
+* Standards and Warnings::      @option{-std=}, @option{-Wall}, @option{-Werror}, @option{-pedantic}.
+* Optimization and Debugging::  @option{-O1}, @option{-O2}, and @option{-g}.
+* Static Libraries::            @command{c23ar} and the @option{-l} option.
+* Build Systems::               Using @command{make} and CMake with @command{c23cc}.
+* What Is Not Supported::       Shared libraries and other limits.
+* If Something Goes Wrong::     Common first-session failures.
+@end menu
+
+@node Toolchain Contents
+@section Toolchain Contents
+
+@cindex toolchain contents
+@cindex executables, list of
+@cindex sysroot layout
+
+Building lean-c23 produces four executables under
+@file{.lake/build/bin/} (@pxref{Toolchain Components}):
+
+@table @command
+@item c23cc
+The compiler driver.  One invocation preprocesses, compiles,
+assembles and links, all inside a single process; it never starts
+another program.  This is the command used throughout this chapter.
+
+@item c23-objdump
+The disassembler for ELF64 objects and executables
+(@pxref{The Assembler}).
+
+@item c23ar
+The archiver, used in @ref{Static Libraries} to build a static
+library (@pxref{Invoking c23ar}).
+
+@item c23-unit
+The project's unit-test runner; not part of normal compilation.
+@end table
+
+@cindex C library, installed layout
+The C library and the standard headers are installed into a
+@dfn{sysroot} directory, by default @file{build/sysroot}:
+
+@smallexample
+build/sysroot/
+  include/        standard headers: stdio.h, stdlib.h, stdint.h, @dots{}
+  lib/            crt1.o, libc.a, libm.a, libpthread.a, @dots{}
+@end smallexample
+
+@noindent
+@file{include/} holds the headers copied from the repository's
+@file{include/} directory, and @file{lib/} holds the compiled
+startup file @file{crt1.o} and the static libraries.  A program
+built by @command{c23cc} needs nothing else at run time: it depends
+only on the Linux kernel system-call interface (@pxref{Self-Contained
+Executables}).
+
+@node Building from Source
+@section Building from Source
+
+@cindex building from source
+@cindex lake build
+@cindex PATH, adding the toolchain to
+
+Two commands build everything from the repository root:
+
+@smallexample
+$ lake build
+$ python3 scripts/build_libc.py --cc c23cc
+@end smallexample
+
+@noindent
+The first compiles the toolchain itself and leaves the executables
+in @file{.lake/build/bin/}; the second compiles the library sources
+under @file{libc/src/} with @command{c23cc} and installs headers and
+libraries into @file{build/sysroot} (@pxref{Building the Toolchain
+and the C Library}).
+
+@cindex PATH
+Put the executables on the shell's search path so the examples below
+can type @command{c23cc} instead of a longer name:
+
+@smallexample
+$ export PATH="$PWD/.lake/build/bin:$PATH"
+$ c23cc --version
+c23cc (lean-c23) 0.1
+There is NO WARRANTY, to the extent permitted by law.
+@end smallexample
+
+@cindex sysroot, how it is found
+@cindex C23_SYSROOT
+@cindex --sysroot
+@command{c23cc} finds the sysroot automatically: it uses the
+directory given by @option{--sysroot=@var{dir}} if present, else the
+directory named by the environment variable @env{C23_SYSROOT}, else
+@file{build/sysroot} three directory levels above the
+@command{c23cc} executable (@pxref{Sysroot Selection and Layout}).
+In a repository checkout nothing needs to be set.  The @option{-v}
+option prints the sysroot the driver settled on:
+
+@smallexample
+$ c23cc -v hello.c -o hello
+c23cc: sysroot: @dots{}/lean-c23/build/sysroot
+@end smallexample
+
+@noindent
+Use @option{--sysroot=} or @env{C23_SYSROOT} when the sysroot lives
+somewhere else, for example after copying @file{build/sysroot} to an
+install prefix.  The full set of directory-controlling options is
+described in @ref{Directory Options}.
+
+@node Your First Program
+@section Your First Program
+
+@cindex hello world
+@cindex compiling a program
+
+Put this in @file{hello.c}:
+
+@smallexample
+#include <stdio.h>
+
+int main(void) @{
+    printf("hello, world\n");
+    return 0;
+@}
+@end smallexample
+
+@noindent
+One command compiles, assembles and links it; the
+@option{-o @var{file}} option names the output:
+
+@smallexample
+$ c23cc hello.c -o hello
+$ ./hello
+hello, world
+@end smallexample
+
+@noindent
+Without @option{-o}, the executable is named @file{a.out}.  No
+include path, library path or library name is needed: the driver
+adds the sysroot's @file{include/} directory for headers and links
+@file{crt1.o} and @file{libc.a} from the sysroot's @file{lib/}
+directory on its own (@pxref{Linking the C Library}).
+
+@cindex diagnostics, form of
+Diagnostics follow the conventional @samp{@var{file}:@var{line}:@var{column}:
+@var{severity}: @var{message}} form, and the driver exits with
+status 1 when a compilation fails.  A missing header, for instance,
+is reported as:
+
+@smallexample
+hello.c:1:1: error: 'stdio.h' file not found
+@end smallexample
+
+@node Multi-File Programs
+@section Multi-File Programs
+
+@cindex separate compilation
+@cindex -c option
+@cindex object files
+
+Larger programs are compiled one file at a time with @option{-c},
+which stops after code generation and writes an object file, and
+linked in a second step by giving the driver the object files:
+
+@smallexample
+$ c23cc -c main.c -o main.o
+$ c23cc -c add.c -o add.o
+$ c23cc main.o add.o -o addprog
+$ ./addprog
+2 + 3 = 5
+@end smallexample
+
+@noindent
+With @file{main.c}
+
+@smallexample
+#include <stdio.h>
+
+int add(int a, int b);
+
+int main(void) @{
+    printf("2 + 3 = %d\n", add(2, 3));
+    return 0;
+@}
+@end smallexample
+
+@noindent
+and @file{add.c}
+
+@smallexample
+int add(int a, int b) @{
+    return a + b;
+@}
+@end smallexample
+
+@noindent
+The driver accepts @file{.c}, @file{.s}, @file{.o} and @file{.a}
+inputs and decides what to do from the file name suffix
+(@pxref{Input File Types}); the two-step form is what build systems
+use, and it is the form to use when a single @command{c23cc}
+invocation would otherwise recompile every file after each edit.
+
+@cindex -S option
+@cindex -E option
+@cindex -fsyntax-only option
+Three more options stop the pipeline early (@pxref{Overall
+Options}).  @option{-S} writes assembly instead of an object file:
+
+@smallexample
+$ c23cc -S hello.c -o hello.s
+$ head hello.s
+.text
+.globl main
+.type main,@@function
+main:
+  pushq %rbp
+  movq %rsp, %rbp
+@dots{}
+@end smallexample
+
+@noindent
+@option{-E} writes the preprocessed translation unit, after all
+@code{#include} and @code{#define} directives have been expanded:
+
+@smallexample
+$ c23cc -E hello.c | head
+typedef unsigned long size_t;
+typedef __builtin_va_list va_list;
+@dots{}
+@end smallexample
+
+@noindent
+and @option{-fsyntax-only} checks the program without writing any
+output; it exits with status 0 when the program has no errors, and
+is useful as a fast check in an editor or a continuous-integration
+job.
+
+@node Standards and Warnings
+@section Standards and Warnings
+
+@cindex language standard, selecting
+@cindex -std option
+@cindex __STDC_VERSION__
+
+The default dialect is @code{gnu23}: @code{__STDC_VERSION__} is
+@code{202311L} and @code{__STRICT_ANSI__} is not defined.  The
+@option{-std=} option selects another dialect (@pxref{C Dialect
+Options}); the program below reports the setting it was compiled
+with:
+
+@smallexample
+#include <stdio.h>
+int main(void) @{
+#ifdef __STDC_VERSION__
+    printf("__STDC_VERSION__ = %ld\n", (long)__STDC_VERSION__);
+#endif
+#ifdef __STRICT_ANSI__
+    printf("__STRICT_ANSI__ defined\n");
+#else
+    printf("__STRICT_ANSI__ not defined\n");
+#endif
+    return 0;
+@}
+@end smallexample
+
+@smallexample
+$ c23cc std.c -o stdprog && ./stdprog
+__STDC_VERSION__ = 202311
+__STRICT_ANSI__ not defined
+$ c23cc -std=c23 std.c -o stdprog && ./stdprog
+__STDC_VERSION__ = 202311
+__STRICT_ANSI__ defined
+@end smallexample
+
+@noindent
+@option{-std=c23}, @option{-std=c17} and @option{-std=c11} select
+the ISO dialects of those standards (@code{202311L}, @code{201710L}
+and @code{201112L} respectively, with @code{__STRICT_ANSI__}
+defined); the @code{gnu} variants keep the GNU extensions of the
+default dialect.  @option{-pedantic} warns about constructs the
+selected standard does not allow, and @option{-pedantic-errors}
+turns those warnings into errors.
+
+@cindex warnings, enabling
+@cindex -Wall option
+@cindex -Wextra option
+@cindex -Werror option
+@option{-Wall} enables the common warnings; @option{-Wextra} adds
+the rest of the useful set, such as warnings about unused function
+parameters.  On a file with three separate mistakes,
+
+@smallexample
+#include <stdio.h>
+
+int main(void) @{
+    int x;
+    int y = 0;
+    if (y = 1) @{
+        printf("y is 1\n");
+    @}
+    return 0;
+@}
+@end smallexample
+
+@noindent
+@option{-Wall} reports all three, and the compile still succeeds:
+
+@smallexample
+$ c23cc -Wall warn.c -o warnprog
+warn.c:4:9: warning: unused variable 'x' [-Wunused-variable]
+warn.c:5:9: warning: variable 'y' set but not used [-Wunused-but-set-variable]
+warn.c:6:11: warning: suggest parentheses around assignment used as truth value [-Wparentheses]
+@end smallexample
+
+@noindent
+Adding @option{-Werror} turns every warning into an error and makes
+the compile fail:
+
+@smallexample
+$ c23cc -Wall -Werror warn.c -o warnprog
+warn.c:4:9: error: unused variable 'x' [-Werror=unused-variable]
+warn.c:5:9: error: variable 'y' set but not used [-Werror=unused-but-set-variable]
+warn.c:6:11: error: suggest parentheses around assignment used as truth value [-Werror=parentheses]
+@end smallexample
+
+@noindent
+The full set of warning options is described in @ref{Warning
+Options}.
+
+@node Optimization and Debugging
+@section Optimization and Debugging
+
+@cindex optimization, enabling
+@cindex -O1 option
+@cindex -O2 option
+@cindex -O0 option
+
+@cindex -O option
+The @option{-O@var{level}} options control optimization
+(@pxref{Optimize Options}).  @option{-O0}, the default, compiles
+fastest and keeps the generated code close to the source;
+@option{-O1} enables basic optimization; @option{-O2} enables the
+full set of inexpensive optimizations and is the usual choice for
+released code.  The difference is visible in the assembly: for a
+file whose only use of the static function @code{square} is inside
+@code{f},
+
+@smallexample
+static int square(int x) @{ return x * x; @}
+int f(int n) @{ return square(n) + square(n + 1); @}
+@end smallexample
+
+@noindent
+@option{-O0} emits a @code{call} to @code{square} twice, while
+@option{-O2} inlines both calls and the function disappears:
+
+@smallexample
+$ c23cc -O0 -S inl.c -o inl-O0.s
+$ c23cc -O2 -S inl.c -o inl-O2.s
+$ grep -c call inl-O0.s inl-O2.s
+inl-O0.s:2
+inl-O2.s:0
+@end smallexample
+
+@cindex -g option
+@cindex debugging information
+@cindex gdb
+@cindex DWARF
+The @option{-g} option adds debugging information to the object
+file and executable, in DWARF 4 format (@pxref{Debugging
+Information}): a line-number table with one row per statement,
+subprogram entries with declaration lines and address ranges, and call
+frame information in the @code{.debug_frame} section.  The frame
+pointer is maintained in every compilation, so backtraces work:
+
+@smallexample
+$ c23cc -g dbg.c -o dbgprog
+$ gdb ./dbgprog
+(gdb) break main
+(gdb) run
+(gdb) next
+(gdb) bt
+@end smallexample
+
+@noindent
+The exact wording of @command{gdb}'s output depends on the
+@command{gdb} version; the toolchain's contribution is the DWARF
+information, which can be inspected without a debugger:
+
+@smallexample
+$ readelf --debug-dump=decodedline dbgprog
+@end smallexample
+
+@noindent
+The debug information also describes variables, parameters and
+types, so @command{gdb} can print and watch local variables
+(@pxref{Debug information for variables and types}); the remaining
+limitations of the debug information are listed in @ref{Limitations
+of the debug information}.
+
+@node Static Libraries
+@section Static Libraries
+
+@cindex static libraries
+@cindex archives
+@cindex c23ar
+@cindex -l option
+@cindex -L option
+
+A static library is an @file{ar} archive of object files.  Build the
+object files, archive them with @command{c23ar rcs} (@pxref{Invoking
+c23ar}), and hand the library to the driver with
+@option{-L@var{dir}} (add a search directory) and @option{-l@var{name}}
+(link @file{lib@var{name}.a}):
+
+@smallexample
+$ c23cc -c util.c -o util.o
+$ c23ar rcs libutil.a util.o
+$ c23ar t libutil.a
+util.o
+$ c23cc use.c -L. -lutil -o useprog
+$ ./useprog
+triple(14) = 42
+@end smallexample
+
+@noindent
+Here @file{util.c} defines @code{int triple(int x) @{ return 3 * x;
+@}}, and @file{use.c} declares and calls it.  The driver searches the
+@option{-L} directories, then the sysroot's @file{lib/} directory,
+for @file{libutil.a} (@pxref{Link Options}); only the members that
+resolve undefined symbols are copied into the executable
+(@pxref{Linker Archive Extraction}).
+
+@node Build Systems
+@section Build Systems
+
+@cindex build systems
+@cindex make
+@cindex CC, compiler variable
+@cindex CMake
+
+@command{c23cc} is driven like any other C compiler.  A
+@command{make} project only needs its compiler variable pointed at
+the driver, either in the @file{Makefile}:
+
+@smallexample
+CC = c23cc
+CFLAGS = -Wall -O2
+
+hello: hello.o
+	$(CC) hello.o -o hello
+@end smallexample
+
+@noindent
+or on the command line, which overrides the @file{Makefile}:
+
+@smallexample
+$ make CC=c23cc
+@end smallexample
+
+@cindex CMake, unknown compiler
+CMake projects select the driver the same way, through the
+@code{CC} environment variable when configuring:
+
+@smallexample
+$ CC=c23cc cmake -B build
+$ cmake --build build
+@end smallexample
+
+@noindent
+CMake cannot identify @command{c23cc} as one of its known
+compilers, so it treats it as an unknown compiler: the
+@code{CMAKE_C_STANDARD} and @code{CMAKE_C_STANDARD_REQUIRED}
+settings are silently ignored, and the language standard must be
+requested through the compiler flags instead:
+
+@smallexample
+$ CC=c23cc cmake -B build -DCMAKE_C_FLAGS="-std=c23"
+@end smallexample
+
+@node What Is Not Supported
+@section What Is Not Supported
+
+@cindex shared libraries, not supported
+@cindex -shared option
+@cindex -fPIC option
+@cindex position-independent code
+
+The toolchain builds @strong{statically linked} executables: a program
+linked by @command{c23cc} contains all of its code, including the C
+library, and depends only on the Linux kernel system-call interface at
+run time (@pxref{Self-Contained Executables}).  Executables remain
+static: @command{c23cc} cannot produce a position-independent
+executable or a dynamically linked program, and a program linked by
+@command{c23cc} cannot load shared objects at run time.
+
+The @option{-shared} option builds a shared object instead of an
+executable (@pxref{Shared Libraries}): the output is an @code{ET_DYN}
+image that the host dynamic loader can map, so a library built with
+
+@smallexample
+$ c23cc -fPIC -shared util.c -o libutil.so
+@end smallexample
+
+@noindent
+can be loaded by a program linked by another toolchain, for example at
+startup through glibc's @command{ld.so} or with @command{dlopen(3)}.
+The shared object carries no C library of its own: the symbols it does
+not define are resolved from the program that loads it.  The inputs
+must be position-independent code, which @option{-shared} implies.
+Object files that will later be linked by another toolchain can also
+be compiled as position-independent code on their own with
+@option{-fPIC}:
+
+@smallexample
+$ c23cc -fPIC -c util.c -o util-pic.o
+@end smallexample
+
+@noindent
+The current state of position-independent code is described in
+@ref{Position-Independent Code and Shared Libraries}, and a program
+linked by @command{c23cc} still expects @file{crt1.o} and the static
+libraries in the sysroot (@pxref{Known Limitations}).
+
+@node If Something Goes Wrong
+@section If Something Goes Wrong
+
+@cindex troubleshooting
+@cindex error messages, common
+
+@cindex sysroot, not found
+@table @emph
+@item error: '@file{stdio.h}' file not found
+The sysroot was not found.  Check that @file{build/sysroot} exists
+(it is created by @file{scripts/build_libc.py}, @pxref{Building from
+Source}), that @command{c23cc} is the one just built, and print the
+sysroot the driver uses with @option{-v}.  Set @option{--sysroot=} or
+@env{C23_SYSROOT} when the sysroot is elsewhere (@pxref{Sysroot
+Selection and Layout}).
+
+@item undefined reference to '@code{main}' or to a library symbol
+The startup file and the C library are linked from the sysroot; a
+sysroot whose @file{lib/} directory is incomplete produces link
+errors.  Rebuild it with @file{scripts/build_libc.py}, and check the
+@option{-L} and @option{-l} flags against @ref{Link Options}.
+
+@item an option is rejected with @samp{unsupported option}
+The driver accepts a GCC-compatible subset of options
+(@pxref{Option Summary}).  Options it recognizes but cannot honor are
+rejected with an error naming the option, for example
+@samp{c23cc: error: unsupported option '-m32' (only the 64-bit
+x86-64 target is supported)}; unrecognized @option{-f}, @option{-m}
+and @option{-W} options are reported with a warning and otherwise
+ignored.
+
+@item a wrong result or a wrong diagnostic
+Check whether the case is already listed in @ref{Known Limitations}
+or in the test suite's known-failing areas; if it is not, report it
+as described in @ref{Reporting Bugs}.
+@end table

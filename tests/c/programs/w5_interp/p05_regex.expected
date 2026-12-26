@@ -1,0 +1,20 @@
+0  MATCH  [abc]
+1  MATCH  [abc]
+2  MATCH  [aaab]
+3  NOMATCH
+4  MATCH  [aab]
+5  MATCH  [ac]
+6  MATCH  [abc]
+7  MATCH  [foo]
+8  NOMATCH
+9  MATCH  [bar]
+10 NOMATCH
+11 MATCH  [abcc]
+12 MATCH  [XYZ]
+13 MATCH  [def]
+14 NOMATCH
+15 MATCH  [dog]
+16 MATCH  [y]
+17 MATCH  [37]
+18 NOMATCH
+19 MATCH  [abbbc]

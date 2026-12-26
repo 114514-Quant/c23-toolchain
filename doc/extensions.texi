@@ -1,0 +1,746 @@
+@c doc/extensions.texi -- DOC-EXT
+@node C Extensions
+@chapter C Extensions
+@cindex extensions, GNU
+@cindex GNU extensions
+@cindex built-in functions
+
+The @command{c23cc} compiler accepts a small, deliberately chosen subset
+of the GNU C extensions that the GNU Compiler Collection provides.  The
+subset consists of the compiler built-ins that the C library headers of
+lean-c23 rely on (@pxref{C Library}), the GNU spellings of
+@code{typeof} and the GNU keyword spellings of C keywords, the GNU
+attribute specifier, GNU statement expressions, @code{__alignof__} on
+expressions, inline assembly (@pxref{Inline Asm}), the GNU complex
+extensions (@pxref{GNU Complex Extensions}), asm labels
+(@pxref{Asm Labels}), and the type-query
+built-ins @code{__builtin_types_compatible_p} and
+@code{__builtin_choose_expr}.  Everything else that GNU
+C supports beyond ISO C23 is rejected with a diagnostic; @ref{GNU
+Extensions Not Supported} lists the common cases and the error messages
+they produce.
+
+The built-ins use the same spellings and, unless stated otherwise, the
+same semantics as their GCC counterparts, so that the standard headers
+shipped with lean-c23 can be compiled both by @command{c23cc} and by
+other C23 compilers (@file{docs/DESIGN.md}).  All built-ins described in
+this chapter are recognized by the front end in @file{C23/Sema/Expr.lean}
+and lowered to intermediate representation in @file{C23/IR/Builtins.lean};
+the GNU expression extensions of @ref{Statement Expressions},
+@ref{Alignof on Expressions} and @ref{Type Query Built-ins} are handled
+in @file{C23/Parse/Expr.lean}, @file{C23/Sema/GnuExpr.lean} and
+@file{C23/IR/LowerGnu.lean}.
+
+@menu
+* Extent of GNU Compatibility::        What is and is not provided.
+* Statement Expressions::              @code{(@{ @var{stmts} @})} as an expression.
+* Built-in Type for Variable Argument Lists::  The @code{__builtin_va_list} type.
+* Variable Argument Built-ins::        @code{__builtin_va_start} and friends.
+* Checked Arithmetic Built-ins::       @code{__builtin_add_overflow} and friends.
+* Bit Manipulation Built-ins::         Byte swap and bit counting.
+* Floating-Point Constant Built-ins::  Infinities and NaNs.
+* Optimization Hint Built-ins::        @code{__builtin_expect} and friends.
+* Constant Expression Built-ins::      @code{__builtin_constant_p}.
+* Dynamic Stack Allocation::           @code{__builtin_alloca}.
+* Offset of a Member::                 @code{__builtin_offsetof}.
+* GNU Typeof Extensions::              @code{__typeof__} and friends.
+* Alignof on Expressions::             @code{__alignof__} and @code{_Alignof(expr)}.
+* Type Query Built-ins::               @code{__builtin_types_compatible_p} and @code{__builtin_choose_expr}.
+* The GNU Attribute Specifier::        @code{__attribute__} and @code{[[gnu::...]]}.
+* GNU Complex Extensions::             @code{__real__}, @code{__imag__} and imaginary constants.
+* Asm Labels::                         Renaming a declaration with @code{__asm__}.
+* GNU Extensions Not Supported::       Constructs that are rejected.
+@end menu
+
+@node Extent of GNU Compatibility
+@section Extent of GNU Compatibility
+@cindex GNU compatibility
+@cindex compatibility, with GNU C
+
+The extensions provided by @command{c23cc} are exactly the following:
+
+@itemize @bullet
+@item
+GNU statement expressions, @code{(@{ @var{stmts} @})} (@ref{Statement
+Expressions});
+
+@item
+the built-in type @code{__builtin_va_list} and the built-in functions
+@code{__builtin_va_start}, @code{__builtin_va_arg},
+@code{__builtin_va_end} and @code{__builtin_va_copy} for variable
+argument lists;
+
+@item
+the checked-arithmetic built-ins @code{__builtin_add_overflow},
+@code{__builtin_sub_overflow} and @code{__builtin_mul_overflow};
+
+@item
+the bit-operation built-ins @code{__builtin_bswap16},
+@code{__builtin_bswap32}, @code{__builtin_bswap64},
+@code{__builtin_clz}, @code{__builtin_ctz} and @code{__builtin_popcount};
+
+@item
+the floating-point constant built-ins @code{__builtin_inf},
+@code{__builtin_inff}, @code{__builtin_infl}, @code{__builtin_nan},
+@code{__builtin_nanf}, @code{__builtin_nanl}, @code{__builtin_nans},
+@code{__builtin_nansf}, @code{__builtin_nansl}, @code{__builtin_huge_val},
+@code{__builtin_huge_valf} and @code{__builtin_huge_vall};
+
+@item
+the optimization-hint built-ins @code{__builtin_expect},
+@code{__builtin_unreachable} and @code{__builtin_trap};
+
+@item
+the stack-allocation built-in @code{__builtin_alloca};
+
+@item
+the member-offset built-in @code{__builtin_offsetof};
+
+@item
+the GNU spellings @code{__typeof__}, @code{__typeof},
+@code{__typeof_unqual__} and @code{__typeof_unqual} of the C23
+@code{typeof} and @code{typeof_unqual} type specifiers, and the GNU
+keyword spellings @code{__inline__}, @code{__restrict__},
+@code{__restrict}, @code{__const__}, @code{__volatile__},
+@code{__signed__} and @code{__extension__};
+
+@item
+@code{__alignof__} and @code{_Alignof} with an expression operand
+(@ref{Alignof on Expressions});
+
+@item
+the type-query built-ins @code{__builtin_types_compatible_p} and
+@code{__builtin_choose_expr} (@ref{Type Query Built-ins});
+
+@item
+the constant-expression built-in @code{__builtin_constant_p}
+(@pxref{Constant Expression Built-ins});
+
+@item
+the memory- and string-function built-ins @code{__builtin_memcpy},
+@code{__builtin_memmove}, @code{__builtin_memset},
+@code{__builtin_memcmp}, @code{__builtin_memchr},
+@code{__builtin_strlen}, @code{__builtin_strcpy},
+@code{__builtin_strncpy}, @code{__builtin_strcat},
+@code{__builtin_strncat}, @code{__builtin_strcmp},
+@code{__builtin_strncmp}, @code{__builtin_strchr},
+@code{__builtin_strrchr}, @code{__builtin_strspn},
+@code{__builtin_strcspn}, the @code{__builtin_abs} /
+@code{__builtin_labs} / @code{__builtin_llabs} family and the
+@code{__builtin_fabs} / @code{__builtin_sqrt} /
+@code{__builtin_sin} / @code{__builtin_cos} /
+@code{__builtin_exp} / @code{__builtin_log} /
+@code{__builtin_pow} / @code{__builtin_fmod} /
+@code{__builtin_floor} / @code{__builtin_ceil} /
+@code{__builtin_copysign} family (with their @code{f} and @code{l}
+variants): each is a direct spelling of the corresponding library
+function and is emitted as a call to it, so the program behaves as if
+the ordinary library function had been called; the built-in may be
+used without including the corresponding header, in which case it is
+implicitly declared;
+
+@item
+the GNU complex extensions: the @code{__real__} and @code{__imag__}
+operators and imaginary constants with the @code{i}/@code{j} suffixes
+(@ref{GNU Complex Extensions});
+
+@item
+asm labels on declarations, @code{__asm__("@var{name}")}, which rename
+the emitted symbol (@ref{Asm Labels});
+
+@item
+inline assembly with the @code{asm}, @code{__asm} and @code{__asm__}
+keywords, in both the basic and the extended form (@pxref{Inline Asm});
+
+@item
+attributes in the GNU spelling @code{__attribute__} (and its
+alternative spelling @code{__attribute}) and in the ISO C23 spelling
+@code{[[...]]}; a subset of the attributes has a real effect
+(@pxref{Ext Attributes}).
+@end itemize
+
+No other GNU extension is available.  The list above is the
+complete set of built-ins; a call to any other @code{__builtin_@var{name}}
+is rejected with the diagnostic @samp{unknown builtin
+'__builtin_@var{name}'} (@file{C23/Sema/Expr.lean}).
+
+@node Statement Expressions
+@section Statement Expressions
+@cindex statement expressions
+@cindex @code{(@{ ... @})}
+
+A statement expression is a parenthesised brace group
+
+@example
+(@{ @var{block-items} @})
+@end example
+
+@noindent
+where @var{block-items} is any sequence of block items: declarations,
+expression statements, loops, @code{if}, @code{switch},
+@code{break}/@code{continue} and @code{goto} all work, exactly as in a
+function body.  The construct is a primary expression (@file{C23/Parse/Expr.lean})
+and is only accepted when GNU extensions are enabled; in ISO C mode the
+parser reports @samp{ISO C forbids braced-groups within expressions}.
+
+The value of a statement expression is the value of its last block item
+when that item is an expression statement; the type is the type of that
+expression after lvalue conversion.  If the last block item is not an
+expression statement, the statement expression has type @code{void}.
+The last expression statement is evaluated exactly once: it is not
+repeated as a statement of the body, its checked expression is the value
+of the whole construct (@file{C23/Sema/GnuExpr.lean}).  This is what
+makes the classic single-evaluation macros work:
+
+@example
+#define MAX(a, b) (@{ int _a = (a), _b = (b); _a > _b ? _a : _b; @})
+@end example
+
+@noindent
+Here @code{MAX(i++, j)} increments @code{i} exactly once.
+
+@code{break} and @code{continue} inside a statement expression act on
+the enclosing loop or @code{switch} of the surrounding function, and
+@code{goto} may jump out of a statement expression to a label of the
+enclosing function; labels may also be defined inside a statement
+expression and jumped to from outside it.  A statement expression whose
+value has aggregate or union type yields the address of a temporary
+object that holds the value (@file{C23/IR/LowerGnu.lean}), so the value
+can be copied, assigned through, or passed to functions.
+
+@node Built-in Type for Variable Argument Lists
+@section Built-in Type for Variable Argument Lists
+@cindex @code{__builtin_va_list}
+@cindex variable argument list type
+@cindex va_list type
+
+The type specifier @code{__builtin_va_list} is an additional
+implementation-defined type specifier accepted in declaration
+specifiers, alongside the standard type specifiers.  It denotes an array
+of one @code{struct __va_list_tag}:
+
+@example
+struct __va_list_tag @{
+  unsigned gp_offset;
+  unsigned fp_offset;
+  void *overflow_arg_area;
+  void *reg_save_area;
+@};
+typedef struct __va_list_tag __builtin_va_list[1];
+@end example
+
+The struct is 24 bytes long with alignment 8 (@file{C23/Core/Types.lean}).
+This is the System V AMD64 @code{va_list} layout: @code{gp_offset} and
+@code{fp_offset} count the consumed general-purpose and floating-point
+register save slots, @code{overflow_arg_area} points at the next
+stack-passed argument, and @code{reg_save_area} points at the register
+save area of the current frame.
+
+The header @code{<stdarg.h>} defines @code{va_list} as a typedef of
+@code{__builtin_va_list} (@file{include/stdarg.h}).
+
+@node Variable Argument Built-ins
+@section Built-in Functions for Variable Argument Lists
+@cindex @code{__builtin_va_start}
+@cindex @code{__builtin_va_copy}
+@cindex @code{__builtin_va_end}
+
+The four built-in functions below implement the @code{<stdarg.h>}
+macros of the same names (@file{C23/Sema/Expr.lean},
+@file{C23/IR/Builtins.lean}).  They are recognized only in call
+position; the callee identifier is not declared, so the built-ins cannot
+be assigned, passed as function arguments, or otherwise used except
+when called.
+
+@deffn Built-in Function void __builtin_va_start (va_list ap)
+@deffnx Built-in Function void __builtin_va_start (va_list ap, @var{last})
+@cindex @code{__builtin_va_start}
+
+Marks the start of the variable argument portion of the enclosing
+variadic function.  @code{ap} must be the @code{va_list} object itself
+(an lvalue of array type, which the built-in takes by address) or a
+pointer to a @code{__va_list_tag}.  The C23 one-argument form and the
+legacy two-argument form are both accepted; the second argument is
+required to be an expression, but its value is not used.  The built-in
+lowers to the @code{vaStart} intermediate-representation instruction,
+which initializes the register save area bookkeeping of the current
+frame.
+@end deffn
+
+@deffn Built-in Function @var{type} __builtin_va_arg (va_list ap, @var{type})
+@cindex @code{__builtin_va_arg}
+
+Retrieves the next variable argument.  @var{type} is a type name; the
+result has that type.  @code{ap} follows the same rules as for
+@code{__builtin_va_start}.  The construct is parsed with dedicated
+syntax (@file{C23/Parse/Expr.lean}) because its second operand is a
+type, not an expression.
+@end deffn
+
+@deffn Built-in Function void __builtin_va_end (va_list ap)
+@cindex @code{__builtin_va_end}
+
+Ends the use of @code{ap}.  It lowers to no code at all
+(@file{C23/IR/Builtins.lean}); it exists so that the standard
+@code{va_end} macro can be defined in terms of it.
+@end deffn
+
+@deffn Built-in Function void __builtin_va_copy (va_list dest, va_list src)
+@cindex @code{__builtin_va_copy}
+
+Copies @code{src} into @code{dest} such that @code{dest} subsequently
+traverses the same argument list from the same position.  Both
+arguments follow the @code{va_list} rules above.  The built-in lowers
+to the @code{vaCopy} intermediate-representation instruction.
+@end deffn
+
+@node Checked Arithmetic Built-ins
+@section Checked Integer Arithmetic Built-ins
+@cindex @code{__builtin_add_overflow}
+@cindex @code{__builtin_sub_overflow}
+@cindex @code{__builtin_mul_overflow}
+@cindex checked integer arithmetic
+
+@deffn Built-in Function _Bool __builtin_add_overflow (@var{a}, @var{b}, @var{res})
+@deffnx Built-in Function _Bool __builtin_sub_overflow (@var{a}, @var{b}, @var{res})
+@deffnx Built-in Function _Bool __builtin_mul_overflow (@var{a}, @var{b}, @var{res})
+
+Computes @code{a + b}, @code{a - b} or @code{a * b} in exact
+mathematical arithmetic, stores the low bits of the result wrapped to
+the type pointed to by @var{res} into @code{*@var{res}}, and returns
+@code{1} if the exact result does not fit in that type, @code{0}
+otherwise.  @var{a} and @var{b} may have any integer types (they need
+not have the same type); @var{res} must be a pointer to an integer
+type.  The result type is @code{_Bool}.
+
+The computation is performed by widening both operands to 64 bits
+value-preserving and deciding, per target type, whether the exact
+result fits; for multiplication, a product of magnitudes that exceeds
+64 bits is detected by a division before it can wrap
+(@file{C23/IR/Builtins.lean}).  These built-ins are used by the
+type-generic macros @code{ckd_add}, @code{ckd_sub} and @code{ckd_mul}
+of @code{<stdckdint.h>} (@file{include/stdckdint.h}).
+@end deffn
+
+@node Bit Manipulation Built-ins
+@section Bit Manipulation Built-ins
+@cindex @code{__builtin_bswap16}
+@cindex @code{__builtin_bswap32}
+@cindex @code{__builtin_bswap64}
+@cindex @code{__builtin_clz}
+@cindex @code{__builtin_ctz}
+@cindex @code{__builtin_popcount}
+
+@deffn Built-in Function unsigned short __builtin_bswap16 (unsigned short @var{x})
+@deffnx Built-in Function unsigned int __builtin_bswap32 (unsigned int @var{x})
+@deffnx Built-in Function unsigned long __builtin_bswap64 (unsigned long @var{x})
+
+Returns @var{x} with its bytes reversed.  The argument is converted to
+the unsigned type indicated by the name, which is also the result type.
+@end deffn
+
+@deffn Built-in Function int __builtin_clz (unsigned int @var{x})
+@deffnx Built-in Function int __builtin_clzl (unsigned long @var{x})
+@deffnx Built-in Function int __builtin_clzll (unsigned long long @var{x})
+@deffnx Built-in Function int __builtin_ctz (unsigned int @var{x})
+@deffnx Built-in Function int __builtin_ctzl (unsigned long @var{x})
+@deffnx Built-in Function int __builtin_ctzll (unsigned long long @var{x})
+@deffnx Built-in Function int __builtin_popcount (unsigned int @var{x})
+@deffnx Built-in Function int __builtin_popcountl (unsigned long @var{x})
+@deffnx Built-in Function int __builtin_popcountll (unsigned long long @var{x})
+
+Return the number of leading 0-bits in @var{x} starting at the most
+significant bit position, the number of trailing 0-bits in @var{x}
+starting at the least significant bit position, and the number of 1-bits
+in @var{x}, respectively.  The argument may have any integer type; it is
+converted, as by assignment, to the unsigned parameter type indicated by
+the name, and the result type is @code{int} in all cases.  The
+unsuffixed spellings therefore always operate on 32 bits: a 64-bit
+argument is truncated to its low 32 bits, so @code{__builtin_clz(1ul)}
+is 31 like GCC's, and passing a value whose low 32 bits are zero to
+@code{__builtin_clz} or @code{__builtin_ctz} is undefined.  For an
+argument of value 0, the results of @code{__builtin_clz} and
+@code{__builtin_ctz} are undefined and yield arbitrary values
+(@file{C23/IR/Builtins.lean}).
+@end deffn
+
+@deffn Built-in Function int __builtin_parity (unsigned int @var{x})
+@deffnx Built-in Function int __builtin_parityl (unsigned long @var{x})
+@deffnx Built-in Function int __builtin_parityll (unsigned long long @var{x})
+@deffnx Built-in Function int __builtin_ffs (int @var{x})
+@deffnx Built-in Function int __builtin_ffsl (long @var{x})
+@deffnx Built-in Function int __builtin_ffsll (long long @var{x})
+
+Return the parity of @var{x} (the number of 1-bits in @var{x} modulo 2),
+and the 1-based position of the least significant 1-bit of @var{x} (0
+when @var{x} is 0), respectively.  The argument is converted, as by
+assignment, to the parameter type indicated by the name; the result type
+is @code{int} in all cases.
+@end deffn
+
+@deffn Built-in Function void * __builtin_frame_address (unsigned int @var{level})
+@deffnx Built-in Function void * __builtin_return_address (unsigned int @var{level})
+
+Return the frame pointer of the @var{level}th frame up the call stack
+(0 is the current function), and the return address of the
+@var{level}th frame up, respectively.  @var{level} must be a constant
+non-negative integer; a negative or non-constant argument is a
+diagnostic.  Only level 0 is guaranteed to be meaningful on x86_64
+(@file{C23/IR/Builtins.lean}).
+@end deffn
+
+@deffn Built-in Function void __builtin_prefetch (const void *@var{addr}, ...)
+@deffnx Built-in Function void __builtin_prefetch (const void *@var{addr})
+
+A data prefetch hint: @var{addr} is evaluated for its side effects (the
+address itself is not dereferenced and program state is unchanged).
+Optional second and third arguments must be integer constants: the
+read/write flag (0 means read, the default, 1 means write) and the
+locality (0 to 3, the default 3).  The result type is @code{void}.
+@end deffn
+
+@node Floating-Point Constant Built-ins
+@section Floating-Point Constant Built-ins
+@cindex @code{__builtin_inf}
+@cindex @code{__builtin_nan}
+@cindex @code{__builtin_huge_val}
+@cindex infinity
+@cindex NaN
+
+@deffn Built-in Function double __builtin_inf (void)
+@deffnx Built-in Function float __builtin_inff (void)
+@deffnx Built-in Function long double __builtin_infl (void)
+@deffnx Built-in Function double __builtin_huge_val (void)
+@deffnx Built-in Function float __builtin_huge_valf (void)
+@deffnx Built-in Function long double __builtin_huge_vall (void)
+
+Return positive infinity of the indicated type.  The
+@code{__builtin_huge_val} family is identical to the @code{__builtin_inf}
+family; both expand to floating-point constants
+(@file{C23/Sema/Expr.lean}).
+@end deffn
+
+@deffn Built-in Function double __builtin_nan (const char *@var{tag})
+@deffnx Built-in Function float __builtin_nanf (const char *@var{tag})
+@deffnx Built-in Function long double __builtin_nanl (const char *@var{tag})
+@deffnx Built-in Function double __builtin_nans (const char *@var{tag})
+@deffnx Built-in Function float __builtin_nansf (const char *@var{tag})
+@deffnx Built-in Function long double __builtin_nansl (const char *@var{tag})
+
+Return a quiet NaN (@code{__builtin_nan} family) or a signaling NaN
+(@code{__builtin_nans} family) of the indicated type.  The string
+argument selects a payload in GCC; here it is ignored, and the built-ins
+return the default NaN bit pattern of the type.  The argument is not
+checked to be a string constant.  The macros @code{INFINITY} and
+@code{NAN} of @code{<math.h>} and @code{<float.h>} are defined in terms
+of these built-ins (@file{include/math.h}, @file{include/float.h}).
+@end deffn
+
+@node Optimization Hint Built-ins
+@section Optimization Hint Built-ins
+@cindex @code{__builtin_expect}
+@cindex @code{__builtin_unreachable}
+@cindex @code{__builtin_trap}
+@cindex optimization hints
+
+@deffn Built-in Function long __builtin_expect (long @var{exp}, long @var{c})
+
+Returns @var{exp} converted to @code{long}.  The second argument
+@var{c} is required but is not evaluated and has no effect; the
+compiler performs no branch-probability optimization, so the built-in
+is semantically transparent (@file{C23/IR/Builtins.lean}).
+@end deffn
+
+@deffn Built-in Function void __builtin_unreachable (void)
+
+Declares that control never reaches this point.  It generates no code;
+if control does reach it, the behavior is undefined.
+@end deffn
+
+@deffn Built-in Function void __builtin_trap (void)
+
+Deliberately triggers undefined behavior: it lowers to the
+@code{ud2} machine instruction, which raises an illegal-instruction
+trap on the x86-64 target (@file{C23/CG/ISel.lean}).
+@end deffn
+
+@node Constant Expression Built-ins
+@section Constant Expression Built-ins
+@cindex @code{__builtin_constant_p}
+
+@deffn Built-in Function int __builtin_constant_p (@var{exp})
+
+Returns 1 when @var{exp} is known to be a compile-time constant, and 0
+otherwise.  Integer and floating-point literals, character constants,
+string literals and expressions that fold to a constant return 1; an
+expression involving a non-@code{const} variable returns 0
+(@file{C23/Sema/Expr.lean}).
+@end deffn
+
+@node Dynamic Stack Allocation
+@section Dynamic Stack Allocation
+@cindex @code{__builtin_alloca}
+@cindex alloca
+
+@deffn Built-in Function void *__builtin_alloca (@var{size})
+
+Allocates @var{size} bytes on the stack and returns a @code{void *}
+pointer to the beginning of the block, with 16-byte alignment.  The
+argument is converted to @code{size_t}.  The memory is freed when the
+function returns; allocating in a loop grows the stack for each
+iteration.  Variable-length arrays are allocated with the same
+mechanism (@file{C23/IR/Builtins.lean}).
+@end deffn
+
+@node Offset of a Member
+@section Offset of a Member
+@cindex @code{__builtin_offsetof}
+@cindex offsetof
+
+@deffn Built-in Function unsigned long __builtin_offsetof (@var{type}, @var{member-designator})
+
+Returns the byte offset of @var{member-designator} within @var{type},
+as an integer constant expression of type @code{unsigned long}.
+@var{type} is a type name; @var{member-designator} is an identifier
+followed by any number of @code{.@var{identifier}} and
+@code{[@var{integer-literal}]} components
+(@file{C23/Parse/Expr.lean}).  The array index must be a plain integer
+literal: general constant expressions are not accepted as indices, and
+a designator that does not resolve to a member is a diagnostic
+(@samp{invalid __builtin_offsetof}).
+
+The @code{offsetof} macro of @code{<stddef.h>} is defined in terms of
+this built-in (@file{include/stddef.h}).
+@end deffn
+
+@node GNU Typeof Extensions
+@section GNU Extensions for Type Queries
+@cindex @code{__typeof__}
+@cindex @code{typeof}, GNU spellings
+
+In addition to the C23 @code{typeof} and @code{typeof_unqual} type
+specifiers, @command{c23cc} accepts the GNU spellings
+@code{__typeof__}, @code{__typeof}, @code{__typeof_unqual__} and
+@code{__typeof_unqual}.  They lex as identifiers, not keywords, and are
+recognized in declaration specifiers and in parameter lists
+(@file{C23/Parse/Decl.lean}).  @code{__typeof__} and @code{__typeof}
+are equivalent to @code{typeof}; @code{__typeof_unqual__} and
+@code{__typeof_unqual} are equivalent to @code{typeof_unqual}.
+
+As in C23, the operand may be a type name or an expression.  For an
+expression operand the type is taken as written: array and function
+types are preserved (no decay), and top-level qualifiers are kept by
+@code{__typeof__} and removed by @code{__typeof_unqual__}
+(@file{C23/Sema/Decl.lean}).
+
+@node Alignof on Expressions
+@section @code{__alignof__} on Expressions
+@cindex @code{__alignof__}
+@cindex @code{_Alignof} on an expression
+
+In addition to the ISO forms @code{_Alignof(@var{type-name})} and
+@code{alignof(@var{type-name})}, @command{c23cc} accepts the GNU forms
+@code{__alignof__(@var{operand})}, @code{_Alignof(@var{operand})} and
+@code{alignof(@var{operand})} where @var{operand} is an expression, and
+@code{__alignof__ @var{unary-expression}} without parentheses, like
+@code{sizeof} (@file{C23/Parse/Expr.lean}).  In ISO C mode the
+unparenthesised form reports @samp{ISO C requires parentheses around
+the alignof operand}.
+
+For an expression operand the result is the declared alignment of the
+named object when the operand is a named object whose declared
+alignment was raised by @code{_Alignas}; otherwise it is the alignment
+of the operand's type (@file{C23/Sema/GnuExpr.lean}).  The result is an
+integer constant expression of type @code{size_t}, like
+@code{sizeof}.
+
+@node Type Query Built-ins
+@section Type Query Built-ins
+@cindex @code{__builtin_types_compatible_p}
+@cindex @code{__builtin_choose_expr}
+
+@deffn Built-in Function int __builtin_types_compatible_p (@var{type1}, @var{type2})
+
+Returns 1 when @var{type1} and @var{type2} are compatible in the sense of
+GCC's @command{comptypes}, 0 otherwise.  The two type names are resolved
+and compared directly (@file{C23/Sema/GnuExpr.lean}), and the call is
+folded to an integer constant: the built-in is an integer constant
+expression, usable in @code{_Static_assert}, case labels and array
+sizes.
+
+As in GCC, the comparison ignores top-level qualifiers on both types:
+@code{int} and @code{const int} are compatible, while @code{char *} and
+@code{const char *} are not, because the qualifiers of the pointed-to
+type are not top-level qualifiers.  Array types are compatible when
+their element types are compatible and their lengths agree, an
+incomplete array being compatible with the corresponding completed one;
+structure and union types are compatible only with the same
+declaration; an enumerated type is compatible with itself and, when it
+has a fixed underlying type, with that type; @code{void}, function and pointer types
+compare like any other type.  The built-in never evaluates anything
+and has no runtime effect.
+@end deffn
+
+@deffn Built-in Function @var{type} __builtin_choose_expr (@var{const}, @var{e1}, @var{e2})
+
+Returns the selected operand: @var{e1} when @var{const} is nonzero,
+@var{e2} when it is zero, without evaluating the other branch.
+@var{const} must be an integer constant expression (GCC: ``first
+argument to '__builtin_choose_expr' not a constant'').  The result has
+the type and value category of the selected operand: the branches are
+not unified and the result is not lvalue-converted, so
+@code{__builtin_choose_expr(1, x, y) = 3} assigns to @code{x}.  Both
+operands are type-checked (GCC also diagnoses errors in the unselected
+branch), but only the selected one is evaluated and emitted
+(@file{C23/Sema/GnuExpr.lean}).
+@end deffn
+
+@node The GNU Attribute Specifier
+@section The GNU Attribute Specifier
+@cindex @code{__attribute__}
+@cindex attributes, GNU
+
+The @command{c23cc} compiler accepts the GNU attribute specifier
+
+@example
+__attribute__ (( @var{attribute-list} ))
+@end example
+
+@noindent
+and its alternative spelling @code{__attribute} (one trailing
+underscore pair), as well as the ISO C23 spelling @code{[[...]]} with
+plain and namespaced (@code{[[gnu::unused]]}) names.  The argument
+clause may be any balanced token sequence; its contents are not
+validated.  A subset of the attributes has a real effect on
+translation and code generation; the full syntax, the attributes that
+are interpreted, and the diagnostics for unknown attributes are
+described in @ref{Ext Attributes}.
+
+An attribute specifier is accepted wherever a C23 @code{[[...]]}
+attribute specifier sequence is accepted, in particular:
+
+@itemize @bullet
+@item
+at the start of a declaration, before the declaration specifiers;
+
+@item
+among the declaration specifiers, after the type keywords;
+
+@item
+after the @code{struct}, @code{union} or @code{enum} keyword, and on
+individual structure members and enumerators;
+
+@item
+in declarators: after a @code{*}, in parameter declarations, and after
+the declarator, where it appertains to the entity being declared;
+
+@item
+as an attribute-only declaration, @code{__attribute__((...));}.
+@end itemize
+
+Attributes are also accepted at the start of a statement or on a
+label, where they are ignored.
+
+@node GNU Complex Extensions
+@section GNU Complex Extensions
+@cindex @code{__real__}
+@cindex @code{__imag__}
+@cindex imaginary constants
+@cindex complex extension, GNU
+
+The GNU complex extensions of GCC are provided for the C23 complex
+types (@pxref{Complex}):
+
+@itemize @bullet
+@item
+@code{__real__ @var{expr}} yields the real part of a complex
+expression, and @code{__imag__ @var{expr}} its imaginary part.  On an
+operand of real (non-complex) type, @code{__real__ @var{expr}} is the
+operand itself and @code{__imag__ @var{expr}} is a zero of the same
+type, as in GCC.
+
+@item
+On a complex lvalue both operators are themselves lvalues:
+@code{__real__ @var{z}} designates the real part of the object
+@var{z} and can be assigned or take its address, and likewise for
+@code{__imag__ @var{z}}.
+
+@item
+An imaginary constant is a floating constant with the suffix
+@code{i} or @code{j} (either case), optionally combined with
+@code{f} or @code{l} in either order: @code{2.0i}, @code{1.5if} and
+@code{1.5fi} are all accepted.  The constant has the corresponding
+complex type: @code{_Complex double} without a type suffix,
+@code{_Complex float} with @code{f}, @code{_Complex long double} with
+@code{l}.  With @option{-pedantic} the compiler reports the pedantic
+warning @samp{imaginary constants are a GNU extension}; the ISO C23
+@code{_Imaginary} specifier is not provided (@pxref{Complex}).
+@end itemize
+
+A complex @emph{integer} constant such as @code{3i} is rejected with
+@samp{complex integer constant '@var{c}' is not supported}.
+
+@node Asm Labels
+@section Asm Labels
+@cindex asm label
+@cindex @code{__asm__}, renaming a declaration
+@cindex symbol name, renaming
+
+A declaration can be given an asm label, which renames the symbol the
+compiler emits for the declared entity:
+
+@smallexample
+int myfunc(int) __asm__("renamed_func");
+@end smallexample
+
+@noindent
+The definition and all uses of @code{myfunc} then refer to the symbol
+@code{renamed_func}; the source name is used only in diagnostics and
+debug info.  The label is accepted on function and object declarations
+in the same positions as the GNU attribute specifier, and the
+@code{asm}, @code{__asm} and @code{__asm__} spellings are equivalent
+(@pxref{Inline Asm}).
+
+An asm label that conflicts with a previous asm label on the same
+entity is an error: @samp{asm label '@var{name}' conflicts with a
+previous declaration of '@var{entity}'}.  GCC only warns about the
+conflict; @command{c23cc} rejects it.
+
+@node GNU Extensions Not Supported
+@section GNU Extensions Not Supported
+@cindex unsupported GNU extensions
+@cindex GNU extensions, unsupported
+
+The following GNU C constructs are not supported.  Each entry states
+the diagnostic that @command{c23cc} reports; the messages are produced
+by the parser and the semantic analyzer
+(@file{C23/Parse/Expr.lean}, @file{C23/Parse/Stmt.lean},
+@file{C23/Parse/Decl.lean}, @file{C23/Sema/Expr.lean}).
+
+@itemize @bullet
+@item
+Nested function definitions: a function body inside a block is a
+declaration error (@samp{expected ';'} at the opening brace).
+
+@item
+Labels as values, @code{&&@var{label}}, and computed goto,
+@code{goto *@var{expr}}: @samp{expected expression} at @code{&&}.
+
+@item
+Local label declarations, @code{__label__}: not a keyword; the
+identifier is undeclared.
+
+@item
+Case ranges, @code{case @var{lo} ... @var{hi}:}: @samp{expected ':'}
+at @code{...}.
+
+@item
+The conditional operator with an omitted middle operand,
+@code{@var{c} ?: @var{e}}: @samp{expected expression} at @code{:}.
+
+@item
+The remaining GCC built-ins, for example
+@code{__builtin_apply} and
+@code{__builtin_return}: @samp{unknown builtin
+'__builtin_@var{name}'}.
+@end itemize

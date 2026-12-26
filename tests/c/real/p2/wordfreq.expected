@@ -1,0 +1,17 @@
+ranked 8 of 33 entries
+ 1 the            32 ################################
+ 2 and            11 ###########
+ 3 ledger          9 #########
+ 4 of              6 ######
+ 5 sale            6 ######
+ 6 oil             5 #####
+ 7 stall           5 #####
+ 8 count           4 ####
+table: used=33 probes=142 collisions=15 bytes=182
+total occurrences=127 top share=251/1000
+lookup the: hit count=32 first_line=1
+lookup shopkeeper's: hit count=1
+lookup zebra: miss
+tail: stands=1 when=1 with=1
+singles=13 of 33
+a:5 c:2 d:2 e:1 f:1 g:1 h:1 i:2 k:1 l:1 o:3 p:1 r:2 s:6 t:1 w:3 

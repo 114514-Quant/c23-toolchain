@@ -1,0 +1,206 @@
+@c doc/zh_CN/target-abi.texi —— 中文版，译自 doc/target-abi.texi
+@node Calling Conventions
+@section 调用约定
+@cindex 调用约定
+@cindex System V AMD64 ABI
+@cindex 函数实参，传递
+@cindex 返回值，寄存器
+
+@command{c23cc} 实现 Linux 上使用的 x86-64 System V 应用二进制接口（AMD64 psABI，第 3.2 节 ``Function Calling Sequence''）。本章描述@emph{本实现所落实的}该约定；下面的每一条规则都读自代码生成器
+（@file{C23/CG/ABI.lean}、@file{C23/CG/Frame.lean}、@file{C23/CG/RegAlloc.lean}），并由 @file{tests/c/lang/abi_stress}、@file{tests/c/lang/func_abi} 和 @file{tests/c/lang/varargs} 下的端到端 ABI 测试检验，这些测试的期望输出已对照 gcc 和 clang 参照实现验证
+（@file{scripts/validate_tests.py}）。
+
+本章要点一览：
+
+@itemize @bullet
+@item
+前六个 INTEGER 类实参八字节单元经 @code{%rdi}、@code{%rsi}、@code{%rdx}、@code{%rcx}、@code{%r8} 和 @code{%r9} 传递；前八个 SSE 类八字节单元经 @code{%xmm0}--@code{%xmm7} 传递
+（@file{C23/CG/Monad.lean}，@code{intArgRegs}）。
+
+@item
+所有放不下的东西——第七个及之后的 INTEGER 八字节单元、第九个及之后的 SSE 八字节单元、@code{long double} 值以及大于 16 字节的聚合——都在栈上传递。
+
+@item
+标量结果经 @code{%rax}（整数、指针）、@code{%xmm0}（@code{float}、@code{double}）或 @code{%st0}（@code{long double}）返回；两个八字节单元的聚合结果经 @code{%rax}/@code{%rdx} 和 @code{%xmm0}/@code{%xmm1} 返回；更大的聚合经 @code{%rdi} 中传入的、指向调用者所有内存的隐藏指针返回。
+
+@item
+@code{%rbx}、@code{%r12}、@code{%r13}、@code{%r14} 和 @code{%r15} 是被调用者保存的；每个函数都把 @code{%rbp} 用作帧指针。
+@end itemize
+
+@menu
+* Argument Classification and Register Assignment::
+* Stack Argument Passing and Alignment::
+* Variadic Calls and va list::
+* Return Value Registers::
+* Callee-Saved Registers and Stack Frame Layout::
+@end menu
+
+@node Argument Classification and Register Assignment
+@subsection 实参分类与寄存器分配
+@cindex 实参分类
+@cindex INTEGER 类
+@cindex SSE 类
+@cindex MEMORY 类
+@cindex 八字节单元
+
+实参按 psABI 的规定被精确分类为八字节单元（8 字节单元），但带有从本编译器类型系统自然得出的简化
+（@file{C23/CG/ABI.lean}，@code{scalarCls} 与 @code{eightbyteCls}）：
+
+@itemize @bullet
+@item
+标量（整型或指针类型：@code{_Bool}、@code{char}、@code{short}、@code{int}、@code{long}、枚举、@code{_BitInt(N)}、指针）是一个 INTEGER 八字节单元。窄类型放在寄存器的低位部分；IR 类型携带宽度
+（@file{C23/IR/LowerMonad.lean}，@code{irTyOf}：1/2/4/8 字节存储映射到 @code{i8}/@code{i16}/@code{i32}/@code{i64}）；这些类型的调用@emph{实参}被扩展到完整的 32 位槽，见下文。
+
+@item
+@code{float} 和 @code{double} 是一个 SSE 八字节单元。
+
+@item
+@code{N > 64} 的@dfn{宽} @code{_BitInt(N)} 的分类方式与一个有 @code{ceil(N/64)} 个 @code{unsigned long} 成员的结构完全相同，因为这就是它的对象布局：@code{ceil(N/64)} 个 INTEGER 八字节单元
+（@file{C23/CG/ABI.lean}，@code{eightbyteCls}；@file{C23/IR/LowerMonad.lean}，@code{scalarLeaves}）。因此 @code{_BitInt(65)}..@code{_BitInt(128)} 至多经两个 INTEGER 寄存器传递，并以相同方式返回；@code{N > 128} 的 @code{_BitInt(N)} 超过 16 字节，因此是 MEMORY——在栈上传递，经隐藏的 sret 指针返回。带宽 @code{_BitInt} 成员的结构像任何其他聚合一样逐八字节单元分类，在宽 @code{_BitInt} limb 重叠之处 INTEGER 胜过 SSE。最高 limb 的填充位在内存中未指定。跨越调用边界的值以边界规范形式交接：位 @code{N-1} 之上的位为零，与 clang-15 的规范形式一致，因为外部编译会比较包括填充在内的整个 limb——调用者把宽 @code{_BitInt} 实参和返回值规范化为该形式
+（@file{C23/IR/LowerExpr.lean}，@code{wideBoundaryOf}）。内部算术和比较则把操作数规范化为位 @code{N-1} 的符号扩展
+（@code{wideNormOf}），每个辅助函数都接受它，无论传入的填充如何；因此被调用者可以假定其形参具有干净的填充，但不得依赖它自己产生的任何特定填充。
+
+@item
+@code{long double}（x87 80 位扩展，大小 16，对齐 16）从不经寄存器传递：它的类别列表为空，即 MEMORY。它总是在栈上传递，16 字节对齐，占据 16 字节。
+
+@item
+聚合（结构或联合）只有在其大小至多 16 字节且其标量成员中没有 @code{long double} 时才经寄存器传递。此时它占据至多两个八字节单元；只有当与某个八字节单元重叠的每个标量叶子都是 @code{float} 或 @code{double} 时，该八字节单元才是 SSE，否则是 INTEGER（在一个八字节单元内 INTEGER 胜过 SSE，只覆盖填充的八字节单元算作 INTEGER）。位域成员按其存储单元报告
+（@file{C23/IR/LowerMonad.lean}，@code{scalarLeaves}）。
+
+@item
+任何其他聚合——大于 16 字节，或含有 @code{long double} 成员——是 MEMORY：它在内存中传递，从不在寄存器中传递。
+@end itemize
+
+窄整型@emph{实参}被扩展到完整的 32 位槽：类型为 @code{_Bool}、@code{char}、@code{signed char}、@code{unsigned char}、@code{short}、@code{unsigned short}、底层类型为其中之一的枚举，或 @code{N <= 16} 的 @code{_BitInt(N)} 的实参，由调用者扩展到 32 位——@code{_Bool} 和无符号类型零扩展，有符号类型符号扩展——无论它经寄存器还是经栈槽传递。这是 psABI 的事实标准，gcc 和 clang 都如此实现：clang 编译的被调用者读取窄形参的整个 32 位值且不再重新扩展，因此只写低 8 或 16 位的调用者会在其余位中留下垃圾
+（@file{C23/IR/LowerExpr.lean}，@code{callArg} / @code{narrowArgOf}；扩展在把调用降级（lowering）时完成，此时 C 类型及其符号性仍然已知——IR 类型只携带宽度）。窄@emph{形参}从其寄存器或栈槽的低位部分读取，在被调用者一侧不再重新扩展，后者不依赖调用者的扩展。
+
+窄@emph{返回}值不扩展：值经 @code{%rax}（@code{%al}/@code{%ax}/@code{%eax}）的低位部分返回，其余位未指定，与 gcc 和 clang 完全一致；调用者只读取结果的声明宽度。
+
+寄存器分配对每个实参是全有或全无
+（@file{C23/CG/ABI.lean}，@code{placeArg}）：如果实参的八字节单元并非全部能放入本次调用仍可用的寄存器，@emph{整个}实参就去栈上。INTEGER 八字节单元按顺序 @code{%rdi}、@code{%rsi}、@code{%rdx}、@code{%rcx}、@code{%r8}、@code{%r9} 消耗实参 GPR；一个实参的 INTEGER 类八字节单元取连续的寄存器，SSE 八字节单元以相同方式取连续的 @code{%xmm} 寄存器。
+
+MEMORY 类返回值在第一个实参之前准备：指向调用者分配的返回对象的隐藏指针消耗 @code{%rdi}，并计入六个 INTEGER 寄存器
+（@code{initState}）。
+
+在被调用者一侧，进入的寄存器类@emph{标量}形参在函数入口处直接从物理实参寄存器读出，先于任何虚拟寄存器被分配给它们之一；当函数有寄存器类@emph{聚合}形参时，全部六个 GP 实参寄存器首先被保存到专用的帧槽，因为寄存器分配器不把物理实参寄存器建模为活跃的，否则一个临时虚拟寄存器可能被放在其中一个上
+（@file{C23/CG/ABI.lean}，@code{lowerParams}、@code{incomingSaveSlot}）。
+
+@node Stack Argument Passing and Alignment
+@subsection 栈实参传递与对齐
+@cindex 栈实参
+@cindex 栈对齐
+@cindex 实参区
+
+未获得寄存器的实参被放入出向实参区
+（@file{C23/CG/ABI.lean}，@code{placeArg}）：
+
+@itemize @bullet
+@item
+每个栈实参从满足其对齐的下一个偏移开始，有效对齐为 @code{max(8, min(align, 16))} 字节——因此普通标量和聚合从 8 字节边界开始，而 @code{long double} 从 16 字节边界开始。
+
+@item
+一个实参占据的区域是其大小向上舍入到 8 的倍数。
+
+@item
+调用者通过从@emph{最高}块到最低块 @code{push} 8 字节块来构建该区域
+（@code{pushArgChunk}），使实参区的低端最终位于 @code{%rsp}，且 @code{%rsp} 在 @code{call} 指令处保持 16 字节对齐；当栈实参总大小模 16 为 8 时，先从 @code{%rsp} 再减去额外的 8 字节。
+@end itemize
+
+聚合在被压入之前先经过一个临时帧槽中转，因此最后一个不完整的块绝不会读到源对象之外，而 @code{float}/@code{double} 栈实参按其整数位模式压入（从 XMM 寄存器 @code{movq}）。@code{long double} 栈实参在一个 16 字节帧槽中物化
+（@code{fldt}/@code{fstpt}），并按其两个 8 字节半部压入。
+
+被调用者以 @code{16(%rbp)} 加相同偏移读取进入的栈实参：伪基址 @code{incomingArgs} 被帧终结器改写为 @code{16(%rbp)} 相对寻址
+（@file{C23/CG/Frame.lean}，@code{finalize}；16 字节是被保存的 @code{%rbp} 和返回地址）。加载宽度遵循实参的类别：INTEGER 类标量用普通通用移动读取，而 @code{float}/@code{double} 栈实参（SSE 类）用 @code{movss}/@code{movsd} 直接读入 XMM 寄存器
+（@code{lowerParams}）。
+
+@node Variadic Calls and va list
+@subsection 可变参数调用与 @code{va_list}
+@cindex 可变参数函数
+@cindex @code{va_list}
+@cindex 寄存器保存区
+@cindex @code{%al} 与可变参数调用
+
+@itemize @bullet
+@item
+在可变参数函数的调用处，调用者把 @code{%al} 设为该调用使用的 SSE 寄存器数目（@code{0} 以 @code{%eax} 与自身 @code{xor} 物化）。小聚合的分类与寄存器传递与非可变参数调用完全相同（psABI x86-64 第 3.2.3 节对可变参数调用原样适用），因此它们的 SSE 八字节单元也计入 @code{%al}
+（@code{placeArgs}）。
+
+@item
+可变参数被调用者在入口处对所有实参寄存器做快照，先于任何可能破坏它们的代码：六个 GP 寄存器按 8 字节存储，八个 XMM 寄存器按完整的 16 字节 @code{movapd} 存储，存入一个 176 字节的寄存器保存区（48 字节 GP 后跟 128 字节 XMM），该区 16 字节对齐
+（@code{vaSaveSlot}）。快照是无条件的——被调用者不依赖 @code{%al} 正确。
+@end itemize
+
+@code{va_list} 是 System V AMD64 的 @code{va_list}：一个
+@code{typedef __builtin_va_list va_list;}，其中内建类型是
+@code{struct __va_list_tag[1]}（@file{include/stdarg.h}，@file{docs/DESIGN.md} 第 2 节），即一个 24 字节结构，在传递时退化为指针：
+
+@smallexample
+typedef struct @{
+  unsigned int gp_offset;          /* GP 实参在 reg_save_area 中的字节偏移 */
+  unsigned int fp_offset;          /* FP 实参在 reg_save_area 中的字节偏移 */
+  char *overflow_arg_area;         /* 下一个栈（溢出）实参 */
+  char *reg_save_area;             /* 寄存器保存区的起点 */
+@} __va_list_tag;
+@end smallexample
+
+@code{va_start} 从具名形参的位置初始化四个字段
+（@file{C23/CG/ABI.lean}，@code{lowerVaStart}）：@code{gp_offset} 是具名形参消耗的 GP 寄存器数目的 @code{8} 倍，@code{fp_offset} 是消耗的 SSE 寄存器数目的 @code{48 + 16} 倍，@code{overflow_arg_area} 指向具名栈实参之后，@code{reg_save_area} 指向入口处取得的快照。
+
+@code{va_arg} 对整型或指针类型在 @code{gp_offset < 48} 时从 @code{reg_save_area + gp_offset} 取值并把 @code{gp_offset} 前进 8；否则从 @code{overflow_arg_area} 取值并把该指针前进 8。对 @code{float}/@code{double}，同样的决策在 @code{fp_offset} 上以界限 176 和步进 16 做出（寄存器槽相距 16 字节）；对 @code{long double}，值总是来自溢出区，向上舍入到 16 字节边界，步进 16。对聚合类型，当其所有八字节单元仍能放下时，整个实参从寄存器保存区读取——INTEGER 的从 @code{reg_save_area + gp_offset}（相距 8 字节），SSE 的从 @code{reg_save_area + fp_offset}（相距 16 字节），每个 INTEGER 八字节单元使 @code{gp_offset} 前进 8，每个 SSE 八字节单元使 @code{fp_offset} 前进 16；决策是全有或全无：如果任何八字节单元放不下
+（@code{gp_offset + 8 * gp_count > 48} 或 @code{fp_offset + 16 * fp_count > 176}），整个实参改为从溢出区读取，对齐到 @code{max(8, min(align, 16))}，区域按向上舍入到 8 的大小前进。@code{va_copy} 复制结构的 24 字节；@code{va_end} 是空操作
+（@file{C23/IR/Builtins.lean}）。
+
+@node Return Value Registers
+@subsection 返回值寄存器
+@cindex 返回值
+@cindex 隐藏 sret 指针
+@cindex @code{%rax}
+@cindex @code{%xmm0}
+
+标量结果在其类别指定的寄存器中返回
+（@file{C23/CG/ABI.lean}，@code{lowerRet}）：整数和指针在 @code{%rax}（窄类型在寄存器的低位部分），@code{float} 和 @code{double} 在 @code{%xmm0}，@code{long double} 在 x87 栈顶 @code{%st0}。
+
+至多 16 字节且无 @code{long double} 成员的聚合结果按类别编号、按八字节单元顺序经寄存器返回：每个 INTEGER 八字节单元从序列 @code{%rax}、@code{%rdx} 中消耗下一个通用寄存器，每个 SSE 八字节单元从序列 @code{%xmm0}、@code{%xmm1} 中消耗下一个向量寄存器。两个序列相互独立，因此 @code{@{int, double@}} 结构经 @code{%rax} 和 @code{%xmm0} 返回，而 @code{@{double, int@}} 结构经 @code{%xmm0} 和 @code{%rax} 返回；按八字节单元下标单独给寄存器编号的按位置分配会把 @code{@{int, double@}} 结果放进 @code{%rax} 和 @code{%xmm1}，那是错误的
+（@code{lowerRet}、@code{lowerCall}）。
+
+任何其他聚合（大于 16 字节，或含有 @code{long double} 成员）经隐藏指针返回：调用者分配返回对象并把其地址经 @code{%rdi} 传入；被调用者把值复制到那里，并在 @code{%rax} 中交回同一地址
+（@code{retIsSret}、@code{sretSlot}）。
+
+@node Callee-Saved Registers and Stack Frame Layout
+@subsection 被调用者保存的寄存器与栈帧布局
+@cindex 被调用者保存的寄存器
+@cindex 栈帧
+@cindex 帧指针
+@cindex 红区
+
+寄存器分配器把 @code{%rbx}、@code{%r12}、@code{%r13}、@code{%r14} 和 @code{%r15} 视为被调用者保存的，只把它们用于跨调用存活的值；函数恰好保存它实际使用的子集
+（@file{C23/CG/RegAlloc.lean}、@file{C23/CG/Monad.lean}、@code{calleeSavedRegs}）。@code{%r10} 和 @code{%r11}（以及 @code{%xmm14}、@code{%xmm15}）保留为溢出临时寄存器，从不分配给用户值。所有其他 GPR 都是调用者保存的。
+
+每个函数都有帧指针。@file{C23/CG/Frame.lean} 发出的序言是：
+
+@smallexample
+pushq %rbp
+movq  %rsp, %rbp
+subq  $N, %rsp
+@t{<每个用到的被调用者保存寄存器一条 @code{pushq}>}
+@end smallexample
+
+在 @code{%rbp} 之下，先布局帧槽（每个槽对齐到自己的对齐，16 字节槽 16 字节对齐），然后是被调用者保存寄存器保存区（每寄存器 8 字节，在 @code{sub} 之后压入）；@code{N} 也覆盖出向实参区，且 @code{N + 8k} 是 16 的倍数，使 @code{%rsp} 在每个调用点 16 字节对齐。结语先把 @code{%rsp} 以 @code{lea -(N+8k)(%rbp), %rsp} 重新锚定到保存区，再弹出被保存的寄存器（VLA 和 @code{alloca} 的动态分配可能已移动 @code{%rsp}），然后执行 @code{leave} 和 @code{ret}。
+
+生成的代码从不访问 @code{%rsp} 之下的内存：编译器不把数据放在 128 字节红区中。非静态函数以 @code{.globl}、@code{.type} 和 @code{.size} 指令发出，使符号信息与系统工具的期望一致。
+
+@node Thread-Local Storage
+@section 线程局部存储
+@cindex 线程局部存储
+@cindex _Thread_local
+@cindex TLS
+
+@code{_Thread_local} 对象位于@dfn{线程局部存储}（TLS）中。每个线程都拥有每个线程局部对象自己的副本；这些副本在该线程首次访问之前从初始化器映像初始化，与静态对象在 @code{main} 运行之前被初始化完全一样。
+
+编译器把线程局部对象放在 @code{.tdata}（已初始化）和 @code{.tbss}（零初始化）节中，它们带有 @code{SHF_TLS} 标志；链接器把它们合并为单个 @code{PT_TLS} 段，即@dfn{TLS 模板}。运行时，模板每个线程复制一次，而@dfn{线程指针}——该线程的线程控制块（TCB）的地址——被装入段寄存器 @code{%fs}，因此 @code{%fs:0} 读到的就是线程指针本身。
+
+编译器生成@dfn{local-exec}访问：线程局部对象 @code{v} 的地址计算为线程指针加上链接期常量 @code{v@@tpoff}，链接器把它解析为该对象在 TLS 模板内的偏移。在汇编源中，同样的访问写作 @code{movq %fs:0, %rax} 后跟 @code{leaq v@@tpoff(%rax), %rbx}（@pxref{Assembler Operand Syntax}）。@option{-ftls-model=local-exec} 选项（默认值）选择该模型；@option{-ftls-model=initial-exec} 为在手写汇编中使用 @code{v@t{@@gottpoff}(%rip)} 访问的代码所接受。
+
+运行时支持位于 C 库中：启动代码
+（@pxref{Library Initialization Sequence}）映射 TLS 模板、复制初始化器映像、分配 TCB 并为主线程安装线程指针；@code{pthread_create} 为每个新线程做同样的事。库自己的每线程状态保存在 TCB 中：例如，@code{errno} 是 TCB 偏移 2048 处的 @code{int}
+（@pxref{System Call Error Handling}）。

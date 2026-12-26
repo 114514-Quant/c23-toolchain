@@ -1,0 +1,9 @@
+mode0 FLT_ROUNDS=1 callee=1
+mode1 FLT_ROUNDS=2 callee=2
+mode2 FLT_ROUNDS=3 callee=3
+mode3 FLT_ROUNDS=0 callee=0
+rejected=1 FLT_ROUNDS=3
+changed FLT_ROUNDS=2
+restored FLT_ROUNDS=3
+default FLT_ROUNDS=1
+IS_IEC_60559 1 1 0

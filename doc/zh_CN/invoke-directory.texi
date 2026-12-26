@@ -1,0 +1,108 @@
+@c doc/zh_CN/invoke-directory.texi —— 中文版，译自 doc/invoke-directory.texi
+@node Directory Options
+@section 目录选项
+@cindex 目录选项
+@cindex 包含搜索路径
+@cindex 头文件搜索路径
+@cindex 库搜索路径
+@cindex sysroot（系统根）
+
+这些选项控制 @command{c23cc} 在哪里搜索 @code{#include} 和 @code{#embed} 指令中给出的头文件，以及链接时在哪里搜索启动代码和库归档。驱动程序在 @file{C23/Driver/Options.lean} 中解析这些选项，并把它们与 sysroot 组合成 @file{C23/Driver/Main.lean} 中的预处理器搜索列表。
+
+@table @code
+@item -I@var{dir}
+@itemx -I @var{dir}
+@opindex I
+把目录 @var{dir} 加入同时用于 @code{#include "@var{file}"} 和 @code{#include <@var{file}>}（以及对应的 @code{#embed} 形式）的搜索目录列表。连接形式（@option{-I@var{dir}}）和分离实参形式（@option{-I @var{dir}}）都被接受。目录按命令行顺序搜索；多次给出的目录每出现一次就搜索一次。完整的搜索顺序见 @xref{Header Search}。
+
+@item -isystem @var{dir}
+@opindex isystem
+把目录 @var{dir} 加入系统目录列表。系统目录会为两种头文件名形式搜索，位置在所有 @option{-I} 目录之后、sysroot 的包含目录之前。只支持分离实参形式：连接写法 @option{-isystem@var{dir}} 会作为未知选项被拒绝。
+
+@item -iquote @var{dir}
+@opindex iquote
+把目录 @var{dir} 加入仅引号目录列表。仅引号目录会在 @option{-I} 目录之前为 @code{#include "@var{file}"}搜索，但绝不会为 @code{#include <@var{file}>} 搜索，也不会为任何形式的 @code{#embed} 搜索。只支持分离实参形式。
+
+@item -idirafter @var{dir}
+@opindex idirafter
+把目录 @var{dir} 加入在系统目录之后搜索的目录列表：两种头文件名形式都会搜索它，但只有在所有 @option{-I}、@option{-isystem} 和 sysroot 目录都未命中之后。只支持分离实参形式。
+
+@item -L@var{dir}
+@opindex L
+把目录 @var{dir} 加入链接时查找 @option{-l@var{name}} 库所用的库搜索路径。只支持连接形式：使用 @option{-L @var{dir}} 时，@option{-L} 会被解析为一个名字为空的库目录，而 @var{dir} 被当作输入文件，这通常会以 @samp{unsupported input file '@var{dir}'} 失败。库如何被选择见 @xref{Link Options}。
+
+@item --sysroot=@var{dir}
+@opindex sysroot
+使用 @var{dir} 作为目标系统的根目录：@var{dir} 的 @file{include} 子目录被追加到系统目录（在所有 @option{-isystem} 目录之后，除非给出了 @option{-nostdinc}），@var{dir} 的 @file{lib} 子目录提供启动代码 @file{crt1.o} 和默认库归档 @file{libc.a}。只支持连接形式 @option{--sysroot=@var{dir}}；分离写法 @option{--sysroot @var{dir}} 会作为未知选项被拒绝。完整 sysroot 的布局见 @xref{Library Organization}。
+
+@item -nostdinc
+@opindex nostdinc
+不在 sysroot 的 @file{include} 目录中搜索系统头文件。@option{-I} 和 @option{-isystem} 给出的目录仍会被搜索，因此 @option{-nostdinc} 加上显式的 @option{-I} 实参可以完全控制头文件搜索。没有 sysroot 时该选项没有额外效果。
+@end table
+
+@menu
+* Include Search Order:: 包含搜索顺序
+* Sysroot Selection and Layout:: sysroot 的选择与布局
+@end menu
+
+@node Include Search Order
+@subsection 包含搜索顺序
+@cindex 包含搜索顺序
+@cindex 引号包含
+@cindex 尖括号包含
+
+对于带引号形式的指令 @code{#include "@var{file}"}，目录按以下顺序搜索（@file{C23/PP/Directive.lean}；这些列表由驱动程序在 @file{C23/Driver/Main.lean} 中构建）：
+
+@enumerate
+@item
+包含该指令的文件所在目录；对于头文件内的指令，这是找到该头文件时所在的目录；
+@item
+@option{-iquote} 给出的目录，按命令行顺序；
+@item
+命令行上给出的主源文件所在目录（当名字没有目录部分时为当前目录）；
+@item
+@option{-I} 给出的目录，按命令行顺序；
+@item
+@option{-isystem} 给出的目录，按命令行顺序；
+@item
+sysroot 的 @file{include} 目录，除非给出了 @option{-nostdinc} 或未找到 sysroot；
+@item
+@option{-idirafter} 给出的目录，按命令行顺序。
+@end enumerate
+
+对于尖括号形式 @code{#include <@var{file}>}，绝不搜索包含该指令的文件所在目录、仅引号目录和主源文件所在目录：第一项、@option{-iquote} 目录和主源文件所在目录全部被省略，不会为尖括号包含搜索。
+
+@code{#embed} 指令使用更短的链。带引号形式 @code{#embed "@var{file}"} 依次搜索包含该指令的文件所在目录、主源文件所在目录、@option{-I} 目录，然后是系统目录（@option{-isystem} 和 sysroot）；尖括号形式 @code{#embed <@var{file}>} 搜索相同的列表，但不包含所在文件的目录。两种形式都不搜索 @option{-iquote} 或 @option{-idirafter} 目录。
+
+不以 @samp{/} 开头的包含名会依次追加到每个目录之后；以 @samp{/} 开头的名字按原样使用。相对目录名相对于 @command{c23cc} 进程的工作目录解释。第一个包含该文件的目录胜出；如果没有目录包含它，指令以 @samp{'@var{name}' file not found} 失败。
+
+@code{__has_include} 和 @code{__has_embed} 查询与 @code{#include} 使用相同的目录、相同的顺序，区别仅在于：对于带引号形式，包含该查询的文件所在目录不会被搜索（头文件内的查询不会搜索该头文件自己的目录；主源文件所在目录仍会被搜索）（@pxref{Header Search}）。
+
+@node Sysroot Selection and Layout
+@subsection sysroot 的选择与布局
+@cindex sysroot（系统根）
+
+sysroot 按如下方式确定（@file{C23/Driver/Main.lean}，函数 @code{defaultSysroot}）：
+
+@enumerate
+@item
+如果给出了 @option{--sysroot=@var{dir}}，则完全按给定的 @var{dir} 使用；不检查它是否存在。
+@item
+如果设置了环境变量 @env{C23_SYSROOT}，则完全按给定的值使用（@pxref{Environment Variables}）。
+@item
+否则工具链从 @command{c23cc} 可执行文件的位置推导路径：包含可执行文件的目录，加上三级父目录（即 @file{@var{exe-dir}/../../..}），再加上 @file{build/sysroot}。只有当该目录存在时才使用这个候选。在标准构建布局（可执行文件位于 @file{.lake/build/bin/c23cc}）下，这就是仓库的 @file{build/sysroot} 目录，由 @command{scripts/build_libc.py} 创建。
+@end enumerate
+
+如果以上步骤都没有得到 sysroot，编译将在没有 sysroot 的情况下继续：不搜索任何系统包含目录（此时 @code{<stdio.h>} 等标准头文件必须通过 @option{-I} 或 @option{-isystem} 找到），使用内建的启动代码代替 @file{crt1.o}，并且不链接默认的 @file{libc.a}（找不到的显式 @option{-l@var{name}} 仍然是错误）。传入 @option{-v} 会把选定的 sysroot 打印到标准错误，形如 @samp{c23cc: sysroot: @dots{}}（或 @samp{c23cc: sysroot: <none>}）。
+
+sysroot 具有如下布局（@file{C23/Driver/Main.lean}）：
+
+@table @file
+@item @var{sysroot}/include
+系统头文件。该目录作为一个系统目录搜索，位于所有 @option{-isystem} 目录之后。
+
+@item @var{sysroot}/lib
+启动目标文件 @file{crt1.o}（除非给出 @option{-nostartfiles} 或 @option{-nostdlib}，否则最先链接），以及默认库 @file{libc.a}（在 @option{-L} 目录之后搜索，除非给出 @option{-nostdlib}，否则最后链接）。
+@end table
+
+GCC 的 @option{-B}、@option{-iprefix}、@option{-isysroot} 和 @option{-imultilib} 选项不受支持；每一个都会被拒绝，报 @samp{c23cc: error: unknown option '@dots{}'}。

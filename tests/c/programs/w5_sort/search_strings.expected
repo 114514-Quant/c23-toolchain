@@ -1,0 +1,35 @@
+sorted 24 words, first=anchor last=lotus
+probe ember    -> 8
+probe falcon   -> 10
+probe kettle   -> 21
+probe anchor   -> 0
+probe zebra    -> -1
+probe apple    -> 1
+probe lotus    -> 23
+probe gourd    -> 13
+probe missing  -> -1
+probe jaguar   -> 18
+probe hits: 8 of 10
+prefix a   count=2
+prefix b   count=2
+prefix c   count=2
+prefix e   count=2
+prefix f   count=2
+prefix h   count=2
+prefix j   count=2
+prefix k   count=2
+prefix z   count=0
+prefix counts agree: 1
+target -100 -> first index  0 (v=-30)
+target  -30 -> first index  0 (v=-30)
+target  -11 -> first index  2 (v=-5)
+target    0 -> first index  3 (v=0)
+target    1 -> first index  4 (v=3)
+target    3 -> first index  4 (v=3)
+target    4 -> first index  6 (v=7)
+target   22 -> first index  8 (v=22)
+target   23 -> first index 11 (v=41)
+target   90 -> first index 13 (v=90)
+target   91 -> first index 15 (v=133)
+target  200 -> first index 16 (past end)
+gallop agrees with binary: 1

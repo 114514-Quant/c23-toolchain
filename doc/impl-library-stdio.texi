@@ -1,0 +1,229 @@
+@c doc/impl-library-stdio.texi -- DOC-IMPL-LIB2
+@node Library functions stdio implementation
+@subsection Library functions stdio implementation
+
+@cindex implementation-defined behavior, stdio
+@cindex stdio implementation-defined behavior
+@cindex text streams
+@cindex binary streams
+@cindex file buffering
+@cindex file names, composition of
+
+This section lists the implementation-defined characteristics of the
+standard input/output facilities declared in @code{<stdio.h>} (C23 7.23),
+that is, items 18--36 of Annex J.3.13.  Each entry quotes the question the
+standard leaves implementation-defined and then answers it for this
+implementation.  Unless stated otherwise, every behavior is that of
+@file{libc/src/stdio/stdio.c}; the @code{FILE} object and its flags are
+defined in @file{libc/src/internal/stdio_impl.h}.  Buffering and stream
+states are also described in @ref{Streams and Files}; the conversion
+specifiers mentioned here are documented in full in @ref{Formatted Output}
+and @ref{Formatted Input}.
+
+@itemize @bullet
+@item
+@cite{Whether the last line of a text stream requires a terminating new-line character (7.23.2).}
+
+No terminating new-line character is required.  The implementation has no
+separate text-stream representation: the @code{b} mode character is
+accepted and ignored when a stream is opened (@code{parse_mode} in
+@file{libc/src/stdio/stdio.c}), so every stream is a plain byte stream and
+no operation ever inspects the last byte of a file.  A file whose last
+line carries no @code{'\n'} is read back normally; the final partial line
+is returned by @code{fgets} like any other line
+(@file{tests/c/libc/stdio_file/t27_fgets_no_trailing_newline.c}).
+
+@item
+@cite{Whether space characters that are written out to a text stream immediately before a new-line character appear when read in (7.23.2).}
+
+They appear.  No character translation of any kind is performed on output
+or input: @file{libc/src/stdio/stdio.c} writes and reads bytes verbatim,
+so space characters written immediately before a new-line character are
+preserved and appear when the stream is read back.
+
+@item
+@cite{The number of null characters that may be appended to data written to a binary stream (7.23.2).}
+
+Zero.  Data written to a stream is written out byte-for-byte: the flush
+path writes exactly the pending bytes (@code{flush_buf} in
+@file{libc/src/stdio/stdio.c}) and nothing is appended.  All 256 byte
+values, including @code{'\0'}, round-trip through a stream unchanged
+(@file{tests/c/libc/stdio_file/t17_fgetc_binary_256.c}).
+
+@item
+@cite{Whether the file position indicator of an append-mode stream is initially positioned at the beginning or end of the file (7.23.3).}
+
+Mode-dependent.  A stream opened with mode @code{"a"} starts positioned at
+end-of-file.  A stream opened with mode @code{"a+"} starts positioned at
+the beginning of the file, so existing content is readable from the start,
+while every write is forced to end-of-file at flush time (@code{O_APPEND}
+semantics in @code{flush_buf}, @file{libc/src/stdio/stdio.c}).
+@file{tests/c/libc/stdio_file/t40_append_forces_end.c} shows a write
+appended after a @code{fseek} to the beginning, and
+@file{tests/c/libc/stdio_file/t41_append_plus_read.c} shows @code{"a+"}
+reading from the beginning.
+
+@item
+@cite{Whether a write on a text stream causes the associated file to be truncated beyond that point (7.23.3).}
+
+Never, except at open time.  Truncation to zero length happens only when
+the file is opened with mode @code{"w"} or @code{"w+"}, which passes
+@code{O_TRUNC} to @code{open(2)} when the file is opened
+(@code{parse_mode} in @file{libc/src/stdio/stdio.c}); after that, writes
+only extend the file or overwrite existing bytes, and no write path ever
+shortens the file.
+
+@item
+@cite{The characteristics of file buffering (7.23.3).}
+
+Each stream is fully buffered, line buffered, or unbuffered, selected with
+@code{setvbuf}.  Defaults: @code{stdin} and @code{stdout} are fully
+buffered, @code{stderr} is unbuffered, and streams opened by @code{fopen}
+or @code{freopen} are fully buffered.  Each @code{FILE} object and its
+@code{BUFSIZ}-byte (8192) buffer are allocated together when the stream is
+opened; @code{setvbuf} may
+install a caller-supplied buffer instead, and @code{setbuf} is the
+corresponding wrapper.  Line-buffered streams flush when a new-line
+character is written; unbuffered streams read and write through one-byte
+system calls.  There is no ``line buffered when attached to a terminal''
+rule: @code{stdout} is always fully buffered and is flushed at normal exit
+(@code{exit} calls @code{__c23_flush_all},
+@file{libc/src/process/exit.c}).
+
+@item
+@cite{Whether a zero-length file actually exists (7.23.3).}
+
+Yes.  @code{fopen} with mode @code{"w"} creates the file when it does not
+exist (@code{O_CREAT}); after closing it without writing anything, the
+file exists with length zero and can be reopened
+(@file{tests/c/libc/stdio_file/t01_fopen_w_creates.c}).
+
+@item
+@cite{The rules for composing valid file names (7.23.3).}
+
+A file name is a null-terminated byte string interpreted as a Linux
+pathname: @code{/} separates components, names are case-sensitive, and
+file-name extensions carry no special meaning.  Relative names are
+resolved against the process working directory.  The library performs no
+validation of its own and passes the name to @code{open(2)}; a name that
+the kernel rejects (the empty string, or one that exceeds the kernel
+limit) fails with the kernel's error, and @code{fopen} returns a null
+pointer.  @code{FILENAME_MAX} is 4096.
+
+@item
+@cite{Whether the same file can be simultaneously open multiple times (7.23.3).}
+
+Yes.  Nothing in the library prevents it.  Each @code{fopen} performs a
+fresh @code{open(2)} and returns an independent stream; the library keeps
+no registry of open file names and does not coordinate streams that share
+a file.  The number of simultaneously open streams is limited only by the
+process's file-descriptor limit and by available memory;
+@code{FOPEN_MAX} (16) is a guaranteed minimum, not an upper limit.  Data
+written through one stream may
+be invisible to reads through another until an @code{fflush} or a
+positioning call makes it effective.
+
+@item
+@cite{The nature and choice of encodings used for multibyte characters in files (7.23.3).}
+
+The encoding is UTF-8, the multibyte encoding of the only supported
+locale @code{"C"} (@file{docs/DESIGN.md}).  Narrow streams are
+byte-transparent: @file{libc/src/stdio/stdio.c} neither interprets nor
+transforms any byte sequence.  The wide-character file interface
+(@code{fgetwc}, @code{fputwc} and relatives in
+@file{libc/src/wchar/wio.c}) encodes and decodes UTF-8: @code{fputwc}
+encodes the code point with @code{utf8_put} and writes the bytes through
+the same buffered stream core, and @code{fgetwc} decodes byte by byte,
+pushing the bytes of an invalid sequence back with @code{ungetc} and
+setting @code{errno} to @code{EILSEQ}.
+
+@item
+@cite{The effect of the remove function on an open file (7.23.4.1).}
+
+The file's name is removed immediately, whether or not the file is open,
+because @code{remove} calls @code{unlink(2)} directly
+(@file{libc/src/stdio/stdio.c}).  Streams already open on the file
+continue to operate, and the file's storage is reclaimed when the last
+open descriptor is closed.
+
+@item
+@cite{The effect if a file with the new name exists prior to a call to the rename function (7.23.4.2).}
+
+The file named by the new name is atomically replaced: @code{rename}
+calls @code{rename(2)}, which removes the previous occupant as part of the
+rename and reports success.  The call fails only with the kernel's error,
+for example when the new name is a directory and the old name is not.
+
+@item
+@cite{Whether an open temporary file is removed upon abnormal program termination (7.23.4.3).}
+
+Yes, effectively.  @code{tmpfile} creates the file under @code{/tmp} and
+unlinks it immediately while keeping a descriptor open
+(@file{libc/src/stdio/stdio.c}), so the temporary file has no directory
+entry from the moment it is created; it disappears when the last
+descriptor referring to it is closed, which includes abnormal program
+termination.
+
+@item
+@cite{Which changes of mode are permitted (if any), and under what circumstances (7.23.5.4).}
+
+Any change of mode is permitted when @code{freopen} is given a file name:
+the old association is flushed and closed and the file is reopened with
+the new mode.  @code{freopen} with a null file name (a mode change on the
+same file) is not supported: it sets the error indicator and returns a
+null pointer.  The stream keeps its buffering mode across
+@code{freopen}.
+
+@item
+@cite{The style used to print an infinity or NaN, and the meaning of any n-char or n-wchar sequence printed for a NaN (7.23.6.1, 7.31.2.1).}
+
+An infinity is printed as @samp{inf} (or @samp{INF} with an uppercase
+conversion); a NaN is printed as @samp{nan} (or @samp{NAN}).  A sign is
+printed for negative values, and with the @code{+} or space flag.  No
+n-char sequence is ever printed for a NaN: the value is printed as plain
+@samp{nan} regardless of its payload, so a printed NaN carries no payload
+information (@file{libc/src/printf/core.c},
+@file{tests/c/libc/printf/t0206_special.c}).
+
+@item
+@cite{The output for %p conversion in the fprintf or fwprintf function (7.23.6.1, 7.31.2.1).}
+
+A null pointer prints as @samp{(nil)}; any other pointer prints as
+@samp{0x} followed by the address in lowercase hexadecimal with no
+leading zeros.  Width and the @code{-} flag are honored
+(@file{libc/src/printf/core.c},
+@file{tests/c/libc/printf/t0116_p.c}).
+
+@item
+@cite{The interpretation of a - character that is neither the first nor the last character, nor the second where a ^ character is the first, in the scanlist for %[ conversion in the fscanf or fwscanf function (7.23.6.2, 7.31.2.1).}
+
+In that position the @code{-} is a range operator when it forms an
+ascending range: @code{[a-f]} matches all characters from @code{a} through
+@code{f} inclusive.  When the endpoints are reversed (for example
+@code{[z-a]}), the dash and both endpoint characters are literal members
+of the set (@file{libc/src/scanf/scanf.c},
+@file{tests/c/libc/scanf/sscan_bracket.c}).
+
+@item
+@cite{The set of sequences matched by a %p conversion and the interpretation of the corresponding input item in the fscanf or fwscanf function (7.23.6.2, 7.31.2.2).}
+
+The @code{%p} conversion matches either @samp{(nil)} (storing a null
+pointer) or a hexadecimal pointer value as written by @code{%p}: an
+optional sign, an optional @code{0x} or @code{0X} prefix, and hexadecimal
+digits.  The corresponding input item is the pointer value itself;
+printing a pointer with @code{%p} and scanning it back with @code{%p}
+round-trips exactly (@file{libc/src/scanf/scanf.c},
+@file{tests/c/libc/scanf/sscan_ptr.c}).
+
+@item
+@cite{The value to which the macro errno is set by the fgetpos, fsetpos, or ftell functions on failure (7.23.9.1, 7.23.9.3, 7.23.9.4).}
+
+When @code{fsetpos} fails because the underlying @code{lseek(2)} fails,
+@code{errno} is set to the kernel error code (for example @code{EBADF},
+@code{EINVAL}, or @code{ESPIPE}) via @code{__syscall_ret}
+(@file{libc/src/errno/errno.c}).  @code{ftell} and @code{fgetpos} fail
+only when the stream is not open (or, for @code{fgetpos}, when the
+@code{pos} argument is null); they return @code{-1} and leave
+@code{errno} unchanged.
+
+@end itemize

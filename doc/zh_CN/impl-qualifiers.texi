@@ -1,0 +1,37 @@
+@c doc/impl-qualifiers.texi -- DOC-IMPL-CORE
+@node Qualifiers implementation
+@section 限定符实现
+@cindex volatile 限定符
+@cindex volatile、访问
+@cindex 限定符、volatile
+
+@itemize @bullet
+@item
+@cite{对具有 volatile 限定类型的对象的访问由什么构成（6.7.4）。}
+
+对具有 volatile 限定类型的对象的访问，是编译器为该对象上的操作而生成的加载或
+存储：对 volatile 对象的每一次左值到右值转换都用一条加载指令读取该对象，对
+volatile 对象的每一次赋值都用一条存储指令写入该对象。诸如对 volatile 对象的
+@code{v++} 这样的读-改-写操作执行一次加载和一次存储（而不是一条原子的
+读-改-写指令）；对 volatile 位域的赋值会对包含该域的整个存储单元执行一次
+读-改-写。
+
+这种降级在表达式降级（@file{C23/IR/LowerExpr.lean}、
+@file{C23/IR/LowerAtomic.lean}）中由限定符驱动：对具有 volatile 限定的整型或
+指针对象的访问会被发射为 IR 的 @code{atomicLoad}/@code{atomicStore} 指令，任何
+优化器遍都不会删除、合并或移动它们（@file{C23/Opt/SSA.lean} 将包含原子指令的
+槽位排除在栈槽提升之外，并阻止复制传播把一个已存储的值跨过该存储前递；
+@file{C23/Opt/GVN.lean} 在每条原子指令处清空其值表）。指令选择把
+@code{atomicLoad} 映射为普通 @code{mov}（在 x86-64 上是顺序一致的加载），把
+@code{atomicStore} 映射为 @code{xchg}（隐式加锁，顺序一致的存储）。具有
+volatile 限定的浮点对象保留普通的加载/存储，因为原子形式没有 x87/SSE 编码，
+而且优化器从不会合并或提升浮点访问；具有 volatile 限定的聚合对象按标准要求
+用 @code{memcpy} 访问，每次赋值一次。
+
+在 @option{-O0} 下，这些访问完全按照源代码所暗示的方式发射：volatile 对象的
+每一次加载和每一次存储都按源顺序出现在生成的代码中，没有任何东西被消除或
+合并。在 @option{-O1} 和 @option{-O2} 下也是如此：volatile 访问的数目和顺序
+在每个优化级别下都完全相同，并且读取 volatile 对象的表达式的值会在它可能
+属于的那次存储之前被捕获，因此诸如 @code{++v} 这样的读-改-写会得到新值。
+因此，依赖 volatile 访问的确切数目或顺序的程序可以在任何优化级别下编译。
+@end itemize

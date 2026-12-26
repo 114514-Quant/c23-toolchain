@@ -1,0 +1,178 @@
+@c doc/invoke-warning-format.texi
+@node Warning Options for Format Strings
+@chapter Warning Options for Format Strings
+@cindex format string warnings
+@cindex format warnings
+@cindex printf, format string checking
+@cindex scanf, format string checking
+@cindex strftime, format string checking
+
+The @option{-Wformat} family enables compile-time checking of the format
+strings passed to the formatted I/O functions (@file{C23/Sema/LintFormat.lean}).
+The checker walks every call in the translation unit, parses the format
+string literal, and compares each conversion with the corresponding
+argument, in the same spirit as GCC's @option{-Wformat}.
+
+@menu
+* Format Functions Recognized::   Which calls are checked.
+* Format Diagnostics::            What is reported.
+* Format Warning Options::        The options of the family.
+@end menu
+
+@node Format Functions Recognized
+@section Format Functions Recognized
+@cindex format functions
+
+Checking applies to a call when the callee is one of the following
+@emph{externally declared} functions (a function defined in the same
+translation unit is not checked, because its own definition decides what
+its arguments mean):
+
+@itemize @bullet
+@item
+the @code{printf} family: @code{printf}, @code{fprintf},
+@code{dprintf}, @code{sprintf}, @code{snprintf}, and their @code{v}
+counterparts @code{vprintf}, @code{vfprintf}, @code{vdprintf},
+@code{vsprintf}, @code{vsnprintf};
+@item
+the wide @code{printf} family: @code{wprintf}, @code{fwprintf},
+@code{swprintf}, and their @code{v} counterparts @code{vwprintf},
+@code{vfwprintf}, @code{vswprintf};
+@item
+the @code{scanf} family: @code{scanf}, @code{fscanf}, @code{sscanf},
+and their @code{v} counterparts @code{vscanf}, @code{vfscanf},
+@code{vsscanf};
+@item
+the wide @code{scanf} family: @code{wscanf}, @code{fwscanf},
+@code{swscanf}, and their @code{v} counterparts @code{vwscanf},
+@code{vfwscanf}, @code{vswscanf};
+@item
+@code{strftime} and @code{wcsftime}, whose format string is checked for
+conversion specifiers only (they take no variable arguments);
+@item
+@code{strfmon}.
+@end itemize
+
+@noindent
+A call is also checked when the callee is a function declared with a
+@code{format} attribute:
+@code{__attribute__((format(@var{arch}, @var{fmt-idx}, @var{first-vararg})))}
+names the archetype (@code{printf}, @code{scanf}, @code{strftime} or
+@code{strfmon}), the position of the format string parameter, and the
+position of the first variable argument (0 when the function takes
+none).  The attribute mechanism itself is described in
+@ref{Attributes}; a function that is neither in the list above nor
+declared with this attribute is not checked.
+
+@node Format Diagnostics
+@section Format Diagnostics
+@cindex format diagnostics
+
+For each conversion the checker knows the (promoted) argument type it
+requires, using the C23 rules including the @code{w}@var{N} and
+@code{wf}@var{N} extended integer width modifiers (@code{%w32d},
+@code{%wf64d}, @dots{}).  The following mismatches are reported:
+
+@smallexample
+#include <stdio.h>
+int main(void) @{
+  printf("%d", 1L);
+  return 0;
+@}
+@end smallexample
+
+@noindent
+@smallexample
+fmt.c:3:9: warning: format '%d' expects argument of type 'int', but argument 2 has type 'long int' [-Wformat]
+@end smallexample
+
+@itemize @bullet
+@item
+a conversion whose argument has the wrong type (@option{-Wformat});
+@item
+a conversion with no corresponding argument (@option{-Wformat},
+@emph{format '%d' expects a matching 'int' argument});
+@item
+arguments left over after the last conversion (@option{-Wformat-extra-args});
+@item
+an empty format string passed to @code{printf} (@option{-Wformat-zero-length});
+@item
+an unknown conversion character, such as @code{%y} (@option{-Wformat});
+@item
+a format string ending in an incomplete conversion, such as
+@code{"abc%"} (@option{-Wformat}).
+@end itemize
+
+@noindent
+The argument number in the message counts from 1 over the whole call,
+so for @code{fprintf(@var{stream}, @var{fmt}, ...)} the first variable
+argument is argument 3.
+
+Integer conversions are matched by size; differences in signedness
+alone are not diagnosed (GCC's @option{-Wformat-signedness}, which this
+implementation does not provide, would report them).  Pointer
+conversions are matched by pointed-to type, with @code{void *} and
+@code{nullptr_t} accepted for any pointer.
+
+Decimal floating conversions are matched by the length modifier: a
+@code{H} conversion requires @code{_Decimal32}, @code{D} requires
+@code{_Decimal64} and @code{DD} requires @code{_Decimal128} (see
+@ref{printf Decimal Floating Type Conversions}).  Passing a
+@code{_Decimal64} argument to @code{%Hf}, or a @code{double} argument
+to @code{%Df}, is diagnosed by @option{-Wformat} at compile time, like
+any other argument-type mismatch.
+
+@node Format Warning Options
+@section Format Warning Options
+@cindex @option{-Wformat-extra-args}
+@cindex @option{-Wformat-zero-length}
+@cindex @option{-Wformat-nonliteral}
+@cindex @option{-Wformat-security}
+
+@table @code
+@item -Wformat
+Enable format string checking.  Always on.
+
+@item -Wformat-extra-args
+Warn about arguments in excess of the format string's conversions.
+Always on.
+
+@item -Wformat-zero-length
+Warn about a zero-length format string (e.g. @code{printf("")}), naming
+the format family: @samp{zero-length printf format string}.  Always on.
+
+@item -Wformat-nonliteral
+Warn when the format string is not a string literal and cannot be
+checked.  Not included in @option{-Wall}.
+
+@item -Wformat-security
+Warn when a non-literal format string is passed with no format
+arguments at all, as in @code{printf(buf)}, where the string might
+itself contain conversions.  Not included in @option{-Wall}.
+
+@item -Wformat-signedness
+Accepted, but this implementation never reports a signedness mismatch.
+@end table
+
+The core of the family---@option{-Wformat},
+@option{-Wformat-extra-args}, @option{-Wformat-zero-length}, and the
+recognized-but-currently-silent @option{-Wformat-overflow} and
+@option{-Wformat-truncation}---is controlled as one unit, in the same
+way GCC treats it: @option{-Wformat} enables all of them, and
+@option{-Wno-format} disables all of them, overriding earlier
+@option{-Wformat} spellings on the same command line.  The same
+applies to the @option{-Werror=}@var{option} and
+@option{-Wno-error=}@var{option} spellings: @option{-Werror=format}
+promotes every member of the core family at once.  An individual member
+can still be adjusted by naming it directly, so
+@option{-Wformat -Wno-format-extra-args} keeps the rest of the family
+on while silencing just the excess-argument check, and the last
+@option{-W}@dots{} option for a name wins.  The two opt-in warnings
+@option{-Wformat-nonliteral} and @option{-Wformat-security} are
+@emph{not} part of this unit: @option{-Wformat} does not enable them,
+@option{-Wno-format} does not disable them, and @option{-Werror=format}
+does not promote them---each must be named on its own.  There is no
+@option{-Wformat=}@var{n} level spelling.  All of the options follow
+the usual rules for warning options: they may be negated with
+@option{-Wno-}@var{option}, promoted to errors with
+@option{-Werror=}@var{option}, and disabled entirely with @option{-w}.

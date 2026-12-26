@@ -1,0 +1,7 @@
+strtol 37: 0 1 1
+strtol 1:  0 1 1
+strtol -3: 0 1 1
+strtoll 37: 0 1 1
+strtoul 37: 0 1 1
+strtoull 37: 0 1 1
+strtol 36: 146 1 1

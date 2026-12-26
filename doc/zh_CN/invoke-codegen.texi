@@ -1,0 +1,81 @@
+@c doc/zh_CN/invoke-codegen.texi —— 中文版，译自 doc/invoke-codegen.texi
+@node Code Gen Options
+@section 代码生成选项
+@cindex 代码生成选项
+@cindex 代码生成，固定策略
+
+@command{c23cc} 只有单一且固定的代码生成策略：它把 IR 降级为 x86-64 汇编，对 @code{float} 和 @code{double} 使用标量 SSE2 代码，对 @code{long double} 使用 x87 代码，并且总是使用帧指针。默认情况下它生成静态的、位置相关的代码；给出 @option{-fPIC} 时则改为生成位置无关代码（@pxref{-fPIC}）。以 @option{-f} 开头的选项中，只有少数被识别：本节描述的 @option{-fsyntax-only}、位置无关选项 @option{-fPIC}/@option{-fpic}/@option{-fno-pic}/@option{-fno-PIC} 和 @option{-fPIE}/@option{-fpie}/@option{-fno-pie}/@option{-fno-PIE}，以及在其他各节描述的 @option{-fpermissive}、@option{-ftls-model=} 和 @option{-fmax-errors=}；其余的都被接受，但会产生一条 @samp{unrecognized command-line option} 警告并被忽略（@file{C23/Driver/Options.lean}）；本节描述其中常见的选项在其他编译器里控制什么，以及本工具链实际做什么。
+
+@table @code
+@item -f@var{option}
+@opindex f
+任意代码生成选项。无论 @var{option} 取什么值，都被接受，但会产生一条 @samp{unrecognized command-line option} 警告并被忽略（@file{C23/Driver/Options.lean}）。例外是下一条描述的 @option{-fsyntax-only}、下文描述的位置无关选项 @option{-fPIC}/@option{-fpic}/@option{-fno-pic}/@option{-fno-PIC} 和 @option{-fPIE}/@option{-fpie}/@option{-fno-pie}/@option{-fno-PIE}，以及在下文各节描述的 @option{-fpermissive}、@option{-ftls-model=} 和 @option{-fmax-errors=}。
+
+@item -fsyntax-only
+@opindex fsyntax-only
+在语义分析之后停止：检查程序、报告诊断，但不生成汇编代码、目标文件或可执行文件（@file{C23/Driver/Main.lean}）。这是唯一让编译提前停止的 @option{-f} 选项。与 @option{-E} 组合使用时，预处理仍然运行，其输出照常写出。
+
+@anchor{-fPIC}
+@item -fPIC
+@itemx -fpic
+@opindex fPIC
+@opindex fpic
+生成位置无关代码，适合共享库（@file{C23/Driver/Options.lean}、@file{C23/CG/Pic.lean}）。对可抢占符号（preemptible symbols）——即所有非 @code{static} 的全局符号（无论是否在本模块中定义）、extern 声明和弱符号——的访问以及取其地址，被降级为用 @code{sym@@GOTPCREL(%rip)} 加载该符号的 GOT 槽；对可抢占函数的调用经过 PLT（@code{name@@PLT}）；汇编器和链接器把这些解析为 @code{R_X86_64_REX_GOTPCRELX}/@code{R_X86_64_PLT32} 重定位，因此目标文件与 @command{ld.lld -shared} 链接时没有任何 text 重定位。TU 内 @code{static} 符号和 @code{.L} 局部标号保持直接的 %rip 相对寻址；@code{__thread} 变量从静态情形的 local-exec 模型（@code{sym@@tpoff}）切换为 initial-exec 模型（@code{sym@@gottpoff}）。该选项生效时，宏 @code{__PIC__}（和 @code{__pic__}）被定义为 @code{2}。@option{-fno-pic}/@option{-fno-PIC} 恢复默认的静态、位置相关代码生成。
+
+@item -fPIE
+@itemx -fpie
+@opindex fPIE
+@opindex fpie
+为位置无关可执行文件生成代码（@file{C23/Driver/Options.lean}、@file{C23/CG/Pic.lean}）：与 @option{-fPIC} 一样，对可抢占符号的访问经过 GOT、对可抢占函数的调用经过 PLT，但代码还假定每个符号都解析在最终可执行文件内部，因此链接不需要任何符号被抢占（@pxref{Link Options}）。该选项生效时，宏 @code{__PIE__} 和 @code{__pie__} 被定义为 @code{2}（@code{__PIC__} 也是；GCC 对 @option{-fpie} 把 @code{__PIE__} 定义为 @code{1}，c23cc 总是用 @code{2}）。@option{-fno-pie}/@option{-fno-PIE} 重新关闭 PIE 代码生成并删除 @code{__PIE__}/@code{__pie__} 宏；命令行上 @option{-fPIE}/@option{-fpie}/@option{-fno-pie}/@option{-fno-PIE} 中最后一个生效，且 @option{-fno-pie} 不影响 @option{-fPIC} 的状态，因此 @option{-fPIE -fno-pie} 之后 @code{__PIC__}/@code{__pic__} 宏仍然有定义。链接选项 @option{-pie} 对同一次调用中的各次编译蕴含 @option{-fPIE}。在 @option{-fsyntax-only} 模式下不生成代码，因此 @option{-fPIE} 家族的选项在该模式下被报告为未使用（@samp{c23cc: warning: option '-fpie' is not used in this compilation mode and was ignored}）；在 @option{-E} 模式下宏有定义，该选项被静默接受。
+
+@item -fomit-frame-pointer
+@itemx -fno-omit-frame-pointer
+@opindex fomit-frame-pointer
+@opindex fno-omit-frame-pointer
+省略（或保留）帧指针。被接受，但会产生一条 @samp{unrecognized command-line option} 警告并被忽略：每个函数都有帧指针。序言总是 @code{pushq %rbp; movq %rsp, %rbp}，当函数需要栈空间时其后是 @code{subq $@var{N}, %rsp}；结语用 @code{leave} 从 @code{%rbp} 恢复栈指针（@file{C23/CG/Frame.lean}）；帧槽和传入的栈上实参总是相对于 @code{%rbp} 寻址。
+
+@item -fstack-protector
+@itemx -fstack-protector-all
+@itemx -fstack-protector-strong
+@itemx -fno-stack-protector
+@opindex fstack-protector
+@opindex fstack-protector-all
+@opindex fstack-protector-strong
+@opindex fno-stack-protector
+生成抵御栈破坏攻击的栈保护金丝雀值。被接受，但会产生一条 @samp{unrecognized command-line option} 警告并被忽略：从不生成金丝雀字或检查；序言和结语恰好是上文 @option{-fomit-frame-pointer} 条目描述的固定序列（@file{C23/CG/Frame.lean}）。
+
+@item -fcommon
+@itemx -fno-common
+@opindex fcommon
+@opindex fno-common
+选择暂定定义（文件作用域的 @code{int x;}）如何发出。被接受，但会产生一条 @samp{unrecognized command-line option} 警告并被忽略：暂定定义总是成为 @code{.bss} 中普通的零初始化定义；目标文件格式完全没有公共符号（@file{C23/CG/Main.lean}、@file{C23/Sema/Stmt.lean}）。
+
+@item -fwrapv
+@opindex fwrapv
+假定有符号算术回绕。被接受，但会产生一条 @samp{unrecognized command-line option} 警告并被忽略：这本来就是本实现的行为。有符号加法、减法和乘法按二进制补码回绕；只有除以零、@code{INT_MIN / -1} 以及大于等于位宽的移位计数是未定义的（@file{C23/Spec/IRSem.lean}）。
+
+@item -ftrapv
+@opindex ftrapv
+在有符号上溢时陷入。被接受，但会产生一条 @samp{unrecognized command-line option} 警告并被忽略：不生成陷入；有符号上溢按 @option{-fwrapv} 所述回绕。
+
+@item -fshort-enums
+@opindex fshort-enums
+给枚举类型使用能容纳其值的最小整数类型。被接受，但会产生一条 @samp{unrecognized command-line option} 警告并被忽略：枚举类型的大小已经遵循 C23 规则——底层类型在所有枚举项值都能容纳时为 @code{int}，否则为 @code{unsigned int}、@code{long}、@code{unsigned long}、@code{long long} 和 @code{unsigned long long} 中第一个能容纳的，或者具有固定底层类型的 C23 @code{enum} 的固定底层类型（@file{C23/Sema/Decl.lean}）。枚举类型从不比 @code{int} 小，因此该选项没有任何可改变之处。
+
+@item -ffast-math
+@opindex ffast-math
+为速度放宽浮点规则。被接受，但会产生一条 @samp{unrecognized command-line option} 警告并被忽略：浮点算术总是编译为目标平台的 IEEE 运算（@code{float} 和 @code{double} 用 @code{addss}/@code{mulsd}/@code{sqrtss}/@dots{}，@code{long double} 用 x87 指令），没有任何放宽（@file{C23/CG/ISelFloat.lean}）。
+
+@item -fstrict-aliasing
+@itemx -fno-strict-aliasing
+@opindex fstrict-aliasing
+启用（或禁用）基于类型别名规则的优化。被接受，但会产生一条 @samp{unrecognized command-line option} 警告并被忽略：没有任何遍假定不同类型的两个指针不互为别名，优化器也从不基于别名重排或删除内存访问（@file{C23/Opt/Pipeline.lean}）。
+
+@item -fdata-sections
+@itemx -ffunction-sections
+@opindex fdata-sections
+@opindex ffunction-sections
+把每个函数或数据对象放进各自的节。被接受，但会产生一条 @samp{unrecognized command-line option} 警告并被忽略：每个函数都发到唯一的 @code{.text} 节，每个全局对象发到 @code{.data}、@code{.rodata} 或 @code{.bss}（线程局部对象为 @code{.tdata} 或 @code{.tbss}）（@file{C23/CG/Frame.lean}、@file{C23/CG/Main.lean}）。
+@end table
+
+任何其他以 @option{-f} 开头的选项都以同样的方式被接受和忽略。真正影响生成代码的选项是位置无关选项 @option{-fPIC}/@option{-fpic}（以及恢复默认的 @option{-fno-pic}/@option{-fno-PIC}）、位置无关可执行文件选项 @option{-fPIE}/@option{-fpie}（以及恢复默认的 @option{-fno-pie}/@option{-fno-PIE}）和优化级别（@pxref{Optimize Options}）。

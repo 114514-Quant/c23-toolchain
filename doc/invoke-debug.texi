@@ -1,0 +1,236 @@
+@c doc/invoke-debug.texi
+@node Debugging Options
+@section Debugging Options
+@cindex debugging options
+@cindex debugging information
+@cindex DWARF
+@cindex line-number table
+@cindex symbol tables
+
+When the @option{-g} option is given, c23cc emits DWARF 4 debugging
+information into the object file (@file{C23/Asm/Dwarf.lean}).  The
+debugger-visible content is a complete line-number table, per-function
+subprogram entries, variable and type information, and call frame
+information (@pxref{Limitations of the debug information}).
+
+@table @code
+@item -g
+@opindex g
+Generate DWARF 4 debug sections.  The driver sets the language option
+@code{debug} (@file{C23/Core/LangOpts.lean}); the front end then
+attaches a source location to every statement and to every
+block-scope declaration that generates code (initialized objects and
+variable length arrays), the instruction
+selector carries it through lowering, and the code generator prints a
+@code{.loc @var{file} @var{line} @var{col}} directive for each
+statement and a @code{.file @var{n} "@var{name}"} directive per input
+file.  The first row of a function is emitted before its prologue, at
+the line of the function's opening brace, so a breakpoint on the
+function name lands on the first statement; the epilogue is attributed
+to the line of the closing brace as far as possible.  The assembler
+collects these rows and
+@code{Asm.Dwarf.buildDebugSections} appends six non-allocated
+sections to the object:
+
+@itemize @bullet
+@item
+@code{.debug_line} --- a DWARF 4 line-number program, one row per
+statement: the address of the first instruction of the statement and
+its source line and column.  Rows are deduplicated (a row is emitted
+only when address, line, column or file actually changes), addresses
+are monotonically non-decreasing, and each sequence ends with an
+@code{end_sequence} entry covering the whole section.
+
+@item
+@code{.debug_info} and @code{.debug_abbrev} --- one compilation unit
+(@code{DW_TAG_compile_unit}) with @code{DW_AT_producer},
+@code{DW_AT_language} (@code{DW_LANG_C11}), @code{DW_AT_name} (the
+primary source file), @code{DW_AT_comp_dir} (the absolute path of the
+current working directory at compile time), the @code{low_pc} /
+@code{high_pc} range of the @code{.text} section and
+@code{DW_AT_stmt_list}; one leaf @code{DW_TAG_subprogram} per
+function with its name, @code{DW_AT_external} (present only on
+subprograms with external linkage; a @code{static} function does not
+get the attribute),
+@code{DW_AT_decl_file}/@code{DW_AT_decl_line} and its
+@code{low_pc}/@code{high_pc} range (high as an offset from low); and
+variable and type information (@pxref{Debug information for
+variables and types}).
+
+@item
+@code{.debug_str} --- the strings referenced by the DIEs.
+
+@item
+@code{.debug_aranges} --- one address-range tuple covering the whole
+@code{.text} section.
+
+@item
+@code{.debug_frame} --- call frame information (@file{C23/Asm/Dwarf.lean},
+@code{Asm.Dwarf.buildDebugFrame}).  The code generator prints
+@code{.cfi_*} directives around the prologue and epilogue of every
+function (@file{C23/CG/Frame.lean}): @code{.cfi_startproc} before the
+prologue, @code{.cfi_def_cfa_offset}/@code{.cfi_offset} after
+@code{push %rbp}, @code{.cfi_def_cfa_register} after
+@code{mov %rsp,%rbp}, one @code{.cfi_offset} per saved callee-saved
+register, and @code{.cfi_restore} plus @code{.cfi_def_cfa} at each
+epilogue.  Functions with more than one epilogue bracket the body in
+@code{.cfi_remember_state} / @code{.cfi_restore_state} so every return
+path restores the call frame address.  The assembler turns these rows
+into one common information entry (CIE) and one frame description
+entry (FDE) per function; the FDE's initial location and its CIE
+pointer are relocations resolved by the linker.  There is no
+@code{.eh_frame}, so the CFI describes the DWARF 4 @code{.debug_frame}
+format and cannot be used for exception handling or
+@code{backtrace(3)}.
+@end itemize
+
+Every reference to code is a relocation (@code{R_X86_64_64}) against
+the section symbol (@code{.text}, @code{.data}, @dots{}), and so is
+every cross-section offset (@code{R_X86_64_32}): the
+@code{DW_FORM_strp} string references, the compile unit's
+@code{debug_abbrev_offset} and @code{DW_AT_stmt_list}, and the
+@code{.debug_aranges} @code{debug_info_offset}.  All offsets are
+therefore resolved when the object is linked, so each compilation unit
+of a multi-file link keeps pointing at its own strings, abbreviations
+and line program.  The linker keeps
+the debug sections in the executable together with a section header
+table and @code{.symtab}, which is what @command{gdb} reads.
+
+@item -g0
+@opindex g0
+Disable debug information; the object is exactly the one produced
+without any @option{-g} option.
+
+@item -g@var{n}, -ggdb, -gdwarf-@var{n}, @dots{}
+Any other option beginning with @option{-g} is accepted and behaves
+like @option{-g}: the level (@option{-g1}, @option{-g3}), the format
+(@option{-ggdb}, @option{-gdwarf-4}) and the split-dwarf spellings are
+recognized but there is only one debug-info flavor, DWARF 4.  This
+keeps build systems that pass such flags unconditionally working.
+@end table
+
+@option{-g} never changes program behaviour: the generated machine
+code is identical with and without the option.  Debug information also combines with
+@option{-O1}/@option{-O2}; under optimisation the line table may be
+less precise (statements may share a row or be attributed to the line
+of the surrounding statement), but it stays well-formed.
+
+@strong{What a debugger can use.}  In an object file,
+@command{readelf --debug-dump=line,info,frames} and @command{objdump
+--dwarf=decodedline,frames} show the line table, the DIEs and the call
+frame information.  The sections
+are standard DWARF 4, so a debugger such as @command{gdb} can read
+them once they are linked into an executable; the generated code
+maintains a frame pointer (@code{push %rbp; mov %rsp,%rbp} in every
+prologue, @file{C23/CG/Frame.lean}), so backtraces work through the
+@code{%rbp} chain, and the @code{.debug_frame} call frame information
+lets a debugger unwind from an arbitrary instruction address (for
+example from inside a prologue, before the frame pointer is
+established).
+
+@node Debug information for variables and types
+@subsection Debug information for variables and types
+@cindex debug information, variables
+@cindex debug information, types
+@cindex DWARF, variable DIEs
+
+With @option{-g}, the debug information also describes variables,
+parameters and types (@file{C/Debug.lean}, @file{C/Asm/Dwarf.lean}):
+
+@itemize @bullet
+@item
+One @code{DW_TAG_variable} per named local variable and per file-scope
+object, and one @code{DW_TAG_formal_parameter} per function parameter,
+each with its name, @code{DW_AT_decl_file}/@code{DW_AT_decl_line}, a
+type reference and a @code{DW_AT_location} expression.  Block-scope
+@code{static} objects are nested inside the @code{DW_TAG_subprogram}
+of their declaring function and keep their source name.
+
+@item
+One @code{DW_AT_location} expression describes where the object lives:
+@code{DW_OP_addr} for static objects, a TLS address computation
+(@code{DW_OP_const8u} with a @code{dtpoff} relocation followed by
+@code{DW_OP_GNU_push_tls_address}) for @code{thread_local} objects,
+and a base-register expression (@code{DW_OP_breg6}, the frame pointer,
+with the slot offset) for stack locals and parameters; when the frame
+is realigned the expression uses the realigned base register instead.
+There is no @code{.debug_loc} section: each location is a single
+@code{DW_AT_location} expression, so an object whose storage is not
+contiguous or not expressible gets no location.
+
+@item
+Type DIEs for the types of the described variables and parameters:
+@code{DW_TAG_base_type}, @code{DW_TAG_pointer_type},
+@code{DW_TAG_structure_type}, @code{DW_TAG_union_type},
+@code{DW_TAG_enumeration_type}, @code{DW_TAG_array_type},
+@code{DW_TAG_typedef} and the qualified forms
+(@code{DW_TAG_const_type}, @code{DW_TAG_volatile_type},
+@code{DW_TAG_restrict_type}, @code{DW_TAG_atomic_type}), with member
+and enumerator children.
+
+@item
+One @code{DW_TAG_typedef} per @code{typedef} that the module's named
+objects actually use, with @code{DW_AT_name} and @code{DW_AT_type}
+(the underlying type; typedef DIEs carry no declaration line).  A
+variable, a record member, a parameter or a function return type
+whose declaration spells a typedef name as its declaration
+specifiers refers to that typedef's DIE, so a debugger such as
+@command{gdb} reports the typedef name for @code{whatis} and
+@code{ptype}.  A @code{typedef} chain (@code{typedef A B;}) makes
+@code{B}'s DIE point at @code{A}'s DIE, and a use that adds
+cv-qualifiers chains them on top (@code{const my_size} becomes a
+@code{DW_TAG_const_type} over the @code{DW_TAG_typedef}); two
+same-name typedefs in different scopes get distinct DIEs, so a
+block-scope @code{typedef} shadows the file-scope one correctly.
+Typedefs that no named object uses are not emitted.
+
+@item
+A declaration that derives from a typedef through a declarator ---
+@code{my_size *p}, @code{my_size a[4]} --- does not refer to the
+typedef: the pointer or array type is described structurally (a
+@code{DW_TAG_pointer_type} or @code{DW_TAG_array_type} over the
+underlying type), like the type of @code{int *q}.
+
+@item
+Anonymous struct/union members are @code{DW_TAG_member} children
+without @code{DW_AT_name}, whose type is an anonymous
+@code{DW_TAG_structure_type} or @code{DW_TAG_union_type} (also
+without @code{DW_AT_name}) carrying the anonymous members.
+
+@item
+A variable-length array is a @code{DW_TAG_array_type} whose
+@code{DW_TAG_subrange_type} carries @code{DW_AT_count} as a runtime
+expression (the length is not a compile-time constant), and an
+artificial @code{DW_TAG_variable} (@code{DW_AT_artificial}, name
+@code{__vla_count}@var{n}) holds the runtime element count.
+@end itemize
+
+@node Limitations of the debug information
+@subsection Limitations of the debug information
+@cindex debugging information, limitations
+
+The debug information does not cover everything a full debugger
+might want:
+
+@itemize @bullet
+@item
+No @code{.eh_frame}: the call frame information is emitted in the
+DWARF-only @code{.debug_frame} format, so it cannot be used for
+exception handling or @code{backtrace(3)}; unwinding in a debugger
+uses the CFI or the frame pointer chain.
+
+@item
+No macro, inlined-call or lexical-block information; the file table
+has one entry per @code{.file} directive (the input files), with no
+include-directory structure.
+@end itemize
+
+@cindex symbol information for debuggers
+Independently of @option{-g}, the ELF files c23cc writes carry symbol
+information: object files contain a @code{.symtab} with section
+symbols, local objects (for example the @code{__func__} string
+literals) and global @code{FUNC}/@code{OBJECT} symbols with their
+sizes (@file{C23/Elf/Rel.lean}); executables list every symbol with
+its virtual address and size, so @command{readelf} and @command{objdump}
+can resolve addresses to function names even in files built without
+@option{-g} (@file{C23/Elf/Exec.lean}).

@@ -1,0 +1,294 @@
+@c doc/target.texi -- DOC-TARGET
+@node x86-64 Linux Target
+@chapter x86-64 Linux Target
+
+@cindex x86-64 Linux target
+@cindex target, x86-64 Linux
+@cindex System V AMD64 psABI
+@cindex ABI, System V AMD64
+@cindex ELF64
+@cindex executable, static non-PIE
+@cindex executable, static PIE
+@cindex Linux, target
+
+@command{c23cc} targets exactly one platform: @dfn{x86-64 Linux}.  It compiles C23
+source to 64-bit x86-64 machine code that follows the System V AMD64
+application binary interface (the @dfn{psABI} used by Linux and other
+Unix-like operating systems on this architecture), and it links programs
+as static @code{ELF64} executables for the Linux kernel: by default
+non-position-independent (@dfn{non-PIE}) @code{ET_EXEC} images, and with
+@option{-pie} (or @option{-static-pie}) static position-independent
+(@dfn{PIE}) @code{ET_DYN} images that the kernel maps at a random base
+address and the start file @file{rcrt1.o} relocates before any C code
+runs (@pxref{Link Options}).  In both cases the image is directly
+runnable, with no @code{PT_INTERP} segment and no dynamic linker.  The first
+loadable segment is placed at virtual address @code{0x401000}; the entry
+point is the symbol @code{_start}, which the C runtime startup code
+provides.  The compiler defines the macros @code{__x86_64__},
+@code{__linux__}, @code{__unix__}, @code{__ELF__}, @code{__LP64__} and
+@code{__c23cc__} to identify the target, and @code{__BYTE_ORDER__} is
+@code{__ORDER_LITTLE_ENDIAN__} (@code{1234}): the x86-64 architecture is
+little-endian (@file{C23/PP/Types.lean}).
+
+The instruction set baseline is x86-64 with @dfn{SSE2}: integer code uses
+the general-purpose registers, and scalar floating-point arithmetic uses
+the SSE2 scalar instructions on @code{xmm} registers.  @code{long
+double} is computed with the legacy @dfn{x87} floating-point unit, whose
+80-bit extended format it uses.  Packed (vector) SSE instructions, the
+@dfn{AVX} family, MMX and x87 floating-point arithmetic for @code{float}
+and @code{double} are not used (@file{C23/CG/ISelFloat.lean}).  Programs
+compiled with @command{c23cc} may be multi-threaded: @code{_Thread_local}
+objects live in thread-local storage (@pxref{Thread-Local Storage}), and
+the C library provides @code{<threads.h>} and @code{<stdatomic.h>}
+(@pxref{C Library}).  Complex types are implemented as well, so the
+compiler does not define @code{__STDC_NO_COMPLEX__},
+@code{__STDC_NO_THREADS__} or @code{__STDC_NO_ATOMICS__}.
+
+This chapter describes the target-specific properties of the platform:
+the data model and the layout of types in memory
+(@ref{Data Model and Type Layout}), the calling conventions
+(@ref{Calling Conventions}), thread-local storage
+(@ref{Thread-Local Storage}), the interface to the Linux kernel
+(@ref{System Call Interface}), and how a program starts and terminates
+(@ref{Program Startup and Termination}).
+
+@menu
+* Data Model and Type Layout::     LP64: sizes, alignments, struct layout
+* Calling Conventions::            Register usage, argument passing, returns
+* Thread-Local Storage::           @code{_Thread_local} objects and the TLS ABI
+* System Call Interface::          Linux kernel services used by the runtime
+* Program Startup and Termination::  From @code{_start} to @code{exit}
+@end menu
+
+@node Data Model and Type Layout
+@section Data Model and Type Layout
+@cindex data model, LP64
+@cindex LP64
+@cindex type layout
+@cindex alignment
+@cindex padding
+
+@command{c23cc} uses the @dfn{LP64} data model: @dfn{long} and @dfn{pointer} are
+64 bits, while @code{int} stays 32 bits.  This is the data model used by
+Linux on x86-64, and it matches the predefined macros
+@code{__SIZEOF_INT__} (4), @code{__SIZEOF_LONG__} (8) and
+@code{__SIZEOF_POINTER__} (8).  The byte order is little-endian, and
+@code{__CHAR_BIT__} is 8: a byte has 8 bits.
+
+@menu
+* Scalar Type Sizes and Alignments::  The fundamental types
+* Target Structures::  Aggregates and padding
+* Target Bitfields::  How bit-fields are packed
+* Target Alignment::  Natural alignment and @code{_Alignas}
+* Target Enum Layout::  The type chosen for an @code{enum}
+* Target Data Sections::  @code{.text}, @code{.rodata}, @code{.data}, @code{.bss}
+@end menu
+
+@node Scalar Type Sizes and Alignments
+@subsection Scalar Type Sizes and Alignments
+@cindex scalar types, sizes and alignments
+@cindex sizes of scalar types
+@cindex alignment of scalar types
+
+Every scalar type is naturally aligned: its alignment equals its size,
+including @code{long double}, which is 16 bytes in size and 16-byte
+aligned (the 80-bit x87 value is padded to 16 bytes).  The table below
+lists the size and alignment of the scalar
+types on this target; the values are computed by the layout rules in
+@file{C23/Core/Types.lean} and @file{C23/Sema/Layout.lean}.
+
+@multitable @columnfractions .34 .12 .12 .42
+@headitem Type @tab Size @tab Alignment @tab Notes
+@item @code{char}, @code{signed char}, @code{unsigned char}
+@tab 1 @tab 1 @tab Plain @code{char} is @emph{signed}.
+@item @code{_Bool}
+@tab 1 @tab 1 @tab Stored as a byte; any nonzero value converts to 1.
+@item @code{short}, @code{unsigned short}
+@tab 2 @tab 2 @tab
+@item @code{int}, @code{unsigned int}
+@tab 4 @tab 4 @tab
+@item @code{long}, @code{unsigned long}
+@tab 8 @tab 8 @tab LP64: @code{long} is 64 bits.
+@item @code{long long}, @code{unsigned long long}
+@tab 8 @tab 8 @tab
+@item @code{_BitInt(@var{N})}
+@tab 1--8192 @tab 1--8 @tab @var{N} is 1 to 65535; see below.
+@item @code{float}
+@tab 4 @tab 4 @tab IEEE-754 binary32.
+@item @code{double}
+@tab 8 @tab 8 @tab IEEE-754 binary64.
+@item @code{long double}
+@tab 16 @tab 16 @tab x87 80-bit extended format, padded to 16 bytes.
+@item any pointer type
+@tab 8 @tab 8 @tab Including @code{char *} and function pointers.
+@item @code{wchar_t}
+@tab 4 @tab 4 @tab A typedef of @code{int} (UTF-32).
+@item @code{char8_t}
+@tab 1 @tab 1 @tab A typedef of @code{unsigned char}.
+@item @code{char16_t}
+@tab 2 @tab 2 @tab A typedef of @code{unsigned short} (UTF-16).
+@item @code{char32_t}
+@tab 4 @tab 4 @tab A typedef of @code{unsigned int} (UTF-32).
+@item @code{size_t}, @code{uintptr_t}
+@tab 8 @tab 8 @tab Typedefs of @code{unsigned long}.
+@item @code{ptrdiff_t}, @code{intptr_t}, @code{intmax_t}
+@tab 8 @tab 8 @tab Typedefs of @code{long}.
+@item @code{nullptr_t}
+@tab 8 @tab 8 @tab Same size and alignment as a pointer.
+@end multitable
+
+All integer types are two's complement.  @code{_BitInt(@var{N})} is
+supported for @var{N} from 1 to 65535 (@code{BITINT_MAXWIDTH} is 65535
+in @code{<limits.h>}); a signed @code{_BitInt} requires @var{N} of at
+least 2.  For @var{N} up to 64 the storage is the smallest of 1, 2, 4
+and 8 bytes that can hold @var{N} bits, and the alignment equals the
+storage size.  For @var{N} above 64 the value is stored as
+@code{ceil(@var{N}/64)} 8-byte limbs in little-endian order: the size
+is that many limbs (up to 8192 bytes at the maximum width) and the
+alignment is 8 (@file{C23/Core/Types.lean}).
+
+@node Target Structures
+@subsection Structure Union and Array Layout
+@cindex structure layout
+@cindex union layout
+@cindex array layout
+@cindex padding, structure
+@cindex trailing padding
+
+The members of a @code{struct} are laid out in declaration order.  Each
+member starts at the next offset that is a multiple of its alignment;
+the gap before a member is @dfn{padding}.  The alignment of a structure
+is the largest alignment of its members, and its size is rounded up to
+a multiple of that alignment; the bytes at the end are @dfn{trailing
+padding}, so that in an array of structures every element is aligned.
+
+For example, on this target:
+
+@smallexample
+struct S @{ char c; int i; @};
+@end smallexample
+
+@noindent
+@code{c} is at offset 0, @code{i} at offset 4 (3 bytes of padding before
+it), and @code{sizeof(struct S)} is 8, with alignment 4.
+
+The members of a @code{union} all start at offset 0.  Its size is the
+smallest multiple of its alignment that covers the largest member, and
+its alignment is the largest member alignment.
+
+The elements of an array are packed at the stride of the element type:
+the address of element @var{i} is the base address plus @var{i} times
+@code{sizeof} of the element type, with no padding between elements.
+An array has the alignment of its element type.
+
+A flexible array member occupies no space in the structure itself; the
+structure's size is that of its named members, rounded up to its
+alignment.
+
+@node Target Bitfields
+@subsection Bit-Field Allocation
+@cindex bit-fields, allocation
+@cindex bit-fields, packing
+
+Bit-fields are allocated within storage units of the type named in the
+declaration (@code{_Bool}, @code{char}, @code{short}, @code{int},
+@code{long}, @code{long long}, or the unsigned counterparts).  A
+bit-field is placed in the remaining bits of the current unit if it
+fits; otherwise allocation moves to the next unit of that type.  A
+zero-width bit-field forces the next bit-field to start at the next
+unit boundary.  The @code{&} operator cannot be applied to a bit-field.  A
+bit-field of type @code{_Bool} may be declared wider than 1 bit (up to
+the 8 bits of its storage unit), but it still holds only @code{0} and
+@code{1}: a nonzero value assigned to it becomes @code{1}.
+
+For example, @code{struct @{ int a:5; int b:20; int c:10; @}} occupies
+8 bytes: @code{a} and @code{b} fill the first 4-byte unit (25 of 32
+bits), and @code{c} starts a second unit.  @code{struct @{ char a:6;
+char b:4; @}} occupies 2 bytes, because @code{b} does not fit in the
+remaining 2 bits of the first byte.  In @code{struct @{ char a; int:0;
+int b:4; @}}, the zero-width field ends the @code{char} unit, so
+@code{b} starts at offset 4 and the structure is 8 bytes.
+
+@node Target Alignment
+@subsection Object Alignment and Over-Alignment
+@cindex object alignment
+@cindex over-alignment
+@cindex _Alignas
+@cindex alignas
+@cindex _Alignof
+@cindex max_align_t
+
+Objects are naturally aligned unless @code{_Alignas} (or
+@code{alignas}) increases the alignment.  @code{_Alignas} is honored on
+structure members and on block-scope objects: a member with
+@code{_Alignas(16)} is placed at the next multiple of 16, and the
+containing structure's alignment grows accordingly.  The type
+@code{max_align_t} in @code{<stddef.h>} has an alignment of 16 (it
+contains a @code{long double}); it is suitable as the alignment
+argument of @code{aligned_alloc}.
+
+Automatic objects honor larger alignments as well: the prologue
+re-aligns the stack pointer (for example with @code{andq $-32, %rsp})
+before allocating the frame, so an automatic object with
+@code{_Alignas(32)} is aligned to 32 bytes.  Static objects, including
+file-scope definitions with or without an initializer, honor larger
+alignments too.
+
+@strong{Implementation note:} @code{_Alignof} and @code{alignof}
+yield the alignment shown in the table above; for structures and
+unions, the largest member alignment.
+
+@node Target Enum Layout
+@subsection Enumeration Underlying Types
+@cindex enumeration, underlying type
+@cindex enum, underlying type
+
+An @code{enum} without a fixed underlying type is given an underlying
+type chosen the way @code{gcc} chooses it (@file{C23/Sema/Decl.lean}):
+when every enumerator value is non-negative and fits in @code{unsigned
+int}, the type is @code{unsigned int}; otherwise it is the first of
+@code{int}, @code{long}, @code{unsigned long}, @code{long long} and
+@code{unsigned long long} that can represent all enumerator values,
+where @code{unsigned long} and @code{unsigned long long} are only
+considered when all values are non-negative.  In C23 an
+@code{enum} may declare a fixed underlying type, @code{enum E : T};
+then @code{T} (which must be an integer type) is used directly, and
+@code{sizeof(enum E)} is @code{sizeof(T)}.  The size and alignment of
+an @code{enum} are those of its underlying type.
+
+@node Target Data Sections
+@subsection Placement of Data in Sections
+@cindex data sections
+@cindex .rodata section
+@cindex .data section
+@cindex .bss section
+@cindex string literals, in .rodata
+
+The compiler and linker place static storage in four output sections
+(@file{C23/Asm/Print.lean}, @file{C23/Link/Layout.lean}):
+
+@itemize @bullet
+@item
+@code{.text} holds the machine code of functions.
+
+@item
+@code{.rodata} holds read-only data: objects declared @code{const} at
+file scope (including @code{static const}), and string literals.
+
+@item
+@code{.data} holds initialized writable objects.  An array whose
+@emph{elements} are @code{const}-qualified but whose declaration is not
+@code{const} (for example @code{const char a[2] = @{1,2@};}) is placed
+in @code{.data}, because the array object itself is modifiable through
+non-const views of it.  An explicit all-zero initializer also produces
+@code{.data}, not @code{.bss}.
+
+@item
+@code{.bss} holds objects with no initializer at all: they occupy no
+bytes in the file and are zero-filled by the loader at program startup.
+@end itemize
+
+The linker merges input sections by class and gives each class its own
+page-aligned segment: text at @code{0x401000}, then read-only data,
+then writable data, with @code{.bss} following @code{.data} as
+nobits storage.

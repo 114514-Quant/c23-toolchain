@@ -1,0 +1,250 @@
+@c doc/ext-asm.texi -- DOC-EXT-ASM
+@node Inline Asm
+@chapter 内联汇编
+@cindex 内联汇编
+@cindex asm 语句
+@cindex GNU 扩展，内联汇编
+
+@command{c23cc} 编译器支持 GNU C 内联汇编语句，包括其@dfn{基本}形式与
+@dfn{扩展}形式，面向 x86-64 目标。内联汇编让 C 函数发出手写的机器指令——
+@code{syscall}、@code{cpuid}、@code{rdtsc}、@code{bswap}、原子操作等——
+同时编译器仍会跟踪汇编所读写的 C 变量。检查在 @file{C23/Sema/Asm.lean} 中
+完成，到中间表示的下沉在 @file{C23/IR/LowerAsm.lean} 中完成，寄存器分配与
+模板展开在 @file{C23/CG/InlineAsm.lean} 中完成；发出的文本由内建汇编器
+汇编（@pxref{The Assembler}）。
+
+@menu
+* Basic Asm::
+* Extended Asm::
+* Asm Goto Labels::
+* Asm Constraints::
+* Asm Template Modifiers::
+* Inline Asm Limitations::
+@end menu
+
+@node Basic Asm
+@section 基本 asm
+@cindex 基本 asm
+
+基本形式把汇编模板原样传给汇编器：
+
+@example
+__asm__ (".text");
+__asm__ ("my_label:");
+@end example
+
+基本 @code{asm} 可以出现在函数内部或文件作用域。它总是隐式 volatile：
+文本按程序顺序精确地发出在语句出现的位置，并且永远不会被移过
+@code{asm volatile} 语句。模板后面跟有操作数冒号的 @code{asm} 会被解析为
+扩展 asm（@ref{Extended Asm}），即使每个操作数列表都为空；列表为空时
+模板仍会原样发出。把控制转移到 C 标号的 @code{asm goto} 形式在
+@ref{Asm Goto Labels} 中描述。
+
+@node Extended Asm
+@section 扩展 asm
+@cindex 扩展 asm
+
+扩展形式把 C 表达式绑定到汇编操作数：
+
+@example
+__asm__ @var{qualifiers} ("@var{template}" : @var{outputs} : @var{inputs} : @var{clobbers});
+@end example
+
+@var{qualifiers} 通常是 @code{volatile}；没有它，编译器可以删除输出未被
+使用的 @code{asm}。@var{outputs} 是以逗号分隔的
+@code{[@var{name}] "@var{constraint}" (@var{expression})} 条目列表，
+@var{inputs} 是同样的列表但没有输出约束的 @code{=}，@var{clobbers} 则是
+汇编会破坏的寄存器或特殊名字的列表。
+
+@example
+long a = 4, b = 5, sum;
+__asm__ ("addq %1, %0" : "+r"(a) : "r"(b));
+sum = a;                       /* 9 */
+@end example
+
+输出表达式必须是可寻址的左值（变量、解引用、数组元素、结构体成员——
+不能是位域、常量或右值）。输入表达式会被转换为右值，因此任何标量
+表达式都可以作为输入。标记为 @code{+} 的输出既被读也被写：其旧值作为
+输入传给汇编，结果随后存回。普通的 @code{=} 输出只写；编译器假定汇编
+不会读它，也不会传入其旧值。
+
+@code{asm} 完成后，编译器把寄存器输出存回其左值；@code{memory} 破坏
+或内存输出使编译器假定汇编可能已写入任何可达的内存，因此缓存的值
+随后会重新加载。
+
+@node Asm Goto Labels
+@section asm goto 标号
+@cindex asm goto
+
+@code{goto} 限定符把扩展 @code{asm} 变成一次控制流转移：模板可以跳转到
+以一个尾随冒号分隔列表给出的 C 标号。
+
+@example
+__asm__ @var{qualifiers} goto ("@var{template}" : @var{outputs} : @var{inputs} : @var{clobbers} : @var{labels});
+@end example
+
+@var{labels} 是以逗号分隔的 C 标号列表，模板中以 @code{%l@var{n}}（与其他操作数一样
+编号，排在所有输出和输入之后，读写 @code{+} 输出还会占用其隐式初值的
+输入编号）或 @code{%l[@var{name}]} 引用。每个标号都必须被模板中的跳转
+引用，并且 @code{asm} 的写法必须保证只有在跳转点合法时才会到达每个标号。
+@code{asm goto} 是隐式 volatile。
+
+模板的直落路径继续执行下一条语句；跳转到标号则把控制转移到该标号的
+语句。编译器用一个隐藏的选择器输出实现分派，模板中的标号跳转会设置它，
+因此从 @code{asm} 出去的每条路径都会存回输出：
+
+@example
+int r = 0;
+__asm__ goto ("movl $5, %0\n\tjmp %l1" : "=r"(r) : : : done);
+r = 7;              /* skipped when the asm jumps */
+done:
+return r;           /* 5 */
+@end example
+
+@node Asm Constraints
+@section asm 约束
+@cindex asm 约束
+
+每个操作数都带一个约束字符串：至多一个类别字母（或匹配数字）加上
+修饰符 @code{=}（仅输出）、@code{+}（读写输出）和 @code{&}（早期破坏）。
+支持的类别字母有：
+
+@table @asis
+@item @code{r}, @code{q}
+通用寄存器操作数。编译器从为内联汇编保留的七个通用寄存器
+（@code{%rax}、@code{%rcx}、@code{%rdx}、@code{%rsi}、@code{%rdi}、
+@code{%r8}、@code{%r9}）中分配一个。
+@item @code{a}, @code{b}, @code{c}, @code{d}, @code{S}, @code{D}
+固定寄存器：分别是 @code{%rax}、@code{%rbx}、@code{%rcx}、@code{%rdx}、
+@code{%rsi}、@code{%rdi}。两个操作数被固定到同一固定寄存器，或固定
+寄存器同时被破坏，都会被拒绝并报
+@samp{asm operands/clobbers conflict on %rax}。
+@item @code{Q}
+四个可按字节访问的寄存器 @code{%rax}、@code{%rbx}、@code{%rcx}、
+@code{%rdx} 之一（x86-64 上 GCC 的 @code{Q} 类）；编译器会选择一个
+模板中固定寄存器未占用的寄存器。
+@item @code{m}
+内存操作数。操作数必须是左值；传给汇编的是它的@emph{地址}，模板用
+通常的内存操作数语法引用它，例如两个操作数都是 @code{m} 的
+@code{"movl %1, %0"}。@code{m} 输出就地写入，不发出存回。
+@item @code{i}
+立即数操作数，在代码生成前折叠：整数常量表达式打印为 @code{$}@var{n}，
+@dfn{链接期地址常量}——@code{&@var{obj}}、函数指示符、
+@code{&@var{arr}[@var{const}]}——打印为 @code{$}@var{sym}（加上其
+偏移）；配合 @code{%p}/@code{%P} 则裸打印
+（@pxref{Asm Template Modifiers}）。
+@item @code{n}
+立即@emph{整数}操作数；表达式必须是整数常量表达式，并在代码生成前
+折叠。不接受地址常量。
+@item @code{I}
+0 到 31 范围内的立即整数（x86-64 移位指令的移位量范围）。
+@item @code{Z}
+类似 @code{i} 的立即整数操作数：x86-64 32 位零扩展立即数，GCC 为 32 位
+算术指令接受它；它像 @code{i} 一样折叠。
+@item @code{x}
+SSE 寄存器操作数。浮点操作数也可以放在通用约束（@code{r}、@code{q}、
+@code{g}、固定字母）之下：它们以 punning 方式经一个同大小的暂存槽传递，
+@code{x} 之下的整数同样以 punning 方式传递，因此寄存器类别总是与操作数类型匹配。
+@item @code{t}, @code{u}
+x87 寄存器 @code{%st(0)}（栈顶）和 @code{%st(1)}。操作数在 x87 寄存器中
+保存 @code{long double}、@code{double} 或 @code{float} 值：输入在模板
+运行前用 @code{fld} 载入（@code{t} 输入最终在 @code{%st(0)}，@code{u}
+输入在 @code{%st(1)}），输出在模板运行后用 @code{fstp}/@code{fst} 存回
+并弹出，因此 @code{t} 输出从 x87 栈顶消费。遵循 GCC，模板会弹出的输入
+也应列在破坏列表中。
+@item @code{g}
+通用寄存器、内存或立即数操作数，由编译器选择。
+@item @code{p}
+有效的内存@emph{地址}操作数。与 @code{m} 不同，操作数是右值，其
+@emph{值}就是地址（指针或整数），因此编译器把它载入寄存器供模板
+解引用；链接期地址常量（@code{&@var{obj}}、@code{&@var{arr}[@var{const}]}）
+则像 @code{i} 操作数一样折叠。在 @code{p} 之下寄存器操作数打印为
+@code{(%}@var{reg}@code{)}，折叠的常量打印为
+@code{@var{sym}+@var{off}(%rip)}；裸用时寄存器打印为名字，常量打印为
+@code{$}@var{sym}。@code{p} 仅限输入：输出约束 @code{=p} 会被拒绝。
+@end table
+
+数字 @code{0}--@code{9} 是@dfn{匹配约束}：输入被绑定到与编号输出操作数
+相同的寄存器，因此汇编可以对两者使用同一个寄存器。该数字必须引用一个
+存在的寄存器类输出操作数；匹配到内存输出、@code{+}（读写）输出或不存在的
+操作数都会被拒绝。
+
+约束字符串可以把多个类别字母合并为一个@dfn{单一备选}（@code{"rm"}、
+@code{"rq"}、@code{"ri"}）：操作数会被解析到第一个能容纳它的字母，与 GCC
+解析单一备选多字母约束的方式完全一致。@dfn{逗号备选}形式
+（@code{"@{r,m@}"}) 不受支持。
+
+@node Asm Template Modifiers
+@section asm 模板修饰符
+@cindex asm 模板修饰符
+
+在扩展 @code{asm} 的模板内，@code{%@var{n}} 插入操作数 @var{n}，
+@code{%[@var{name}]} 插入名为 @var{name} 的操作数，@code{%%} 插入一个
+字面 @code{%}，@code{%=} 插入一个此 @code{asm} 实例独有的编号（对局部
+标号有用）。操作数引用可以带一个尺寸修饰符，用来选择为通用寄存器操作数
+打印的寄存器宽度：
+
+@table @code
+@item %b@var{n}
+8 位形式（@code{%al}、@code{%bl}、@dots{}）
+@item %h@var{n}
+@code{a}/@code{b}/@code{c}/@code{d} 寄存器的高字节形式
+（@code{%ah}、@code{%bh}、@code{%ch}、@code{%dh}）；用于其他任何寄存器
+都会被拒绝，与 GCC 一致
+@item %w@var{n}
+16 位形式（@code{%ax}、@dots{}）
+@item %k@var{n}
+32 位形式（@code{%eax}、@dots{}）
+@item %q@var{n}
+64 位形式（@code{%rax}、@dots{}）
+@end table
+
+@example
+unsigned char a = 0xff, b = 2;
+__asm__ ("addb %b1, %b0" : "+a"(a) : "r"(b));   /* a == 1 */
+@end example
+
+没有修饰符时，通用寄存器操作数按其操作数类型的自然宽度打印。
+@code{%c@var{n}} 不带标点打印立即数，@code{%n@var{n}} 不带标点打印
+@emph{取反}的立即数，@code{%p@var{n}} / @code{%P@var{n}} 裸打印符号或
+链接期地址常量——不带 @code{$}、不带 PIC 后缀——用于 @code{.long}
+数据和跳转目标。@code{%a@var{n}} 打印地址表达式：寄存器操作数为
+@code{(%reg)}，链接期地址常量为 @code{sym+off(%rip)}（@code{(%rip)}
+自动添加），整数立即数为裸常量。内存操作数（@code{m}）会被诊断拒绝。
+@code{%l@var{n}} 引用 @code{asm goto} 标号操作数
+（@pxref{Asm Goto Labels}）；它只在 @code{asm goto} 形式中有效，
+在其他地方会被拒绝。
+
+@node Inline Asm Limitations
+@section 内联汇编的限制
+@cindex 内联汇编的限制
+
+内联汇编支持刻意保持精简；以下 GCC 特性不可用，会被诊断拒绝：
+
+@itemize @bullet
+@item
+输出标号（GCC 在 @code{asm} 输出操作数上的 @code{%l@var{n}}，它让 asm
+跳转到为该输出给出的标号）；只支持 @code{asm goto} 标号列表
+（@pxref{Asm Goto Labels}）。
+@item
+约束字符串中的多个备选。
+@item
+@ref{Asm Constraints} 中列出的字母之外的约束字母；特别是没有 @code{f}
+x87 栈约束（只有 @code{t}/@code{u}）、没有 @code{v}（较低 SSE）约束，
+也没有 @code{A}、@code{e}、@code{J}、@code{K}、@code{L}、@code{M}、
+@code{N} 和 @code{O}。
+@item
+内联 asm 模板内的指令（@code{.word}、@code{.long}、@dots{}）会被拒绝；
+数据请使用文件作用域的基本 @code{asm}。
+@item
+位域成员作为 @code{asm} 操作数（GCC 接受它们）；位域操作数会被拒绝并报
+@samp{asm bit-field operands are not supported}。
+@item
+@code{r} 操作数的寄存器池是七个通用寄存器（@code{%rax}、@code{%rcx}、
+@code{%rdx}、@code{%rsi}、@code{%rdi}）；@code{%r10}/@code{%r11} 被保留
+为寄存器分配器的溢出暂存。@code{%rbx} 通过固定字母约束 @code{b} 可达，
+使用时由生成的代码保存和恢复；其余被调用方保存的寄存器
+（@code{%r12}--@code{%r15}）完全不能从内联汇编访问。@code{%h} 高字节
+修饰符被前端接受，使用它的模板可以正确汇编：配合 @code{"+a"(c)} 的
+@code{addb %b1, %h0} 生成 @code{addb %cl, %ah}。
+@end itemize

@@ -1,0 +1,383 @@
+@c doc/target-abi.texi -- DOC-TARGET-ABI
+@node Calling Conventions
+@section Calling Conventions
+@cindex calling conventions
+@cindex System V AMD64 ABI
+@cindex function arguments, passing of
+@cindex return values, registers for
+
+@command{c23cc} implements the x86-64 System V application binary interface
+(the AMD64 psABI, section 3.2 ``Function Calling Sequence'') as it is used on
+Linux.  This chapter describes the convention @emph{as this implementation
+realizes it}; every rule below was read off the code generator
+(@file{C23/CG/ABI.lean}, @file{C23/CG/Frame.lean}, @file{C23/CG/RegAlloc.lean})
+and is exercised by the end-to-end ABI tests under @file{tests/c/lang/abi_stress},
+@file{tests/c/lang/func_abi} and @file{tests/c/lang/varargs}, whose expected
+outputs are validated against the gcc and clang oracles
+(@file{scripts/validate_tests.py}).
+
+The essential points, in one view:
+
+@itemize @bullet
+@item
+The first six INTEGER-class argument eightbytes travel in
+@code{%rdi}, @code{%rsi}, @code{%rdx}, @code{%rcx}, @code{%r8} and @code{%r9};
+the first eight SSE-class eightbytes in @code{%xmm0}--@code{%xmm7}
+(@file{C23/CG/Monad.lean}, @code{intArgRegs}).
+
+@item
+Everything that does not fit --- the seventh and later INTEGER eightbytes, the
+ninth and later SSE eightbytes, @code{long double} values, and aggregates
+larger than 16 bytes --- is passed on the stack.
+
+@item
+Scalar results come back in @code{%rax} (integers, pointers),
+@code{%xmm0} (@code{float}, @code{double}) or @code{%st0}
+(@code{long double}); two-eightbyte aggregate results in
+@code{%rax}/@code{%rdx} and @code{%xmm0}/@code{%xmm1}; larger aggregates
+through a hidden pointer to caller-owned memory passed in @code{%rdi}.
+
+@item
+@code{%rbx}, @code{%r12}, @code{%r13}, @code{%r14} and @code{%r15} are
+callee-saved; @code{%rbp} is used as a frame pointer by every function.
+@end itemize
+
+@menu
+* Argument Classification and Register Assignment::
+* Stack Argument Passing and Alignment::
+* Variadic Calls and va list::
+* Return Value Registers::
+* Callee-Saved Registers and Stack Frame Layout::
+@end menu
+
+@node Argument Classification and Register Assignment
+@subsection Argument Classification and Register Assignment
+@cindex argument classification
+@cindex INTEGER class
+@cindex SSE class
+@cindex MEMORY class
+@cindex eightbyte
+
+Arguments are classified into eightbytes (8-byte units) exactly as the psABI
+prescribes, but with the simplifications that fall out of this compiler's type
+system (@file{C23/CG/ABI.lean}, @code{scalarCls} and @code{eightbyteCls}):
+
+@itemize @bullet
+@item
+A scalar of integer or pointer type (@code{_Bool}, @code{char},
+@code{short}, @code{int}, @code{long}, enumerations, @code{_BitInt(N)},
+pointers) is one INTEGER eightbyte.  Narrow types are placed in the low part
+of the register; the IR type carries the width
+(@file{C23/IR/LowerMonad.lean}, @code{irTyOf}: 1/2/4/8-byte storage maps to
+@code{i8}/@code{i16}/@code{i32}/@code{i64}); call @emph{arguments} of these
+types are extended to the full 32-bit slot, see below.
+
+@item
+@code{float} and @code{double} are one SSE eightbyte.
+
+@item
+A @dfn{wide} @code{_BitInt(N)} with @code{N > 64} is classified exactly like
+a struct of @code{ceil(N/64)} @code{unsigned long} members, because that is
+its object layout: @code{ceil(N/64)} INTEGER eightbytes (@file{C23/CG/ABI.lean},
+@code{eightbyteCls}; @file{C23/IR/LowerMonad.lean}, @code{scalarLeaves}).  A
+@code{_BitInt(65)}..@code{_BitInt(128)} therefore travels in up to two INTEGER
+registers, and is returned the same way; a @code{_BitInt(N)} with
+@code{N > 128} is more than 16 bytes and so is MEMORY --- passed on the stack
+and returned through the hidden sret pointer.  A struct with wide
+@code{_BitInt} members is classified eightbyte by eightbyte like any other
+aggregate, with INTEGER winning over SSE wherever a wide @code{_BitInt} limb
+overlaps.  The padding bits of the top limb are unspecified in memory.  A
+value crossing a call boundary is handed over in the boundary-canonical
+form: the bits above bit @code{N-1} are ZERO, matching clang-15's canonical
+form, because a foreign compilation compares whole limbs including the
+padding --- a caller normalizes a wide @code{_BitInt} argument and return
+value to that form (@file{C23/IR/LowerExpr.lean}, @code{wideBoundaryOf}).
+Internal arithmetic and comparisons normalize operands to the sign extension
+of bit @code{N-1} instead (@code{wideNormOf}), which every helper accepts
+regardless of the incoming padding; a callee may therefore assume clean
+padding on its parameters, and must not rely on any particular padding it
+produces itself.
+
+@item
+@code{long double} (x87 80-bit extended, size 16, alignment 16) is never
+passed in registers: its class list is empty, i.e. MEMORY.  It always travels
+on the stack, 16-byte aligned, occupying 16 bytes.
+
+@item
+An aggregate (struct or union) is passed in registers only if its size is at
+most 16 bytes and none of its scalar members is @code{long double}.  In that
+case it occupies up to two eightbytes; an eightbyte is SSE only if every
+scalar leaf that overlaps it is @code{float} or @code{double}, and INTEGER
+otherwise (INTEGER wins over SSE within an eightbyte, and an eightbyte that
+covers only padding counts as INTEGER).  Bit-field members are reported at
+their storage unit (@file{C23/IR/LowerMonad.lean}, @code{scalarLeaves}).
+
+@item
+Any other aggregate --- larger than 16 bytes, or containing a
+@code{long double} member --- is MEMORY: it is passed in memory, never in
+registers.
+@end itemize
+
+Narrow integer @emph{arguments} are extended to the full 32-bit slot: an
+argument of type @code{_Bool}, @code{char}, @code{signed char},
+@code{unsigned char}, @code{short}, @code{unsigned short}, an enumeration
+whose underlying type is one of those, or a @code{_BitInt(N)} with
+@code{N <= 16}, is extended to 32 bits by the caller --- zero-extended for
+@code{_Bool} and the unsigned types, sign-extended for the signed types ---
+whether it travels in a register or in a stack slot.  This is the de-facto
+standard of the psABI as gcc and clang implement it: clang-compiled callees
+read the whole 32-bit value of a narrow parameter and do not re-extend it, so
+a caller that wrote only the low 8 or 16 bits would leave garbage in the
+remaining bits (@file{C23/IR/LowerExpr.lean}, @code{callArg} /
+@code{narrowArgOf}; the extension is done while lowering the call, where the
+C type and with it the signedness is still known --- the IR type carries only
+a width).  Narrow @emph{parameters} are read from the low part of their
+register or stack slot and are not re-extended on the callee side, which
+does not rely on the caller's extension.
+
+Narrow @emph{return} values are not extended: the value is returned in the
+low part of @code{%rax} (@code{%al}/@code{%ax}/@code{%eax}) and the
+remaining bits are unspecified, exactly as gcc and clang do; a caller reads
+only the declared width of the result.
+
+Register assignment is all-or-nothing per argument
+(@file{C23/CG/ABI.lean}, @code{placeArg}): if the argument's eightbytes do not
+all fit in the registers still available for this call, the @emph{whole}
+argument goes to the stack.  INTEGER eightbytes consume the argument GPRs in
+order @code{%rdi}, @code{%rsi}, @code{%rdx}, @code{%rcx}, @code{%r8},
+@code{%r9}; INTEGER-class eightbytes of one argument take consecutive
+registers, and SSE eightbytes take consecutive @code{%xmm} registers in the
+same way.
+
+A MEMORY-class return value is prepared before the first argument: the hidden
+pointer to the caller-allocated return object consumes @code{%rdi} and counts
+against the six INTEGER registers (@code{initState}).
+
+On the callee side, incoming register-class @emph{scalar} parameters are read
+straight out of the physical argument registers at function entry, before any
+virtual register can be assigned to one of them; when a function has
+register-class @emph{aggregate} parameters, all six GP argument registers are
+first saved to dedicated frame slots, because the register allocator does not
+model the physical argument registers as live and a scratch virtual register
+could otherwise be placed on one of them (@file{C23/CG/ABI.lean},
+@code{lowerParams}, @code{incomingSaveSlot}).
+
+@node Stack Argument Passing and Alignment
+@subsection Stack Argument Passing and Alignment
+@cindex stack arguments
+@cindex stack alignment
+@cindex argument area
+
+Arguments that receive no register are placed in the outgoing argument area
+(@file{C23/CG/ABI.lean}, @code{placeArg}):
+
+@itemize @bullet
+@item
+Each stack argument starts at the next offset that satisfies its alignment,
+where the effective alignment is @code{max(8, min(align, 16))} bytes ---
+ordinary scalars and aggregates therefore start at an 8-byte boundary, while a
+@code{long double} starts at a 16-byte boundary.
+
+@item
+The area occupied by one argument is its size rounded up to a multiple of 8.
+
+@item
+The caller builds the area by @code{push}ing 8-byte chunks from the
+@emph{highest} chunk to the lowest (@code{pushArgChunk}), so that the low end
+of the argument area ends up at @code{%rsp} and @code{%rsp} stays 16-byte
+aligned at the @code{call} instruction; when the total stack-argument size is
+8 modulo 16, an extra 8 bytes are subtracted from @code{%rsp} first.
+@end itemize
+
+Aggregates are staged through a scratch frame slot before being pushed, so a
+partial final chunk never reads past the source object, and a
+@code{float}/@code{double} stack argument is pushed as its integer bit
+pattern (@code{movq} from the XMM register).  A @code{long double} stack
+argument is materialized in a 16-byte frame slot (@code{fldt}/@code{fstpt})
+and pushed as its two 8-byte halves.
+
+The callee reads incoming stack arguments at @code{16(%rbp)} plus the same
+offsets: the pseudo base @code{incomingArgs} is rewritten to
+@code{16(%rbp)}-relative addressing by the frame finalizer
+(@file{C23/CG/Frame.lean}, @code{finalize}; the 16 bytes are the saved
+@code{%rbp} and the return address).  The load width follows the
+argument's class: an INTEGER-class scalar is read with a plain general
+move, while a @code{float}/@code{double} stack argument (SSE class) is
+read with @code{movss}/@code{movsd} directly into an XMM register
+(@code{lowerParams}).
+
+
+@node Variadic Calls and va list
+@subsection Variadic Calls and @code{va_list}
+@cindex variadic functions
+@cindex @code{va_list}
+@cindex register save area
+@cindex @code{%al} and variadic calls
+
+@itemize @bullet
+@item
+At a call to a variadic function the caller sets @code{%al} to the number of
+SSE registers used for the call (@code{0} is materialized with an
+@code{xor} of @code{%eax} into itself).  Small aggregates are classified and
+passed in registers exactly as at a non-variadic call (psABI x86-64
+section 3.2.3 applies to variadic calls unchanged), so their SSE eightbytes
+count towards @code{%al} as well (@code{placeArgs}).
+
+@item
+A variadic callee snapshots all argument registers at entry, before anything
+can clobber them: the six GP registers as 8-byte stores and the eight XMM
+registers as full 16-byte @code{movapd} stores, into a 176-byte register
+save area (48 bytes of GP followed by 128 bytes of XMM) that is 16-byte
+aligned
+(@code{vaSaveSlot}).  The snapshot is unconditional --- the callee does not
+depend on @code{%al} being correct.
+@end itemize
+
+@code{va_list} is the System V AMD64 @code{va_list}: a
+@code{typedef __builtin_va_list va_list;} where the builtin type is
+@code{struct __va_list_tag[1]} (@file{include/stdarg.h},
+@file{docs/DESIGN.md} section 2), i.e. a 24-byte structure that decays to a
+pointer when passed around:
+
+@smallexample
+typedef struct @{
+  unsigned int gp_offset;          /* bytes into reg_save_area for GP args */
+  unsigned int fp_offset;          /* bytes into reg_save_area for FP args */
+  char *overflow_arg_area;         /* next stack (overflow) argument */
+  char *reg_save_area;             /* start of the register save area */
+@} __va_list_tag;
+@end smallexample
+
+@code{va_start} initializes the four fields from the placement of the named
+parameters (@file{C23/CG/ABI.lean}, @code{lowerVaStart}): @code{gp_offset} is
+@code{8} times the number of GP registers consumed by the named parameters,
+@code{fp_offset} is @code{48 + 16} times the number of SSE registers
+consumed, @code{overflow_arg_area} points just past the named stack
+arguments, and @code{reg_save_area} points at the snapshot taken at entry.
+
+@code{va_arg} for an integer or pointer type takes the value from
+@code{reg_save_area + gp_offset} while @code{gp_offset < 48} and advances
+@code{gp_offset} by 8; otherwise it takes it from @code{overflow_arg_area}
+and advances that by 8.  For @code{float}/@code{double} the same decision is
+made on @code{fp_offset} with the bound 176 and an advance of 16 (register
+slots are 16 bytes apart); for @code{long double} the value always comes from
+the overflow area, rounded up to a 16-byte boundary, advancing by 16.  For an
+aggregate type the whole argument is read from the register save area when
+all of its eightbytes still fit --- the INTEGER ones from
+@code{reg_save_area + gp_offset} (8 bytes apart) and the SSE ones from
+@code{reg_save_area + fp_offset} (16 bytes apart), with @code{gp_offset}
+advancing by 8 per INTEGER eightbyte and @code{fp_offset} by 16 per SSE
+eightbyte; the decision is all-or-nothing: if any eightbyte does not fit
+(@code{gp_offset + 8 * gp_count > 48} or @code{fp_offset + 16 * fp_count >
+176}) the whole argument is read from the overflow area instead, aligned to
+@code{max(8, min(align, 16))}, and the area advances by the size rounded up
+to 8.  @code{va_copy} copies the 24 bytes of the structure; @code{va_end} is
+a no-op (@file{C23/IR/Builtins.lean}).
+
+@node Return Value Registers
+@subsection Return Value Registers
+@cindex return values
+@cindex hidden sret pointer
+@cindex @code{%rax}
+@cindex @code{%xmm0}
+
+A scalar result is returned in the register its class dictates
+(@file{C23/CG/ABI.lean}, @code{lowerRet}): integers and pointers in
+@code{%rax} (narrow types in the low part of the register), @code{float} and
+@code{double} in @code{%xmm0}, and @code{long double} on the x87 stack top
+@code{%st0}.
+
+An aggregate result of at most 16 bytes with no @code{long double} member is
+returned in registers numbered per class, in eightbyte order: each INTEGER
+eightbyte consumes the next general register from the sequence
+@code{%rax}, @code{%rdx}, and each SSE eightbyte consumes the next
+vector register from the sequence @code{%xmm0}, @code{%xmm1}.  The two
+sequences are independent, so a @code{@{int, double@}} struct returns in
+@code{%rax} and @code{%xmm0}, while a @code{@{double, int@}} struct
+returns in @code{%xmm0} and @code{%rax}; a position-based assignment
+that numbered the registers by eightbyte index alone would put the
+@code{@{int, double@}} result in @code{%rax} and @code{%xmm1} and is
+wrong (@code{lowerRet}, @code{lowerCall}).
+
+Any other aggregate (larger than 16 bytes, or containing a @code{long
+double} member) is returned through the hidden pointer: the caller allocates
+the return object and passes its address in @code{%rdi}; the callee copies
+the value there and hands the same address back in @code{%rax}
+(@code{retIsSret}, @code{sretSlot}).
+
+@node Callee-Saved Registers and Stack Frame Layout
+@subsection Callee-Saved Registers and Stack Frame Layout
+@cindex callee-saved registers
+@cindex stack frame
+@cindex frame pointer
+@cindex red zone
+
+The register allocator treats @code{%rbx}, @code{%r12}, @code{%r13},
+@code{%r14} and @code{%r15} as callee-saved and uses them only for values
+live across calls; a function saves exactly the subset it actually uses
+(@file{C23/CG/RegAlloc.lean}, @file{C23/CG/Monad.lean},
+@code{calleeSavedRegs}).  @code{%r10} and @code{%r11} (and @code{%xmm14},
+@code{%xmm15}) are reserved as spill scratch registers and never allocated to
+user values.  All other GPRs are caller-saved.
+
+Every function has a frame pointer.  The prologue emitted by
+@file{C23/CG/Frame.lean} is:
+
+@smallexample
+pushq %rbp
+movq  %rsp, %rbp
+subq  $N, %rsp
+@t{<one @code{pushq} per callee-saved register used>}
+@end smallexample
+
+Below @code{%rbp}, frame slots are laid out first (each slot aligned to its
+own alignment, 16-byte slots 16-byte aligned), then the callee-saved register
+save area (8 bytes per register, pushed after the @code{sub}); @code{N} also
+covers the outgoing-argument area, and @code{N + 8k} is a multiple of 16 so
+that @code{%rsp} is 16-byte aligned at every call site.  The epilogue
+re-anchors @code{%rsp} at the save area with
+@code{lea -(N+8k)(%rbp), %rsp} before popping the saved registers (dynamic
+allocation for VLAs and @code{alloca} can have moved @code{%rsp}), then
+executes @code{leave} and @code{ret}.
+
+Generated code never accesses memory below @code{%rsp}: the compiler does not
+place data in the 128-byte red zone.  Non-static functions are emitted with
+@code{.globl}, @code{.type} and @code{.size} directives so the symbol
+information matches what system tools expect.
+
+@node Thread-Local Storage
+@section Thread-Local Storage
+@cindex thread-local storage
+@cindex _Thread_local
+@cindex TLS
+
+@code{_Thread_local} objects live in @dfn{thread-local storage} (TLS).
+Each thread gets its own copy of every thread-local object; the copies are
+initialized from the initializer image before the thread's first access,
+exactly like static objects are initialized before @code{main} runs.
+
+The compiler places thread-local objects in the @code{.tdata} (initialized)
+and @code{.tbss} (zero-initialized) sections, which carry the
+@code{SHF_TLS} flag; the linker merges them into a single @code{PT_TLS}
+segment, the @dfn{TLS template}.  At run time the template is copied once
+per thread, and the @dfn{thread pointer} --- the address of that thread's
+thread control block (TCB) --- is installed in segment register @code{%fs},
+so @code{%fs:0} reads the thread pointer itself.
+
+The compiler generates @dfn{local-exec} accesses: the address of a
+thread-local object @code{v} is computed as the thread pointer plus the
+link-time constant @code{v@@tpoff}, which the linker resolves to the
+object's offset within the TLS template.  In assembly source the same
+access is written as @code{movq %fs:0, %rax} followed by
+@code{leaq v@@tpoff(%rax), %rbx} (@pxref{Assembler Operand Syntax}).
+The @option{-ftls-model=local-exec} option (the default) selects this
+model; @option{-ftls-model=initial-exec} is accepted for code that uses
+@code{v@t{@@gottpoff}(%rip)} accesses in hand-written assembly.
+
+The runtime support lives in the C library: the startup code
+(@pxref{Library Initialization Sequence}) maps the TLS template, copies
+the initializer image, allocates the TCB and installs the thread pointer
+for the main thread; @code{pthread_create} does the same for every new
+thread.  The library's own per-thread state is kept in the TCB: for
+example, @code{errno} is the @code{int} at TCB offset 2048
+(@pxref{System Call Error Handling}).

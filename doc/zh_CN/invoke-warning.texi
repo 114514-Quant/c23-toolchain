@@ -1,0 +1,217 @@
+@c doc/zh_CN/invoke-warning.texi —— 中文版，译自 doc/invoke-warning.texi
+@node Warning Options
+@section 警告选项
+@cindex 警告选项
+@cindex 警告，控制
+@cindex 抑制警告
+
+@command{c23cc} 对可疑（但合法）的构造发出警告。大多数检查在一个专门的 lint 遍中运行，覆盖整个翻译单元，在语义分析之后进行（@file{C23/Sema/Lint.lean} 及其伴生模块）；少数检查则来自更早的阶段——预处理器（@code{#warning}、被忽略的三合字符）和解析器（多字符常量）——或者来自语义分析本身（属性和限定符诊断）。每条警告都以通常的诊断格式报告，并带有该构造的源位置以及控制它的 @option{-W}@var{option} 选项名：
+
+@smallexample
+warn.c:2:7: warning: unused variable 'x' [-Wunused-variable]
+@end smallexample
+
+@menu
+* Enabling and Disabling Warnings:: -Wall、-Wextra、-Werror 等。
+* Individual Warning Options::       编译器产生的每一条警告。
+* Errors by Default::                默认按错误报告、除非被降级的检查。
+* Warning Names Without Checks::     被接受但保持静默的名字。
+@end menu
+
+@node Enabling and Disabling Warnings
+@subsection 启用与禁用警告
+@cindex -Wall
+@cindex -Wextra
+@cindex -Werror
+
+每条警告都属于一个@emph{组}（@file{C23/Core/LangOpts.lean}）：始终开启的警告、由 @option{-Wall} 启用的警告、由 @option{-Wextra} 启用的警告、由 @option{-pedantic} 启用的 ISO 一致性警告（@pxref{C Dialect Options}），以及由 @option{-W}@var{option} 点名后才启用的警告（例如 @option{-Wformat-nonliteral}）。这些组相互独立：与其他一些编译器不同，@option{-Wextra} 只启用 @option{-Wextra} 组的警告，@emph{并不}隐含 @option{-Wall}。单条警告可以用 @option{-W}@var{option} 启用，用 @option{-Wno-}@var{option} 禁用，用 @option{-Werror=}@var{option} 升级为错误，或再用 @option{-Wno-error=}@var{option} 降级回警告；@option{-w} 禁用所有警告，包括始终开启的那些。
+
+@table @code
+@item -Wall
+@opindex Wall
+启用 @option{-Wall} 组中的警告。
+
+@item -Wextra
+@opindex Wextra
+启用 @option{-Wextra} 组中的警告。这不会启用 @option{-Wall} 组；要同时启用两组，请同时给出这两个选项。
+
+@item -w
+@opindex w
+抑制所有警告，包括始终开启的那些。
+
+@item -W@var{option}
+@opindex W
+启用单条警告 @var{option}，即使是 @option{-Wall}/@option{-Wextra} 集合之外的警告。
+
+@item -Wno-@var{option}
+@opindex Wno
+禁用 @var{option}。禁用一条当前未启用的警告，或一条编译器不知道其名字的警告，都会被静默接受。
+
+@item -Werror
+@opindex Werror
+把所有警告都变成错误：本应是警告的诊断以 @code{error} 严重级别报告，编译失败。
+
+@item -Werror=@var{option}
+@opindex Werror=
+把 @var{option} 升级为错误；其他警告不受影响。该选项还会@emph{启用} @var{option}，因此仅用 @option{-Werror=unused-variable} 就会把未使用的变量报告为错误。
+
+@item -Wno-error=@var{option}
+@opindex Wno-error
+保持 @var{option} 启用但作为警告，即使在 @option{-Werror} 下也是如此。
+
+@item -fpermissive
+@opindex fpermissive
+把默认为错误的检查（@pxref{Errors by Default}）降级为警告。
+@end table
+
+未知的 @option{-W}@var{name} 并非错误；驱动程序会报告
+
+@example
+c23cc: warning: unknown warning option '-W@var{name}' [-Wunsupported-option]
+@end example
+
+@noindent
+并继续编译（@pxref{Unrecognized Diagnostic Options}）。对未知名字的 @option{-Wno-}@var{name} 拼写会被静默接受而不产生诊断，因此为其他编译器编写的命令行仍然可用。
+
+@node Individual Warning Options
+@subsection 单条警告选项
+@cindex 单条警告
+
+编译器产生的警告如下。每个条目给出选项名、所属的组，以及触发它的条件。
+
+@table @option
+@item -Wattributes
+始终开启。编译器不认识的属性被附加到声明上，或者已识别的属性被用在不适用之处；诊断会指出该属性的名字：@samp{'frobnicate' attribute directive ignored}。
+
+@item -Wdeprecated-declarations
+始终开启。使用了以 @code{__attribute__((deprecated))} 声明的实体（或 @code{__attribute__((deprecated("@var{message}")))})。警告会指出该实体的名字，并且当属性带有消息时附加该消息：@samp{'old' is deprecated: use new}。
+
+@item -Wdiv-by-zero
+始终开启。@code{/} 或 @code{%} 的除数是整数常量 0。
+
+@item -Wdiscarded-qualifiers
+始终开启。指针转换丢弃了所指向类型上的 @code{const} 或 @code{volatile} 限定符，例如用 @code{const char *} 初始化 @code{char *} 时：@samp{initialization discards 'const' qualifier from pointer target type}。在 @option{-pedantic-errors} 下该检查是错误。
+
+@item -Wmultichar
+始终开启。普通（非 @code{L}/@code{u}/@code{U}）字符常量包含多于一个字符，如 @code{'ab'}；而 @code{L'ab'} 这样的宽字符或多字符 Unicode 常量是错误，不是警告。该警告在解析常量时发出（@file{C23/Parse/Expr.lean}）。
+
+@item -Wnonnull
+始终开启。对一个第 @var{i} 个形参声明为 @code{__attribute__((nonnull))} 的函数的调用中，第 @var{i} 个实参传入了空指针常量（属性不带实参列表时，它覆盖每一个指针形参）。
+
+@item -Woverflow
+始终开启。常量有符号整数运算超出表达式的类型，如 @code{2147483647 + 1}。该检查覆盖函数体内的表达式（包括自动对象的初始化器）；静态存储期对象的初始化器在警告遍之前已被常量折叠为字节，因此超出范围的文件作用域初始化器不会由本警告诊断。
+
+@item -Wreturn-local-addr
+始终开启。@code{return} 语句返回了一个自动局部变量的地址（直接返回，或通过持有该地址的局部指针返回）。
+
+@item -Wshift-count-negative
+始终开启。@code{<<} 或 @code{>>} 的移位位数是负整数常量。
+
+@item -Wshift-count-overflow
+始终开启。@code{<<} 或 @code{>>} 的移位位数不小于（提升后的）左操作数的宽度。
+
+@item -Wunused-result
+始终开启。对声明了 @code{__attribute__((warn_unused_result))} 的函数（或带 C23 @code{[[nodiscard]]} 属性的函数）的调用出现在一个被丢弃值的语句中，被标记的结果因此被忽略：@samp{ignoring return value of 'f', declared with attribute warn_unused_result}。
+
+@item -Wuninitialized
+包含在 @option{-Wall} 中。局部变量在某条路径上被读取，而该路径上它肯定未被赋值：@samp{'x' is used uninitialized}。
+
+@item -Wmaybe-uninitialized
+包含在 @option{-Wall} 中。局部变量在某条路径上被读取，而该路径上它可能未被赋值（部分但不是全部路径对它赋值）：@samp{'x' may be used uninitialized}。分析会跟踪常量值：取值为已知常量的局部变量（整数字面量、对常量的赋值，或由 @code{sizeof} 表达式折叠出的边界）使得比较它的条件可以折叠，因此在 @code{&&} 条件的一个合取项中赋值、且只在条件成立的路径上使用的变量不会报告；折叠为常量的条件会剪掉不可达的分支。取，而该路径上它可能未被赋值（部分但不是全部路径对它赋值）：@samp{'x' may be used uninitialized}。
+
+@item -Wunused-variable
+包含在 @option{-Wall} 中。声明了局部变量但从未使用。
+
+@item -Wunused-but-set-variable
+包含在 @option{-Wall} 中。局部变量被写入（赋值、递增）但从未被读取。
+
+@item -Wunused-parameter
+包含在 @option{-Wextra} 中。函数形参从未被使用。@code{main} 的形参豁免；被 @code{va_start} 消费的形参算作已使用。
+
+@item -Wunused-but-set-parameter
+包含在 @option{-Wextra} 中。函数形参被写入但从未被读取。
+
+@item -Wunused-function
+包含在 @option{-Wall} 中。定义了 @code{static} 函数但从未被引用。非 static（外部）函数从不报告。
+
+@item -Wunused-label
+包含在 @option{-Wall} 中。定义了标号但没有 @code{goto} 跳转到它。位置是带标号的语句；当标号的语句体是空语句时，诊断不带位置，显示为 @samp{:0:0:}。
+
+@item -Wunused-value
+包含在 @option{-Wall} 中。表达式语句没有效果（没有存储、调用或 volatile 访问），如单独的 @code{x;} 或 @code{x + 1;}。@code{void} 类型的表达式总是算作有效果——向 @code{void} 的转换、对 @code{void} 函数的调用，或分支全为 @code{void} 的 @code{?:} 或逗号表达式——因此不会报告。
+
+@item -Wparentheses
+包含在 @option{-Wall} 中。赋值被用作条件，如 @code{if (a = b)}。
+
+@item -Wreturn-type
+包含在 @option{-Wall} 中。控制流到达非 @code{void} 函数的末尾而没有返回值。@code{main} 豁免；末尾不可达时不报告：函数体以对一个已知不返回的函数的调用结尾——同一翻译单元中@emph{定义}的 @code{_Noreturn} 函数（仅有声明不够）、标准库的 noreturn 函数（@code{abort}、@code{exit}、@code{quick_exit}、@code{_Exit}、@code{_exit}、@code{longjmp}、@code{siglongjmp}、@code{pthread_exit} 或 @code{thrd_exit}），或 @code{__builtin_unreachable}/@code{__builtin_trap}——不会从末尾掉出；函数体以没有可达 @code{break} 的无限循环（条件折叠为真的 @code{while}、@code{do} 或 @code{for}）结尾的函数也不会。折叠为常量的条件会剪掉不可达的分支。
+
+@item -Wsign-compare
+包含在 @option{-Wextra} 中。有符号整数与无符号整数用关系运算符或相等运算符比较。比较按源码中写出的操作数类型判断：显式转换算数（把 @code{(long)x} 与 @code{long} 比较是精确的，不报告），隐式转换不算。当公共类型是有符号的——有符号一侧严格更宽，因此没有值转换为无符号——或有符号一侧已知非负时也不报告：非负的常量，或宽度小于 @code{int} 的无符号类型的操作数（其提升为非负的 @code{int}）。
+
+@item -Wimplicit-fallthrough
+包含在 @option{-Wextra} 中。一条 @code{case} 标号在没有 @code{break}、@code{continue}、@code{return} 或 @code{[[fallthrough]];} 语句的情况下贯穿到下一个标号。诊断位于被贯穿进入的 case 的第一个语句。与 gcc 一样，贯穿注记注释在从 case 标号往回扫描时被跨过就抑制本警告：编译器从 @code{case}（或 @code{default}）标号开始往回跨过空白与注释，只要其中有一条注释的全部文字就是注记——@samp{fallthrough}、@samp{fall thru}、@samp{FALLTHROUGH}、@samp{-fallthrough}、@samp{@@fallthrough@@}（不区分大小写；空格、制表符与连字符被忽略）——本警告即被抑制，注释的位置不限：可以单独成行、紧贴在标号之前，也可以在上一条语句的行尾，或与标号同一行。只@emph{包含}这个短语的注释不算数，与标号之间隔着一条语句的注释也不算数。
+
+@item -Wcpp
+始终开启。执行了 @code{#warning} 指令（@pxref{Preprocessing Directives}）。
+@end table
+
+@noindent
+检查格式化输入/输出函数格式字符串的 @option{-Wformat} 选项族在单独的一章中描述（@pxref{Warning Options for Format Strings}）。
+
+例如，文件 @file{six.c}
+
+@smallexample
+int f(int a, unsigned b, int c) @{
+  int x;
+  int y = 0;
+  y;
+  if (y = 1)
+    return a < b;
+@}
+int main(void) @{ return f(1, 2u, 3); @}
+@end smallexample
+
+@noindent
+用 @option{-Wall -Wextra} 编译时产生六条警告：
+
+@smallexample
+six.c:1:1: warning: control reaches end of non-void function [-Wreturn-type]
+six.c:1:30: warning: unused parameter 'c' [-Wunused-parameter]
+six.c:2:7: warning: unused variable 'x' [-Wunused-variable]
+six.c:4:3: warning: statement with no effect [-Wunused-value]
+six.c:5:9: warning: suggest parentheses around assignment used as truth value [-Wparentheses]
+six.c:6:14: warning: comparison of 'int' and 'unsigned int' [-Wsign-compare]
+@end smallexample
+
+@node Errors by Default
+@subsection 默认为错误的检查
+@cindex 默认为错误
+@cindex -fpermissive
+
+有几项检查默认以 @code{error} 诊断报告，精神上与 GCC 14 的“permerror”（默认错误）一致。目前以这种方式报告的检查有两项。第一项是严格 C23 之前方言中函数的隐式声明：在 @option{-std=c11} 或 @option{-std=c17} 下它是错误（C23 移除了隐式声明，在那里同样报告普通错误），而 GNU 方言 @option{-std=gnu11} 和 @option{-std=gnu17} 则像 GCC 的 GNU 模式一样报告普通警告。编译文件 @file{perm.c}
+
+@smallexample
+int main(void) @{ return g(); @}
+@end smallexample
+
+@noindent
+在 @option{-std=c11} 下报告：
+
+@example
+perm.c:1:26: error: implicit declaration of function 'g' [-Werror=implicit-function-declaration]
+@end example
+
+@noindent
+第二项是 @code{__attribute__((cleanup(@var{fn})))} 对象，其地址与 @var{fn} 的形参不兼容：由此产生的 @samp{passing argument 1 of '@var{fn}' from incompatible pointer type} 诊断带有 @option{incompatible-pointer-types} 标志，默认即为错误。
+
+@option{-fpermissive} 或
+@option{-Wno-error=}@var{option} 保持任一检查启用但以警告报告
+（带有普通 @samp{[-W@var{option}]} 标志）；
+@option{-Wno-}@var{option} 则完全禁用它。
+
+@node Warning Names Without Checks
+@subsection 无对应检查的警告名字
+@cindex 未实现的警告
+
+编译器接受其警告表（@file{C23/Core/LangOpts.lean}）中列出的每一个 @option{-W}@var{name} 拼写而不报“未知选项”诊断，但其中大多数背后并没有对应的检查：它们是为尚未实现的检查保留的名字，启用或禁用它们不会有任何效果。@emph{已实现}的警告恰好就是本章和 @ref{Warning Options for Format Strings} 中记录的那些；未在其中列出的 @option{-W}@var{name} 会被接受但保持静默。预处理警告（@code{#warning}，以及在 @option{-Wtrigraphs} 下被忽略的三合字符序列）在 @ref{Diagnostic Message Formatting Options} 和预处理器一章中描述；@code{#pragma} 指令被忽略，不产生诊断。

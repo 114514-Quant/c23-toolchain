@@ -1,0 +1,682 @@
+@c doc/libc-math-exact.texi -- DOC-LIBC-MATH1
+@node Mathematics Exact Functions
+@section Mathematics Exact Functions
+@cindex mathematics functions, exact
+@cindex @code{<math.h>} exact functions
+@cindex floating-point, exact functions
+
+This section documents the types, the macros and the @dfn{exact} functions
+declared in @code{<math.h>} (@file{include/math.h}).  @dfn{Exact} means that
+the result is computed by bit-level integer software in
+@file{libc/src/math/exact/}, so every result is either exact or correctly
+rounded; no polynomial approximation is involved.  The exponential,
+logarithmic and power functions are documented in
+@ref{Mathematics Exponential and Power Functions}, and the trigonometric,
+hyperbolic and special functions in @ref{Mathematics Trigonometric
+Hyperbolic and Special Functions}.
+
+The floating-point model is fixed by the target (@file{docs/DESIGN.md}):
+@code{float} is IEEE binary32, @code{double} is IEEE binary64, and
+@code{long double} is the x87 80-bit extended format, stored in 16 bytes
+with 10 significant bytes.  All three formats have a single canonical
+encoding per value, which is what the canonicalization and total-order
+functions below rely on.
+
+@menu
+* Mathematics Types and Error Handling::
+* Mathematics Classification Macros::
+* Mathematics Comparison Macros::
+* Mathematics NaN Constants and Payloads::
+* Mathematics Canonicalization and Total Order::
+* Mathematics Sign and Adjacent Value Manipulation::
+* Mathematics Maximum Minimum and Positive Difference::
+* Mathematics Remainder Functions::
+* Mathematics Rounding to Integer Valued Floating::
+* Mathematics Scaling and Exponent Manipulation::
+* Mathematics Square Root and Fused Multiply Add::
+* Mathematics Rounding to Integer of Given Width::
+* Mathematics Narrowing Floating Arithmetic::
+* Mathematics NaN Payload Functions::
+@end menu
+
+@node Mathematics Types and Error Handling
+@subsection Mathematics Types and Error Handling
+@cindex @code{float_t}
+@cindex @code{double_t}
+@cindex @code{math_errhandling}
+@cindex error handling, mathematics functions
+
+@code{<math.h>} defines the evaluation types (@file{include/math.h}):
+
+@table @code
+@item float_t
+The widest floating-point operand used in expression evaluation.  On this
+target @code{FLT_EVAL_METHOD} is 0 (SSE2), so @code{float_t} is @code{float}.
+
+@item double_t
+The widest medium operand; with @code{FLT_EVAL_METHOD} 0 it is
+@code{double}.
+@end table
+
+The definitions are selected from @code{__FLT_EVAL_METHOD__}: value 1
+selects @code{double} for both, value 2 selects @code{long double}, and
+the default (0, this target) selects @code{float_t} = @code{float} and
+@code{double_t} = @code{double}.  The test @file{tests/c/libc/math/float_t.c}
+checks the sizes and that arithmetic in @code{float_t} stays float-width.
+
+Error handling is announced by @code{math_errhandling}
+(@file{include/math.h}):
+
+@table @code
+@item MATH_ERRNO
+1.  Domain errors set @code{errno} to @code{EDOM} and range errors set it
+to @code{ERANGE}.
+
+@item MATH_ERREXCEPT
+2.  Errors also raise the corresponding IEEE 754 exception flag
+(@code{FE_INVALID}, @code{FE_DIVBYZERO}, @code{FE_OVERFLOW},
+@code{FE_UNDERFLOW}).
+
+@item math_errhandling
+@code{(MATH_ERRNO | MATH_ERREXCEPT)}, i.e. both mechanisms are announced.
+@end table
+
+In this implementation the two mechanisms are split between the two math
+directories:
+
+@itemize @bullet
+@item
+The exact routines in @file{libc/src/math/exact/} raise IEEE 754
+exceptions through the software overlay @code{__c23_fenv_raise}; the
+only one of them that also touches @code{errno} is @code{sqrt}, whose
+domain error for a negative argument sets @code{errno} to @code{EDOM}
+in addition to raising @code{FE_INVALID}.  For example @code{sqrt(-1)}
+returns a NaN, raises @code{FE_INVALID} and sets @code{errno} to
+@code{EDOM}.
+
+@item
+The transcendental routines in @file{libc/src/math/trans/} report errors
+through the helpers in @file{libc/src/math/trans/matherr.c}, which set
+@code{errno} to @code{EDOM} (domain) or @code{ERANGE}
+(overflow/underflow/pole) in addition to raising the exception flags.
+@end itemize
+
+Exception flags are the union of the hardware MXCSR bits and the software
+overlay; both use the same encoding as @code{<fenv.h>}
+(@file{libc/src/fenv/fenv.c}).  Raising an overflow or underflow flag
+also raises @code{FE_INEXACT}, as IEC 60559 requires.
+
+@node Mathematics Classification Macros
+@subsection Mathematics Classification Macros
+@cindex classification macros
+@cindex @code{fpclassify}
+@cindex @code{isnan}
+@cindex @code{signbit}
+
+The classification macros are implemented entirely in the header
+(@file{include/math.h}) as @code{static inline} bit-level helpers plus
+@code{sizeof} dispatch; they never raise floating-point exceptions.
+
+@table @code
+@item fpclassify(x)
+Returns one of @code{FP_ZERO}, @code{FP_SUBNORMAL}, @code{FP_NORMAL},
+@code{FP_INFINITE}, @code{FP_NAN}.  The argument is dispatched on its
+size: a 4-byte argument goes to the @code{float} helper, an 8-byte
+argument to the @code{double} helper, anything else to the
+@code{long double} helper.  Integer arguments are converted, so
+@code{fpclassify(1)} reports @code{FP_NORMAL}.
+
+@item iscanonical(x)
+Always returns 1: all three formats have a single canonical encoding.
+
+@item isfinite(x)
+True unless @code{fpclassify(x)} is @code{FP_INFINITE} (implemented as
+@code{fpclassify(x) < FP_INFINITE}, which also excludes NaN because
+@code{FP_NAN} is 4, the largest class value).
+
+@item isinf(x)
+True for @code{FP_INFINITE}.
+
+@item isnan(x)
+True for @code{FP_NAN}.
+
+@item isnormal(x)
+True for @code{FP_NORMAL}.
+
+@item issubnormal(x)
+True for @code{FP_SUBNORMAL}.
+
+@item issignaling(x)
+True for a signaling NaN: all-ones exponent, nonzero significand and a
+clear quiet bit (bit 22 of a @code{float}, bit 51 of a @code{double},
+bit 62 of the x87 80-bit significand).  The @code{NAN} macro is quiet,
+so @code{issignaling(NAN)} is 0.
+
+@item iszero(x)
+True for @code{FP_ZERO} (both @code{+0} and @code{-0}).
+
+@item signbit(x)
+Returns the sign bit: 1 for negative values including @code{-0.0},
+negative NaN and @code{-INFINITY}.
+@end table
+
+@node Mathematics Comparison Macros
+@subsection Mathematics Comparison Macros
+@cindex comparison macros
+@cindex @code{isgreater}
+@cindex @code{isunordered}
+@cindex @code{iseqsig}
+
+@table @code
+@item isgreater(x, y)
+@itemx isgreaterequal(x, y)
+@itemx isless(x, y)
+@itemx islessequal(x, y)
+@itemx islessgreater(x, y)
+Expand to the plain relational operators.  They are quiet for quiet NaN
+operands (no @code{FE_INVALID}); the header notes that signaling NaN
+inputs are not raised-proof, matching the reference oracles.
+@code{islessgreater(x, y)} is @code{((x) < (y)) || ((x) > (y))}.
+
+@item isunordered(x, y)
+Returns 1 if either argument is a NaN, else 0.  The helper is selected
+with @code{_Generic} over @code{(x) + (y)} and implemented as
+@code{x != x || y != y}.
+
+@item iseqsig(x, y)
+Quiet equality for numbers; for a NaN operand it performs a
+@code{volatile} subtraction at run time so the hardware raises
+@code{FE_INVALID}, and returns 0.  The flag is raised only when the
+subtraction actually executes: when both operands are compile-time
+constants the compiler folds the expression and no flag appears.
+@end table
+
+@node Mathematics NaN Constants and Payloads
+@subsection Mathematics NaN Constants and Payloads
+@cindex NaN constants
+@cindex @code{HUGE_VAL}
+@cindex @code{INFINITY}
+@cindex @code{NAN}
+
+@table @code
+@item HUGE_VAL
+@itemx HUGE_VALF
+@itemx HUGE_VALL
+Positive infinity of @code{double}, @code{float} and @code{long double},
+from the compiler builtins @code{__builtin_huge_val},
+@code{__builtin_huge_valf} and @code{__builtin_huge_vall}
+(@file{include/math.h}).
+
+@item INFINITY
+Positive infinity (of @code{float}, widened as needed), from
+@code{__builtin_inff}.
+
+@item NAN
+A quiet NaN, from @code{__builtin_nanf("")}.
+@end table
+
+The @code{nan} functions return a quiet NaN and ignore their tag
+argument; no payload is decoded (@file{libc/src/math/exact/manip.c}):
+
+@table @code
+@item nan(const char *tagp)
+@itemx nanf(const char *tagp)
+@itemx nanl(const char *tagp)
+Return a quiet NaN of @code{double}, @code{float} and @code{long double}
+respectively.  @code{tagp} is ignored.
+@end table
+
+@node Mathematics Canonicalization and Total Order
+@subsection Mathematics Canonicalization and Total Order
+@cindex canonicalization
+@cindex total order
+@cindex @code{canonicalize}
+@cindex @code{totalorder}
+
+@table @code
+@item canonicalize(double *res, const double *x)
+@itemx canonicalizef(float *res, const float *x)
+@itemx canonicalizel(long double *res, const long double *x)
+Copy the canonical encoding of @code{*@var{x}} into @code{*@var{res}} and return 0.
+Because each format has one canonical encoding per value this is an
+identity copy, except that a pseudo-representation is folded onto the
+canonical one: a zero keeps only its sign bit, and an x87 80-bit value
+with a zero exponent field has its significand cleared
+(@file{libc/src/math/exact/canonicalize.c}).
+
+@item totalorder(const double *x, const double *y)
+@itemx totalorderf(const float *x, const float *y)
+@itemx totalorderl(const long double *x, const long double *y)
+Return nonzero if @code{*@var{x}} is less than or equal to @code{*@var{y}} in the
+IEEE 754 total order over all values, including zeros and NaNs.  The
+sign-magnitude encoding is mapped onto a monotone unsigned key, so
+@code{-0} orders before @code{+0} and NaNs order after all numbers, by
+payload (@file{libc/src/math/exact/totalorder.c}).
+
+@item totalordermag(const double *x, const double *y)
+@itemx totalordermagf(const float *x, const float *y)
+@itemx totalordermagl(const long double *x, const long double *y)
+The same order on magnitudes: the absolute bit patterns are compared, so
+the sign is ignored (@code{totalordermagl} compares the exponent field
+first, then the significand).
+@end table
+
+@node Mathematics Sign and Adjacent Value Manipulation
+@subsection Mathematics Sign and Adjacent Value Manipulation
+@cindex manipulation functions
+@cindex @code{copysign}
+@cindex @code{nextafter}
+@cindex @code{nextup}
+
+@table @code
+@item fabs(double x)
+@itemx fabsf(float x)
+@itemx fabsl(long double x)
+Clear the sign bit; the payload of a NaN is preserved and the result of
+@code{fabs(-0.0)} is @code{+0} (@file{libc/src/math/exact/manip.c}).
+
+@item copysign(double x, double y)
+@itemx copysignf(float x, float y)
+@itemx copysignl(long double x, long double y)
+Replace the sign bit of @code{x} with the sign bit of @code{y}; no
+arithmetic is performed, so NaN payloads are preserved.
+
+@item nextafter(double x, double y)
+@itemx nextafterf(float x, float y)
+@itemx nextafterl(long double x, long double y)
+@itemx nexttoward(double x, long double y)
+@itemx nexttowardf(float x, long double y)
+@itemx nexttowardl(long double x, long double y)
+Return the next representable value after @code{x} in the direction of
+@code{y}.  If either argument is a NaN the result is @code{x + y} (a
+NaN); if @code{x == y} the result is @code{y}; if @code{x} is zero the
+result is the smallest subnormal with the sign of @code{y}.  The
+@code{nexttoward} functions take a @code{long double} second argument;
+when @code{(long double)x == y} they return @code{(double)y} (or the
+narrower type), otherwise they step @code{x} toward infinity or
+minus infinity as appropriate
+(@file{libc/src/math/exact/next.c}).
+
+@item nextup(double x)
+@itemx nextupf(float x)
+@itemx nextupl(long double x)
+@itemx nextdown(double x)
+@itemx nextdownf(float x)
+@itemx nextdownl(long double x)
+@code{nextup} steps one representable value toward infinity,
+@code{nextdown} toward minus infinity; they are implemented as
+@code{nextafter(x, infinity)} and @code{nextafter(x, -infinity)}.
+@end table
+
+@node Mathematics Maximum Minimum and Positive Difference
+@subsection Mathematics Maximum Minimum and Positive Difference
+@cindex maximum and minimum functions
+@cindex @code{fmax}
+@cindex @code{fmaximum}
+@cindex @code{fdim}
+
+@table @code
+@item fdim(double x, double y)
+@itemx fdimf(float x, float y)
+@itemx fdiml(long double x, long double y)
+Positive difference: @code{x - y} if @code{x > y}, else @code{+0}.  If
+either argument is a NaN the result is @code{x + y} (a NaN).
+
+@item fmax(double x, double y)
+@itemx fmaxf(float x, float y)
+@itemx fmaxl(long double x, long double y)
+@itemx fmin(double x, double y)
+@itemx fminf(float x, float y)
+@itemx fminl(long double x, long double y)
+NaN-ignoring maximum and minimum: if one argument is a NaN the other is
+returned; if both are NaN the result is a NaN.  When both arguments are
+zeros the result is sign-sensitive, as IEC 60559 recommends:
+@code{fmax} returns @code{+0} and @code{fmin} returns @code{-0} for a
+@code{+0}/@code{-0} pair, whatever the argument order.
+
+@item fmaximum
+@itemx fminimum
+@itemx fmaximum_mag
+@itemx fminimum_mag
+@itemx fmaximum_num
+@itemx fminimum_num
+@itemx fmaximum_mag_num
+@itemx fminimum_mag_num
+The C23 families in @file{libc/src/math/exact/minmax.c}, each with
+@code{f}, @code{l} variants:
+@itemize @bullet
+@item
+@code{fmaximum}/@code{fminimum} propagate NaNs (@code{x + y}) and
+normalize zeros: the result of a @code{+0}/@code{-0} pair is @code{+0}
+for @code{fmaximum} and @code{-0} for @code{fminimum}.
+@item
+@code{fmaximum_mag}/@code{fminimum_mag} compare @code{|x|} and
+@code{|y|}; on equal magnitudes @code{x} is returned.  NaNs propagate.
+@item
+@code{fmaximum_num}/@code{fminimum_num} ignore NaNs like
+@code{fmax}/@code{fmin} (one NaN: the other operand; two NaNs:
+@code{x + y}).
+@item
+@code{fmaximum_mag_num}/@code{fminimum_mag_num} ignore NaNs and compare
+magnitudes.
+@end itemize
+@end table
+
+@node Mathematics Remainder Functions
+@subsection Mathematics Remainder Functions
+@cindex remainder functions
+@cindex @code{fmod}
+@cindex @code{remainder}
+@cindex @code{remquo}
+
+All three families are computed by exact integer reduction of the
+significands in @file{libc/src/math/exact/fmod.c}, so the result is
+always exact.
+
+@table @code
+@item fmod(double x, double y)
+@itemx fmodf(float x, float y)
+@itemx fmodl(long double x, long double y)
+The remainder @code{x - n*y} truncated toward zero.  If @code{x} is
+infinite or @code{y} is zero the result is a NaN (a domain error); the
+implementation returns the NaN without raising an exception flag or
+setting @code{errno}.  If @code{y} is infinite or @code{x} is zero the
+result is @code{x}.
+
+@item remainder(double x, double y)
+@itemx remainderf(float x, float y)
+@itemx remainderl(long double x, long double y)
+The IEEE 754 remainder @code{x - n*y} with @code{n} the integer nearest
+to @code{x/y} (ties to even).
+
+@item remquo(double x, double y, int *quo)
+@itemx remquof(float x, float y, int *quo)
+@itemx remquol(long double x, long double y, int *quo)
+The @code{remainder} value, plus the low 7 bits of the integer quotient
+@code{n} in @code{*@var{quo}}, with the sign of the mathematical quotient
+(negative when the operand signs differ).  On the special cases above
+@code{*@var{quo}} is set to 0.
+@end table
+
+@node Mathematics Rounding to Integer Valued Floating
+@subsection Mathematics Rounding to Integer Valued Floating
+@cindex rounding functions
+@cindex @code{round}
+@cindex @code{rint}
+@cindex @code{nearbyint}
+
+@table @code
+@item trunc(double x)
+@itemx truncf(float x)
+@itemx truncl(long double x)
+Round toward zero; bit-level masking of the significand.
+
+@item floor(double x)
+@itemx floorf(float x)
+@itemx floorl(long double x)
+@itemx ceil(double x)
+@itemx ceilf(float x)
+@itemx ceill(long double x)
+@code{trunc} adjusted by one in the corresponding direction for
+non-integral values.
+
+@item round(double x)
+@itemx roundf(float x)
+@itemx roundl(long double x)
+Round to the nearest integer, halfway cases away from zero.
+
+@item roundeven(double x)
+@itemx roundevenf(float x)
+@itemx roundevenl(long double x)
+Round to the nearest integer, halfway cases to the even neighbor (C23).
+
+@item rint(double x)
+@itemx rintf(float x)
+@itemx rintl(long double x)
+@itemx nearbyint(double x)
+@itemx nearbyintf(float x)
+@itemx nearbyintl(long double x)
+Round to an integer according to the current rounding mode
+(@code{fegetround()}, read from MXCSR); under @code{FE_TONEAREST} the
+result is @code{roundeven(x)}.  @code{rint} raises @code{FE_INEXACT}
+when the result differs from the argument; @code{nearbyint} performs
+the same rounding without ever raising the inexact exception.
+
+@item lrint(double x)
+@itemx lrintf(float x)
+@itemx lrintl(long double x)
+@itemx llrint(double x)
+@itemx llrintf(float x)
+@itemx llrintl(long double x)
+@itemx lround(double x)
+@itemx lroundf(float x)
+@itemx lroundl(long double x)
+@itemx llround(double x)
+@itemx llroundf(float x)
+@itemx llroundl(long double x)
+The @code{rint}/@code{round} result converted to @code{long} or
+@code{long long}.  No range check is performed before the conversion.
+@end table
+
+@node Mathematics Scaling and Exponent Manipulation
+@subsection Mathematics Scaling and Exponent Manipulation
+@cindex scaling functions
+@cindex @code{frexp}
+@cindex @code{ldexp}
+@cindex @code{ilogb}
+@cindex @code{modf}
+
+@table @code
+@item frexp(double x, int *exp)
+@itemx frexpf(float x, int *exp)
+@itemx frexpl(long double x, int *exp)
+Split @code{x} into a significand @code{m} in [0.5, 1) and an exponent
+@code{*@var{exp}} with @code{x = m * 2^*@var{exp}}.  For a zero the result is the
+same zero and @code{*@var{exp}} is 0; for a NaN or infinity the result is the
+argument and @code{*@var{exp}} is 0.  Subnormal arguments are normalized.
+All three floating types share the same special cases
+(@file{libc/src/math/exact/frexp.c}).
+
+@item ldexp(double x, int n)
+@itemx ldexpf(float x, int n)
+@itemx ldexpl(long double x, int n)
+@itemx scalbn(double x, int n)
+@itemx scalbnf(float x, int n)
+@itemx scalbnl(long double x, int n)
+@itemx scalbln(double x, long n)
+@itemx scalblnf(float x, long n)
+@itemx scalblnl(long double x, long n)
+Multiply @code{x} by @code{2^n} computed from @code{frexp}, so the
+result is rounded at most once even when it is subnormal.  The exponent
+is clamped to plus or minus 100000 (binary32/64) or plus or minus
+20000 (x87) before use.
+Overflow returns the signed infinity and raises
+@code{FE_OVERFLOW}|@code{FE_INEXACT}; underflow returns the signed zero
+and raises @code{FE_UNDERFLOW}|@code{FE_INEXACT}
+(@file{libc/src/math/exact/scalbn.c}).
+
+@item modf(double x, double *ip)
+@itemx modff(float x, float *ip)
+@itemx modfl(long double x, long double *ip)
+Split @var{x} into an integer part stored in @code{*@var{ip}} and a
+fractional part returned as the result; both keep the sign of
+@var{x}.  For an integral @var{x} the result is a zero with the sign
+of @var{x}.  A NaN argument propagates to both outputs; for an
+infinity @code{*@var{ip}} is that infinity and the result is a signed
+zero (@file{libc/src/math/exact/manip.c}).
+
+@item logb(double x)
+@itemx logbf(float x)
+@itemx logbl(long double x)
+The exponent of @code{x} as a floating value: @code{ilogb(x)} converted
+to the result type.  @code{logb(0)} raises @code{FE_DIVBYZERO} and
+returns @code{-infinity}; @code{logb(infinity)} returns
+@code{+infinity}; a NaN argument returns that NaN.
+
+@item ilogb(double x)
+@itemx ilogbf(float x)
+@itemx ilogbl(long double x)
+The unbiased exponent as an @code{int}: @code{FP_ILOGB0} (equal to
+@code{INT_MIN}) for a zero, @code{FP_ILOGBNAN} (equal to @code{INT_MAX})
+for a NaN, @code{INT_MAX} for an infinity; subnormal arguments are
+normalized first.
+
+@item llogb(double x)
+@itemx llogbf(float x)
+@itemx llogbl(long double x)
+The same value as @code{ilogb} converted to @code{long}.
+@end table
+
+@node Mathematics Square Root and Fused Multiply Add
+@subsection Mathematics Square Root and Fused Multiply Add
+@cindex fused multiply-add
+@cindex @code{fma}
+@cindex @code{sqrt}
+
+@table @code
+@item fma(double a, double b, double c)
+@itemx fmaf(float a, float b, float c)
+@itemx fmal(long double a, long double b, long double c)
+A true single-rounding fused multiply-add
+(@file{libc/src/math/exact/fma.c}): the product is formed exactly in a
+256-bit fixed-point frame (64x64-bit significand product, the addend
+aligned against it with sticky bits), and one rounding to the target
+precision follows, so no double rounding occurs even when the result is
+subnormal.  NaN arguments propagate as @code{a + b + c};
+@code{infinity * 0} is a NaN; @code{fma(inf, inf, -inf)} is a NaN;
+overflow returns the signed infinity.
+
+@item sqrt(double x)
+@itemx sqrtf(float x)
+@itemx sqrtl(long double x)
+Software square root, correctly rounded: the significand is scaled so
+the root has a full significand, the integer square root is computed bit
+by bit, and the remainder decides the final rounding (a square root is
+never exactly halfway).  @code{sqrt} of a signed zero returns the same
+signed zero;
+@code{sqrt(+infinity)} returns @code{+infinity}; a negative argument
+(including @code{-infinity}) raises @code{FE_INVALID} and returns a NaN.
+@emph{Deviation:} @code{sqrtf(-infinity)} returns a NaN without raising
+@code{FE_INVALID}, while @code{sqrt} and @code{sqrtl} raise it
+(@file{libc/src/math/exact/sqrt.c}).
+@end table
+
+@node Mathematics Rounding to Integer of Given Width
+@subsection Mathematics Rounding to Integer of Given Width
+@cindex fromfp
+@cindex rounding to integer of given width
+
+@table @code
+@item fromfp(double x, int round, unsigned int width)
+@itemx fromfpf(float x, int round, unsigned int width)
+@itemx fromfpl(long double x, int round, unsigned int width)
+@itemx ufromfp(double x, int round, unsigned int width)
+@itemx ufromfpf(float x, int round, unsigned int width)
+@itemx ufromfpl(long double x, int round, unsigned int width)
+@itemx fromfpx(double x, int round, unsigned int width)
+@itemx fromfpxf(float x, int round, unsigned int width)
+@itemx fromfpxl(long double x, int round, unsigned int width)
+@itemx ufromfpx(double x, int round, unsigned int width)
+@itemx ufromfpxf(float x, int round, unsigned int width)
+@itemx ufromfpxl(long double x, int round, unsigned int width)
+Round @code{x} to an integer in the direction @code{round} (one of
+@code{FP_INT_UPWARD}, @code{FP_INT_DOWNWARD},
+@code{FP_INT_TOWARDZERO}, @code{FP_INT_TONEAREST},
+@code{FP_INT_TONEARESTFROMZERO}; the last one resolves ties away from
+zero, @code{FP_INT_TONEAREST} resolves ties to even) and return it as a
+floating value.  The result must be representable in @code{width} bits
+(signed: @code{[-2^(w-1), 2^(w-1)-1]}, unsigned: @code{[0, 2^w-1]});
+otherwise the @code{fromfp} functions return @code{+0} and the
+@code{fromfpx} functions raise @code{FE_INVALID}.  The @code{fromfpx}
+functions also raise @code{FE_INEXACT} when @code{x} was not an integer.
+A @code{width} of 0 or more than 64, a @code{round} outside
+@code{0..4}, and a NaN argument all produce the not-representable
+behavior.  The computation is performed in @code{long double} and
+converted to the result type (@file{libc/src/math/exact/fromfp.c}).
+@end table
+
+@node Mathematics Narrowing Floating Arithmetic
+@subsection Mathematics Narrowing Floating Arithmetic
+@cindex narrowing arithmetic
+
+C23 declares the narrowing operations, in three spellings per operation
+(@code{f}@var{op}@code{(double, double) -> float},
+@code{f}@var{op}@code{l(long double, long double) -> float},
+@code{d}@var{op}@code{l(long double, long double) -> double}); the
+result is rounded once to the narrower return type:
+
+@table @code
+@item fadd
+@itemx faddl
+@itemx daddl
+@item fsub
+@itemx fsubl
+@itemx dsubl
+@item fmul
+@itemx fmull
+@itemx dmull
+@item fdiv
+@itemx fdivl
+@itemx ddivl
+@item ffma
+@itemx ffmal
+@itemx dfmal
+@item fsqrt
+@itemx fsqrtl
+@itemx dsqrtl
+@end table
+
+All eighteen functions are implemented in
+@file{libc/src/math/narrow.c}.  Each operation is computed in a
+@code{long double} core: converting a @code{double} or @code{float}
+argument to @code{long double} is exact, so the @code{f} and @code{fl}
+spellings run the same core with a 24-bit target significand and the
+@code{dl} spellings the same core with a 53-bit target significand.
+Every core builds the exact result in a 256-bit fixed-point frame and
+rounds once, so the result never suffers a double-rounding error.
+
+Error handling follows the common @code{math_errhandling} scheme: an
+invalid operation (for example @code{fadd(inf, -inf)}, @code{fmul(inf,
+0)} or @code{fsqrt(-1)}) returns a quiet NaN with @code{errno} set to
+@code{EDOM}; a pole (@code{fdiv(x, 0)} for finite nonzero @code{x})
+returns a signed infinity with @code{errno} set to @code{ERANGE};
+overflow returns a signed infinity and underflow a zero, both with
+@code{errno} set to @code{ERANGE} and the corresponding exception flag
+raised.  A NaN argument propagates quietly, without touching
+@code{errno}.
+
+@node Mathematics NaN Payload Functions
+@subsection Mathematics NaN Payload Functions
+@cindex NaN payload
+@cindex @code{getpayload}
+@cindex @code{setpayload}
+
+@table @code
+@item getpayload(const double *x)
+@itemx getpayloadf(const float *x)
+@itemx getpayloadl(const long double *x)
+Return the NaN payload of @code{*@var{x}} as a floating value: the
+significand bits below the quiet bit (51 bits for @code{double}, 22 for
+@code{float}, 63 masked bits for x87 80-bit).  If @code{*@var{x}} is not a
+NaN the result is @code{-1} (@file{libc/src/math/exact/payload.c}).
+
+@item setpayload(double *res, double payload)
+@itemx setpayloadf(float *res, float payload)
+@itemx setpayloadl(long double *res, long double payload)
+Store a quiet NaN with the given payload in @code{*@var{res}} and return 0.
+The payload must be a non-negative integer below @code{2^51}
+(@code{double}), @code{2^22} (@code{float}) or @code{2^62}
+(@code{long double}); otherwise @code{*@var{res}} is set to @code{+0} and the
+function returns 1.
+
+@item setpayloadsig(double *res, double payload)
+@itemx setpayloadsigf(float *res, float payload)
+@itemx setpayloadsigl(long double *res, long double payload)
+The same, but the quiet bit is left clear, producing a signaling NaN;
+a payload of 0 is rejected.  @emph{Deviation:} the @code{long double}
+versions of @code{setpayload} and @code{setpayloadsig} write the same
+bit pattern (sign bit set, exponent all ones, significand equal to the
+payload with the quiet bit clear), so both produce a signaling NaN; the
+comment in @file{libc/src/math/exact/payload.c} claims the quiet bit is
+set, which does not match the code.
+@end table

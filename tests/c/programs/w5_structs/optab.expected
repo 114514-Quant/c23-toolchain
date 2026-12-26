@@ -1,0 +1,23 @@
+== op table (8 entries) ==
+  abs  absolute value
+  neg  sign flip
+  sq   x squared
+  cube x cubed
+  dsum sum of decimal digits
+  rev  decimal digit reversal
+  pop  set bits
+  colz one collatz step
+input -13: abs=13 neg=13 sq=169 cube=-2197 dsum=4 rev=31 pop=62 colz=1
+input 0: abs=0 neg=0 sq=0 cube=0 dsum=0 rev=0 pop=0 colz=1
+input 6: abs=6 neg=-6 sq=36 cube=216 dsum=6 rev=6 pop=2 colz=3
+input 27: abs=27 neg=-27 sq=729 cube=19683 dsum=9 rev=72 pop=4 colz=82
+input 255: abs=255 neg=-255 sq=65025 cube=16581375 dsum=12 rev=552 pop=8 colz=766
+input 1000: abs=1000 neg=-1000 sq=1000000 cube=1000000000 dsum=1 rev=1 pop=6 colz=500
+rev-then-dsum: 31->4 0->0 6->6 72->9 552->12 1->1
+== conversions ==
+  3 km = 3000 m (1 hop)
+  2 mi = 126720 in (2 hops)
+  1 day = 1440 min (2 hops)
+  1 t = 1000 kg (1 hop)
+  1 kg -> mg: no route
+  750 m -> km: no route

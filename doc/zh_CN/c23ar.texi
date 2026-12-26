@@ -1,0 +1,179 @@
+@c doc/c23ar.texi -- DOC-C23AR
+@node Invoking c23ar
+@chapter 调用 @command{c23ar}
+
+@cindex c23ar
+@cindex 静态归档
+@cindex 归档，创建与检查
+
+@command{c23ar} 创建并修改静态归档（static archive）：即把可重定位目标文件打包起来供日后链接的 @code{.a} 文件。它遵循 GNU @command{ar} 的接口：第一个实参给出一个@dfn{操作}字母和可选的@dfn{修饰符}字母，其余实参是归档和成员文件。链接时，编译器驱动 @command{c23cc} 直接读取这类归档（@pxref{Link Options}）；@command{c23ar} 本身从不做链接。
+
+@smallexample
+c23ar [-]<operation>[<modifiers>] @var{archive} [@var{member}...]
+@end smallexample
+
+@menu
+* c23ar Operations::                     替换、追加、删除、列出、抽取、索引。
+* c23ar Modifiers::                      @option{c}、@option{v}、@option{u}、@option{D}、@option{U}。
+* c23ar Archive Format::                 成员头、长名、对齐。
+* c23ar Symbol Index::                   索引记录哪些符号。
+* c23ar Diagnostics and Exit Status::    消息与退出码。
+* c23ar Limitations and GNU Compatibility::  缺失的操作、修饰符与选项。
+@end menu
+
+@node c23ar Operations
+@section c23ar 操作
+
+@cindex c23ar 操作
+@cindex 创建归档
+@cindex 替换归档成员
+@cindex 列出归档成员
+@cindex 抽取归档成员
+
+操作是单个字母，可选地以 @option{-} 开头（因此 @option{r} 与 @option{-r} 相同），可选地后跟修饰符字母（@pxref{c23ar Modifiers}）。@var{member} 实参为添加或删除内容的操作给出文件名；@code{t} 忽略它们，@code{x} 用它们选择要抽取的成员。
+
+@table @code
+@item r
+替换或添加成员。每个归档中已存在的同名 @var{member} 文件会@emph{原位}替换同名成员；其余成员文件追加到归档末尾。当 @var{archive} 不存在时会创建它（除非给出 @option{c}，否则先打印 @samp{creating} 提示）。成员必须是带符号表的 ELF64 可重定位目标文件，因为其导出的符号要进入归档的符号索引（@pxref{c23ar Symbol Index}）。与 @option{u} 修饰符一起使用时，只有比归档中同名成员更新的文件才会替换它。
+
+@item q
+追加成员而不检查同名成员：每个给出的 @var{member} 文件都添加到归档末尾，即使已有同名成员也是如此。与 @code{r} 一样，归档不存在时会创建它，且成员必须是 ELF64 可重定位目标文件。
+
+@item d
+删除指定的成员。每个 @var{member} 实参都必须是归档中已有的成员；删除不存在的名字是一个错误（@pxref{c23ar Diagnostics and Exit Status}）。
+
+@item t
+在标准输出上列出每个成员的名字，每行一个，按文件顺序。符号索引与长名表不会被列出。
+
+@item x
+抽取成员：把其内容写入当前目录下以成员命名的文件，覆盖已存在的文件。给出 @var{member} 实参时只抽取指定的成员；不给则抽取全部成员。无论存储的名字带有何种目录成分，成员总是以基名写入当前目录。
+
+@item s
+重建符号索引：@code{s} 根据当前成员重新构建 GNU 风格的索引并重写归档，如同单独运行一次 @command{ranlib}。@code{s} 也可以作为 @code{r} 或 @code{q} 的修饰符给出，在同一遍中重建索引。
+@end table
+
+@node c23ar Modifiers
+@section c23ar 修饰符
+
+@cindex c23ar 修饰符
+@cindex 确定性归档
+@cindex 详细模式
+
+修饰符字母跟在操作字母之后，位于同一个实参中。
+
+@table @option
+@item c
+安静地创建 @var{archive}。不带 @option{c} 时，创建一个不存在的归档会先在标准错误上打印 @samp{c23ar: creating @var{archive}}；带 @option{c} 则抑制该提示。
+
+@item v
+详细输出：在标准输出上报告每个成员操作，每个成员一行，形如 @samp{@var{a} - @var{name}}，其中 @var{a} 为 @samp{r} 表示被替换的成员，@samp{a} 表示被追加的成员，@samp{d} 表示被删除的成员，@samp{x} 表示被抽取的成员。
+
+@item u
+与 @code{r} 一起使用：仅当给出的文件比归档中已有的成员新时才替换该成员；较旧的文件使归档成员保持不变。
+
+@item D
+以确定性形式写出归档：每个成员的时间戳字段写为 @samp{0}。不带 @option{D} 时，每个成员保留其被添加时文件的修改时间。对相同输入运行两次 @command{c23ar rD} 会产生字节相同的归档。
+@end table
+
+@node c23ar Archive Format
+@section c23ar 归档格式
+
+@cindex 归档格式
+@cindex 成员头
+@cindex 长成员名
+@cindex 确定性归档
+
+归档以魔数 @samp{!<arch>\n} 开头，其后每个被存储的文件对应一个成员（@file{C23/Link/Ar.lean}）。每个成员都有一个 60 字节的 ASCII 头：
+
+@multitable @columnfractions .18 .14 .68
+@headitem 字段 @tab 宽度 @tab 内容
+@item @code{name} @tab 16 @tab 成员名，右侧以空格填充。
+@item @code{mtime} @tab 12 @tab 成员文件自纪元起的修改时间（秒），使用 @option{D} 时为 @samp{0}。
+@item @code{uid} @tab 6 @tab 恒为 @samp{0}。
+@item @code{gid} @tab 6 @tab 恒为 @samp{0}。
+@item @code{mode} @tab 8 @tab 恒为 @samp{0}。
+@item @code{size} @tab 10 @tab 成员大小（字节），十进制，右侧以空格填充。
+@item @code{fmag} @tab 2 @tab 两个字符 @samp{`\n}。
+@end multitable
+
+每个字段都是 ASCII，右侧以空格填充。属主与模式字段总是写为 @samp{0}。时间戳字段携带成员文件的修改时间，除非给出 @option{D}，因此归档只有在这种情况下才是确定性的，如同 GNU @command{ar} 的确定性模式（@option{D}）。当大小为奇数时，成员数据以单个 @samp{\n} 字节填充到偶数长度，因此每个成员都占据偶数字节（@file{C23/Proofs/W5/Ar.lean}）。
+
+成员名按基名存储：添加成员文件时，任何目录成分都会被剥离，因此 @samp{sub/t1.o} 以 @samp{t1.o} 归档。不超过 15 个字符的名字按 GNU 风格存储为 16 字节字段中的 @samp{name/}。更长的名字存储在一个名为 @samp{//} 的特殊成员（长名表）中，其内容是形如 @samp{name/\n} 的条目；名字字段为 @samp{/@var{n}} 的成员使用该表中字节偏移 @var{n} 处的名字。第三个特殊成员 @samp{/} 是符号索引（@pxref{c23ar Symbol Index}）；它最先写出，先于 @samp{//} 和普通成员。归档没有符号时省略符号索引，没有成员名超过 15 个字符时省略长名表。读取方必须跳过这两个特殊成员；@command{c23ar} 从不列出或抽取它们。
+
+读取方忽略时间戳、属主与模式字段（那里接受任何十进制值），并接受不带尾部 @samp{/} 的成员名。它拒绝以下文件：前八个字节不是魔数的文件、越过文件末尾的成员头或成员数据、不是十进制的名字字段，以及超出长名表范围的长名偏移，诊断信息见 @ref{c23ar Diagnostics and Exit Status}。
+
+该格式就是 GNU/System V 归档格式，因此 @command{c23ar} 写出的归档能被 GNU @command{ar} 和 @command{nm} 读取，@command{c23ar} 也能读取 GNU @command{ar} 写出的归档，包括其中的符号索引和长名表成员。
+
+@node c23ar Symbol Index
+@section c23ar 符号索引
+
+@cindex 符号索引
+@cindex 导出符号
+@cindex 全局符号，归档索引中
+
+每个操作在写归档时都会根据成员的 ELF64 符号表构建 GNU 风格的符号索引（@file{C23/Link/Ar/ElfSymbols.lean}）。一个符号被索引的条件是：它处于@emph{已定义}状态——其 @code{st_shndx} 不是 @code{SHN_UNDEF}——且其绑定是 @code{STB_GLOBAL} 或 @code{STB_WEAK}。名字取自成员的字符串表，按符号表顺序；成员按归档顺序处理。若两个成员定义了同一个符号，索引会为每个定义成员各记录一条。没有这类符号的成员不贡献条目，完全没有符号的归档没有 @samp{/} 成员。
+
+符号索引是面向 GNU 工具的兼容性特性：@command{c23cc} 内部的链接器不查询它，而是读取每个成员并按已定义符号挑选，采用经典的从左到右归档语义（@file{C23/Link/Resolve.lean}）。
+
+@node c23ar Diagnostics and Exit Status
+@section c23ar 诊断与退出状态
+
+@cindex c23ar 的退出状态
+@cindex c23ar 的诊断
+@cindex c23ar 的用法消息
+
+@command{c23ar} 在请求的操作成功时以状态 0 退出，否则以 1 退出（@file{ArMain.lean}）。有两个立即选项会在检查任何操作之前打印信息并以状态 0 退出：@option{--help} 在标准输出上打印包含操作与修饰符及缺陷报告地址的用法摘要，@option{--version} 打印版本行 @samp{c23ar (lean-c23) @var{version}} 及其担保免责声明，格式与 @command{c23cc --version} 相同（@pxref{Overall Options}）。
+
+诊断写入标准错误，每行一条，形如以下之一：
+
+@table @samp
+@item usage: c23ar [-]<operation>[<modifiers>] <archive> [<member> ...]
+当 @command{c23ar} 以少于两个实参被调用时打印，其后是第二行缺陷报告地址 @samp{Report bugs to: @var{address}}。
+
+@item c23ar: unknown operation @var{op}
+第一个实参的首字符不是操作字母（@code{r}、@code{q}、@code{d}、@code{t}、@code{x} 或 @code{s}）。
+
+@item c23ar: illegal option -- @var{c}
+操作之后的修饰符字母不是 @option{c}、@option{s}、@option{u}、@option{v} 或 @option{D} 之一。
+
+@item c23ar: U modifier not supported (c23ar archives are always deterministic)
+给出了 @option{U} 修饰符；@command{c23ar} 没有这种模式。
+
+@item c23ar: @var{file}: No such file or directory
+（@code{d}、@code{t}、@code{x} 或 @code{s} 的）归档，或（@code{r} 或 @code{q} 的）某个成员文件无法打开。
+
+@item c23ar: @var{member}: @var{diag}
+（@code{r}、@code{q}）某个成员文件不是可用的 ELF64 可重定位目标文件。诊断 @var{diag} 为 @samp{not an ELF object}、@samp{not a 64-bit ELF}、@samp{not a relocatable object}、@samp{no symbol table}、@samp{corrupt section headers}、@samp{corrupt symbol string-table link} 或 @samp{corrupt symbol table} 之一，每条都以成员名开头。
+
+@item c23ar: @var{name} not in archive
+（@code{d}、@code{x}）指定的成员不在归档中。
+
+@item c23ar: @var{diag}
+归档无法读取。诊断为 @samp{archive: bad magic}、@samp{archive: truncated member header}、@samp{archive: bad member magic}、@samp{archive: bad member size}、@samp{archive: truncated member data}、@samp{archive: bad long-name offset} 或 @samp{archive: long-name offset out of range} 之一。
+@end table
+
+@var{diag} 是编译器标准形式 @samp{@var{file}:@var{line}:@var{column}: error: @var{message}} 的诊断；由于 @command{c23ar} 的错误不携带源位置，位置显示为 @samp{:0:0:}。例如：
+
+@smallexample
+c23ar: bad.o: :0:0: error: bad.o: not an ELF object
+c23ar: :0:0: error: archive: bad magic
+@end smallexample
+
+@node c23ar Limitations and GNU Compatibility
+@section c23ar 的限制与 GNU 兼容性
+
+@cindex c23ar 的限制
+@cindex GNU ar，与……的差异
+
+与 GNU @command{ar} 相比，@command{c23ar} 实现了上文描述的操作与修饰符（@pxref{c23ar Operations}、@pxref{c23ar Modifiers}），并省略其余部分：
+
+@itemize @bullet
+@item
+除 @code{r}、@code{q}、@code{d}、@code{t}、@code{x} 与 @code{s} 之外没有其他操作：没有移动（@option{m}）和打印（@option{p}）。
+@item
+没有定位修饰符（@option{a}、@option{b}、@option{i}），没有 @option{o}（抽取时保留时间戳），没有 @option{T}（瘦归档），没有 @option{l}，也没有 @option{z}。
+@item
+@option{U} 会被诊断拒绝：只有给出 @option{D} 时归档才是确定性的，而 @command{c23ar} 没有可强制的非确定性模式。
+@item
+从不从标准输入读取归档内容，成员实参总是文件名，绝不是 @option{-L}@var{dir} 搜索路径。
+@end itemize

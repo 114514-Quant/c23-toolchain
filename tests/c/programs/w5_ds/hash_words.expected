@@ -1,0 +1,17 @@
+words=49 entries=29 buckets=32 maxchain=3 rehashes=2
+1. the x10
+2. and x3
+3. dog x3
+4. fox x3
+5. every x2
+6. lazy x2
+7. map x2
+8. quick x2
+9. word x2
+10. a x1
+after entries=25 buckets=32
+1. the x10
+2. dog x3
+3. fox x3
+4. every x2
+5. lazy x2

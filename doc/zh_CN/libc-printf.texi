@@ -1,0 +1,395 @@
+@c doc/zh_CN/libc-printf.texi -- ZH-LIBC1（译自 doc/libc-printf.texi）
+@node Formatted Output
+@section Formatted Output
+@cindex formatted output
+@cindex printf family
+@cindex formatted output functions
+
+头文件 @code{<stdio.h>}（@file{include/stdio.h}）声明了 C23 的八个格式化
+输出函数：@code{fprintf}、@code{printf}、@code{snprintf}、@code{sprintf}、
+@code{vfprintf}、@code{vprintf}、@code{vsnprintf} 与 @code{vsprintf}。八个
+函数全部实现：流前端位于 @file{libc/src/printf/stream.c}，缓冲区前端位于
+@file{libc/src/printf/buf.c}。它们共享同一个转换引擎 @code{__c23_vformat}，
+声明于 @file{libc/src/internal/stdio_impl.h}，实现于
+@file{libc/src/printf/core.c}；@code{<wchar.h>} 的宽字符函数也运行在同一个
+引擎上（@pxref{Wide Character and Unicode Utilities}）。
+
+只有 @samp{C} 区域设置存在（@pxref{Library Organization}）；特别地，
+@code{%s} 与 @code{%c} 是字节转换，而 @code{%ls} 与 @code{%lc} 把 UTF-32
+转换为 UTF-8。流输出经由 stdio 模块的缓冲写入口，因此所有缓冲与刷新都归
+stdio 所有（@pxref{Streams and Files}）。
+
+@menu
+* printf Family Functions::                   八个函数及其返回值。
+* printf Conversion Specifications::          转换说明的语法。
+* printf Flag Characters::                    @code{-}、@code{+}、空格、@code{#} 与 @code{0} 标志。
+* printf Field Width and Precision::          最小字段宽度与精度。
+* printf Length Modifiers::                   @code{hh} 到 @code{L}，以及 C23 的 @code{wN} 形式。
+* printf Integer Conversions::                @code{d i u o x X b B}。
+* printf Character and String Conversions::   @code{c s lc ls}。
+* printf Pointer and Count Conversions::      @code{p n}。
+* printf Decimal Floating Conversions::       @code{f F e E g G}。
+* printf Hexadecimal Floating Conversions::   @code{a A}。
+* printf Decimal Floating Type Conversions::  十进制类型的 @code{H D DD} 修饰符。
+@end menu
+
+@node printf Family Functions
+@subsection printf Family Functions
+@cindex fprintf
+@cindex printf
+@cindex snprintf
+@cindex sprintf
+@cindex vfprintf
+@cindex vprintf
+@cindex vsnprintf
+@cindex vsprintf
+
+八个函数都声明于 @code{<stdio.h>}（@file{include/stdio.h}），定义于
+@file{libc/src/printf/stream.c}（流输出）与 @file{libc/src/printf/buf.c}
+（缓冲区输出）：
+
+@table @code
+@item int fprintf(FILE *restrict stream, const char *restrict format, ...)
+把输出写到 @var{stream}。
+
+@item int printf(const char *restrict format, ...)
+等价于 @code{fprintf(stdout, @var{format}, ...)}。
+
+@item int vfprintf(FILE *restrict stream, const char *restrict format, va_list arg)
+@itemx int vprintf(const char *restrict format, va_list arg)
+@code{fprintf} 与 @code{printf} 的 @code{va_list} 形式；可变参数取自
+@var{arg}。
+
+@item int sprintf(char *restrict s, const char *restrict format, ...)
+把输出写入缓冲区 @var{s} 并以 NUL 结尾。调用者必须提供足够大的缓冲区；
+实现不设上限（@code{vsprintf} 以大小为 @code{SIZE_MAX} 的
+@code{vsnprintf} 实现，@file{libc/src/printf/buf.c}）。
+
+@item int snprintf(char *restrict s, size_t n, const char *restrict format, ...)
+@itemx int vsnprintf(char *restrict s, size_t n, const char *restrict format, va_list arg)
+类似 @code{sprintf}，但至多写入 @var{n}-1 字节，且当 @var{n} 大于零时总
+是以 NUL 结尾。当 @var{n} 为零时什么都不写，连 NUL 也不写，@var{s} 可以
+是空指针。
+@end table
+
+这些函数返回传输的字符数，不计缓冲区函数的终止 NUL，出错时返回负值。对
+@code{snprintf} 与 @code{vsnprintf}，返回值是输出在不截断时本应具有的长
+度，这是 C23 行为；@file{tests/c/libc/printf/t0401_snprintf_ret.c} 与
+@file{tests/c/libc/w5_printf/t5701_sn_trunc.c} 对此做了验证。当传输字符
+数超过 @code{INT_MAX} 时函数返回 @code{-1}；与 glibc 不同，此时不把
+@code{errno} 置为 @code{EOVERFLOW}（@file{libc/src/printf/core.c} 直接返
+回 @code{-1} 而不触碰 @code{errno}）。
+
+写出错时流函数返回 @code{-1}；流的错误标志由 stdio 层设置，可用
+@code{ferror} 测试（@file{libc/src/printf/stream.c} 是前端，写路径是
+@file{libc/src/stdio/stdio.c} 中的 @code{__c23_fwrite_bytes}）。格式化核
+心本身从不修改 @code{errno}；@code{fprintf} 失败后，@code{errno} 反映的
+是 stdio 系统调用包装记录的底层写失败（@file{libc/src/errno/errno.c}）。
+
+该头文件还定义了 C23 宏 @code{_PRINTF_NAN_LEN_MAX} 为 @code{32}
+（@file{include/stdio.h}），即浮点转换能为 NaN 产生的字符串长度上界。
+
+@node printf Conversion Specifications
+@subsection printf Conversion Specifications
+@cindex conversion specification
+@cindex format string
+
+格式串被逐字符复制到输出中。每个 @code{%} 引入一个转换说明，它消费零个
+或多个参数并把转换结果写到其位置上。转换说明的形式为
+
+@smallexample
+%@var{flags}@var{width}.@var{precision}@var{length}@var{conversion}
+@end smallexample
+
+@noindent
+其中 @var{flags}、@var{width}、@var{precision} 与 @var{length} 都是可选
+的。@var{flags} 是 @ref{printf Flag Characters} 所述标志字符的序列，顺序
+任意且允许重复。@var{width} 是字段宽度（@ref{printf Field Width and
+Precision}），@var{precision} 是以点引入的精度，@var{length} 是长度修饰
+符（@ref{printf Length Modifiers}）。@var{conversion} 是 @code{%d}、
+@code{%i}、@code{%u}、@code{%o}、@code{%x}、@code{%X}、@code{%c}、
+@code{%s}、@code{%p}、@code{%n}、@code{%a}、@code{%A}、@code{%e}、
+@code{%E}、@code{%f}、@code{%F}、@code{%g}、@code{%G} 与 @code{%%} 之一。
+
+不属于上述形式的转换说明——例如 @code{%y}——不消费参数，原样输出
+@code{%} 加转换字符；其前的标志、宽度、精度与长度修饰符全部丢弃，因此
+@code{%5.3y} 输出 @code{%y}，@code{%-10q} 输出 @code{%q}。扫描随后从转
+换字符之后继续，说明的其余部分按普通文本复制：@code{%w8hh?} 输出
+@code{%hh?}（@code{w8} 长度修饰符被丢弃，@code{h} 被当作转换字符，
+@code{h?} 按普通文本复制）。格式串末尾孤立的 @code{%} 被丢弃。这些行为
+是实现定义的；标准 C 将此类格式串留作未定义。
+
+@node printf Flag Characters
+@subsection printf Flag Characters
+@cindex flags, printf
+@cindex zero padding
+@cindex left justification
+
+字符 @code{-}、@code{+}、空格、@code{#} 与 @code{0} 可以任意顺序出现并
+可重复；重复没有效果。各标志含义如下：
+
+@table @asis
+@item @code{-}
+转换在给定字段宽度内左对齐。默认是右对齐。对 @code{%n} 该标志无效。
+
+@item @code{+}
+对有符号转换（@code{d}、@code{i} 与浮点转换），数值非负时在结果前加
+@code{+}。无符号转换忽略它。
+
+@item @code{space}
+对有符号转换，数值非负时在结果前加一个空格。若同时给出 @code{+} 与空
+格，@code{+} 获胜。负值总是带前导 @code{-}。
+
+@item @code{#}
+对 @code{o}，增大精度使结果以零开头。对 @code{x} 与 @code{X}，非零结果
+加前缀 @code{0x} 或 @code{0X}。对 @code{b} 与 @code{B}，非零结果加前缀
+@code{0b} 或 @code{0B}。对浮点转换，强制小数点（@code{f}、@code{e}）或
+保留尾随零（@code{g}）；对 @code{a} 它保留小数点，但尾随的零半字节仍会
+被剥离。对 @code{x}、@code{X}、@code{b} 与 @code{B} 的零值不写前缀。
+
+@item @code{0}
+用零而不是空格填充，填充在符号或前缀之后。给出 @code{-} 时忽略它；对整
+数转换，给出精度时也忽略。对浮点转换，即使给出精度它也生效；对
+@code{a}，@code{0x} 前缀写在填充之前。
+@end table
+
+@node printf Field Width and Precision
+@subsection printf Field Width and Precision
+@cindex field width
+@cindex precision
+
+@dfn{字段宽度}是非零十进制整数或 @code{*}。转换用空格（给出 @code{0}
+标志时用零）填充到至少那么多字符。宽度为 @code{*} 时取一个 @code{int}
+参数；负值表示左对齐，宽度取其绝对值。
+
+@dfn{精度}是一个点后跟可选的十进制整数，或一个点后跟 @code{*}。裸点表
+示精度为零。@code{*} 取一个 @code{int} 参数；负值按省略精度处理。精度的
+含义取决于转换：
+
+@table @asis
+@item @code{d i u o x X b B}
+最小位数；数值用前导零填充。零值配零精度不产生任何字符（用 @code{+} 或
+空格请求的符号仍会写出）。
+
+@item @code{s}
+写入的最大字节数；字符串被截断且不带 NUL。
+
+@item @code{a A e E f F g G}
+对 @code{f} 与 @code{e} 是小数点后的位数；对 @code{g} 是有效数字位数；
+对 @code{a} 是小数部分的半字节数。@code{f}、@code{e} 与 @code{g} 的默认
+精度为 6；@code{a} 的默认是完整精确表示。
+@end table
+
+@node printf Length Modifiers
+@subsection printf Length Modifiers
+@cindex length modifiers
+
+长度修饰符选择参数类型。修饰符 @code{hh}、@code{h}、@code{l}、@code{ll}、
+@code{j}、@code{z}、@code{t} 与 @code{L} 是标准 C；@code{w8}、@code{w16}、
+@code{w32}、@code{w64}、@code{wf8}、@code{wf16}、@code{wf32} 与
+@code{wf64} 是 C23 新增。实现按如下方式读取参数
+（@file{libc/src/printf/core.c}）：
+
+@multitable @columnfractions .18 .82
+@item @code{(none)} @tab @code{d i c n} 为 @code{int}；@code{u o x X b B}
+为 @code{unsigned int}；@code{a A e E f F g G} 为 @code{double}；
+@code{s} 为 @code{char *}；@code{p} 为 @code{void *}。
+@item @code{hh} @tab @code{signed char} / @code{unsigned char}，在参数列
+表中经 @code{int} 提升。
+@item @code{h} @tab @code{short} / @code{unsigned short}，经 @code{int}
+提升。
+@item @code{l} @tab @code{long} / @code{unsigned long}；@code{lc} 为
+@code{wint_t}；@code{ls} 为 @code{wchar_t *}。
+@item @code{ll} @tab @code{long long} / @code{unsigned long long}。
+@item @code{j} @tab @code{intmax_t} / @code{uintmax_t}。
+@item @code{z} @tab @code{size_t} / @code{size_t}。
+@item @code{t} @tab @code{ptrdiff_t} / @code{ptrdiff_t}。
+@item @code{w8} @tab @code{int8_t} / @code{uint8_t}，经 @code{int} /
+@code{unsigned int} 提升。
+@item @code{w16} @tab @code{int16_t} / @code{uint16_t}，经 @code{int} /
+@code{unsigned int} 提升。
+@item @code{w32} @tab @code{int32_t} / @code{uint32_t}，经 @code{int} /
+@code{unsigned int} 提升。
+@item @code{w64} @tab @code{int64_t} / @code{uint64_t}。
+@item @code{wf8} @tab @code{int_fast8_t} / @code{uint_fast8_t}；在本目标
+上它们是 @code{signed char} / @code{unsigned char} 并提升为 @code{int} /
+@code{unsigned int}。
+@item @code{wf16} @tab @code{int_fast16_t} / @code{uint_fast16_t}；在本
+目标上它们宽 64 位，按 @code{long} / @code{unsigned long} 读取。
+@item @code{wf32} @tab @code{int_fast32_t} / @code{uint_fast32_t}；在本
+目标上按 @code{long} / @code{unsigned long} 读取。
+@item @code{wf64} @tab @code{int_fast64_t} / @code{uint_fast64_t}。
+@item @code{L} @tab @code{a A e E f F g G} 为 @code{long double}。
+@item @code{H} @tab @code{a A e E f F g G} 为 @code{_Decimal32}。
+@item @code{D} @tab @code{a A e E f F g G} 为 @code{_Decimal64}。
+@item @code{DD} @tab @code{a A e E f F g G} 为 @code{_Decimal128}。
+@end multitable
+
+@code{wN} 修饰符取恰好 @var{N} 位的参数（@code{int@var{N}_t} /
+@code{uint@var{N}_t}）；@code{wfN} 修饰符取对应的@dfn{最快}类型。当类型
+宽 64 位时实现把 @code{wf16} 与 @code{wf32} 按 @code{long} 读取，否则按
+@code{int} 读取，因此行为遵循目标的头文件 @code{<stdint.h>}
+（@file{include/stdint.h}）。
+
+@node printf Integer Conversions
+@subsection printf Integer Conversions
+@cindex integer conversions, printf
+@cindex binary output, printf
+
+@table @code
+@item %d, %i
+有符号参数按十进制写出。精度给出最小位数；零值配零精度不产生任何字符。
+带 @code{0} 标志且无精度时，数值在符号之后用零填充。
+
+@item %u
+无符号参数按十进制写出。
+
+@item %o
+无符号参数按八进制写出。带 @code{#} 时结果总以零开头；对精度小于一的零
+值，精度被提升为一。
+
+@item %x, %X
+无符号参数按十六进制写出，@code{%x} 小写、@code{%X} 大写。带 @code{#}
+时非零值加前缀 @code{0x} 或 @code{0X}。
+
+@item %b, %B
+无符号参数按二进制写出，即 C23 的基 2 转换。数字是 @code{0} 与
+@code{1}；带 @code{#} 时非零值加前缀 @code{0b} 或 @code{0B}。所有整数长
+度修饰符都适用，包括 C23 的 @code{w8} 到 @code{w64}
+（@file{tests/c/libc/printf/t0301_bB.c}、
+@file{tests/c/libc/w5_printf/t5401_bB.c}）。
+@end table
+
+@node printf Character and String Conversions
+@subsection printf Character and String Conversions
+@cindex string conversions, printf
+@cindex UTF-8 output, printf
+
+@table @code
+@item %c
+@code{int} 参数被转换为 @code{unsigned char} 并写为一个字节。
+
+@item %lc
+@code{wint_t} 参数从 UTF-32 转换为 UTF-8 并写为一到四个字节；0x110000
+及以上的值没有 UTF-8 编码，写为单个 @code{?}。@code{[0xD800, 0xDFFF]}
+中的 UTF-16 代理项值同样没有 UTF-8 编码；它被宽松地编码为其三字节序列
+（例如 @code{0xD800} 产生字节 @code{ED A0 80}）。
+
+@item %s
+以 NUL 结尾的字符串中的字节被写出，直到（但不包括）其 NUL。空指针写为
+@code{(null)}。精度限制字节数。
+
+@item %ls
+宽字符串（@code{wchar_t *}，UTF-32）被转换为 UTF-8 并写出；空指针写为
+@code{(null)}。精度限制输出字节数；在累计字节数放得下的范围内输出完整字
+符。
+@end table
+
+@node printf Pointer and Count Conversions
+@subsection printf Pointer and Count Conversions
+@cindex pointer conversion, printf
+
+@table @code
+@item %p
+空指针写为 @code{(nil)}；其他指针写为 @code{0x} 后跟地址的小写十六进制
+值，无前导零。只有字段宽度与 @code{-} 标志被遵守；精度与 @code{0} 标志
+被忽略。
+
+@item %n
+到目前为止已写出的字符数被存入参数，参数必须是指针。长度修饰符选择所指
+类型：默认 @code{int}，@code{hh} 为 @code{signed char}，@code{h} 为
+@code{short}，@code{l} 为 @code{long}，@code{ll} 为 @code{long long}，
+@code{j} 为 @code{intmax_t}，@code{z} 为 @code{size_t}，@code{t} 为
+@code{ptrdiff_t}。
+@end table
+
+@node printf Decimal Floating Conversions
+@subsection printf Decimal Floating Conversions
+@cindex floating-point output, printf
+@cindex exact decimal output
+
+转换 @code{%f}、@code{%F}、@code{%e}、@code{%E}、@code{%g} 与 @code{%G}
+取 @code{double} 参数，带 @code{L} 修饰符时取 @code{long double} 参数。
+十进制展开是精确的：二进制值被分解为有效数乘以 2 的幂，再用任意精度算术
+展开为完整的十进制数字串（@file{libc/src/printf/core.c}），然后在请求
+的数位上四舍六入五成双。结果与 glibc 对每个输入都一致，包括次正规数、接
+近 @code{1e300} 的值与 @code{long double}；
+@file{tests/c/libc/printf/} 与 @file{tests/c/libc/w5_printf/} 中的期望输
+出已对照 glibc 验证。
+
+@itemize @bullet
+@item
+@code{%f} 与 @code{%F} 以定点记法写出数值，小数点后位数为给定值（默认
+6）。大值完整写出：@code{1e300} 的 @code{%f} 产生完整的 308 位展开，
+@code{%.60f} 产生 60 位精确小数。精度超过 16000 时被钳位到 16000。
+
+@item
+@code{%e} 与 @code{%E} 在小数点前写一位数字，其后为给定数量的数字（默认
+6），并写形如 @code{e+XX} 的指数，至少两位；指数需要三位时用三位
+（@code{e+300}）。
+
+@item
+@code{%g} 与 @code{%G} 使用给定数量的有效数字（默认 6；精度 0 按 1 处
+理）。当十进制指数小于 @minus{}4 或不小于精度时使用科学记法，小数点后为
+@code{precision}-1 位；否则使用定点记法，小数点后为
+@code{precision}-1-@code{exponent} 位。尾随零被剥离，除非给出 @code{#}，
+后者同时强制小数点。
+@end itemize
+
+无穷大与 NaN 由小写转换写为 @code{inf} 与 @code{nan}，由大写转换写为
+@code{INF} 与 @code{NAN}；负值写出符号，给出相应标志时非负值写出
+@code{+} 或空格。对这些值精度被忽略。负零保留符号（@code{-0.000000}、
+@code{-0x0p+0}）。
+
+@node printf Hexadecimal Floating Conversions
+@subsection printf Hexadecimal Floating Conversions
+@cindex hexadecimal floating output
+
+转换 @code{%a} 与 @code{%A} 以 @code{0x1.8p+3} 的形式写出数值的精确十六
+进制表示。对 @code{double}，首位数字对正规值是 1，对次正规值是 0（例如
+最小正次正规数为 @code{0x0.0000000000001p-1022}）；小数部分至多 13 个
+半字节，尾随的零半字节被剥离，除非给出精度。对 @code{long double}
+（x87 80 位），首位数字携带 64 位有效数的最高半字节，小数部分至多 15 个
+半字节，指数为 @code{p+}@var{e}，@var{e} 由带偏指数字段导出（@code{1.5L}
+为 @code{0xcp-3}，@code{0.1L} 为 @code{0xc.ccccccccccccccdp-7}）。
+
+精度给出小数部分的半字节数，四舍六入五成双；它被钳位到 24。零精度省略
+小数点，除非给出 @code{#}。指数写出时不做零填充（@code{p-4}、
+@code{p+16}、@code{p+996}）。零写为 @code{0x0p+0}，负零带符号。
+
+@node printf Decimal Floating Type Conversions
+@subsection printf Decimal Floating Type Conversions
+@cindex decimal floating-point output, printf
+@cindex @code{_Decimal64} output
+
+长度修饰符 @code{H}、@code{D} 与 @code{DD} 选择十进制浮点类型：
+@code{H} 消费 @code{_Decimal32} 参数，@code{D} 消费 @code{_Decimal64} 参
+数，@code{DD} 消费 @code{_Decimal128} 参数
+（@pxref{Decimal Floating Library}）。十进制参数不做默认参数提升，因此修
+饰符必须与参数类型精确匹配；@option{-Wformat} 在编译期诊断不匹配
+（@pxref{Format Diagnostics}）。
+
+转换遵循 IEEE 754 的十进制到科学记数串规则，并在转换允许之处保留数值的
+quantum：
+
+@itemize @bullet
+@item
+@code{%f} 与 @code{%F} 无精度时按其自身 quantum 渲染数值：
+@code{printf("%Df", 1.50DD)} 打印 @samp{1.50}，@code{printf("%Df",
+0.00DD)} 打印 @samp{0.00}。有精度时按当前十进制舍入模式舍入到小数点后指
+定位数（@pxref{Decimal Rounding Mode}）。
+@item
+@code{%e} 与 @code{%E} 无精度时打印 quantum 的全部有效数字；有精度时舍
+入到小数点后指定位数。
+@item
+@code{%g} 与 @code{%G} 无精度时使用默认精度 6，并在指数小于 @minus{}4
+或不小于精度时切换到科学记法，除非给出 @code{#} 否则剥离尾随零
+（@code{printf("%Dg", 1234567.5DD)} 打印 @samp{1.23457e+06}，
+@code{printf("%Dg", 0.000123DD)} 打印 @samp{0.000123}）。
+@item
+@code{%a} 与 @code{%A} 按 IEEE 754 为十进制到科学记数串转换规定的科学记
+数形式渲染数值。
+@end itemize
+
+无穷大与 NaN 写为 @samp{inf} 与 @samp{nan}（大写转换用大写），与二进制
+转换相同。

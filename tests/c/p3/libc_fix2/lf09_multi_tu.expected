@@ -1,0 +1,6 @@
+ctor-aux
+main
+atexit-main
+atexit-aux-ctor
+dtor-aux
+dtor-main

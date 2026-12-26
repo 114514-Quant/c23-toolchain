@@ -1,0 +1,16 @@
+sorted: 1/hal/66 3/di/60 7/eve/81 7/bo/72 12/gus/90 12/ada/88 15/fay/77 19/cyd/95
+len=8
+dedupe removed 2
+deduped: 1/hal/66 3/di/60 7/eve/81 12/gus/90 15/fay/77 19/cyd/95
+find 15: fay
+find 99: none
+merged: 1/hal/66 2/new/50 3/di/60 7/eve/81 12/gus/90 15/fay/77 15/new/51 19/cyd/95 40/new/52
+merged len=9
+reversed: 40/new/52 19/cyd/95 15/new/51 15/fay/77 12/gus/90 7/eve/81 3/di/60 2/new/50 1/hal/66
+deque n=9
+pop 40
+pop 19
+pop 15
+pop 15
+pop 12
+deque n=4 head=7 tail=1

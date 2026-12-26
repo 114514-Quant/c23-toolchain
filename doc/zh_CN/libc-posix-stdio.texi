@@ -1,0 +1,361 @@
+@c doc/libc-posix-stdio.texi -- POSIX Extensions.
+@node POSIX Extensions
+@chapter POSIX 扩展
+@cindex POSIX
+@cindex extensions, POSIX
+@cindex @code{strings.h}
+@cindex @code{posix_stdio.h}
+@cindex @code{posix_stdlib.h}
+@cindex @code{posix_string.h}
+
+本章记录 C 库的 POSIX 扩展：BSD 字符串接口（@code{<strings.h>}）、POSIX
+stdio 新增（@code{fdopen}、@code{fileno}、@code{popen}、@code{pclose}、内存流、
+带分隔符的行读取、宽偏移定位函数对以及不加锁快速路径），以及 POSIX stdlib 与
+string 新增（环境修改、临时文件、规范路径解析、对齐与按大小分配、BSD 随机数
+接口）。
+
+这些声明位于四个头文件中：@file{include/bits/posix_stdio.h}、
+@file{include/bits/posix_stdlib.h} 和 @file{include/bits/posix_string.h}
+（在 POSIX 可见性开启时由 @code{<stdio.h>}、@code{<stdlib.h>} 和
+@code{<string.h>} 包含），以及自包含的 @file{include/strings.h}。POSIX
+可见性通过在首个 include 之前定义 @code{_DEFAULT_SOURCE} 启用；在
+@option{-std=c2x} 下编译器会预定义 @code{__STRICT_ANSI__}，这会关闭 POSIX
+可见性，因此可移植源码必须显式定义该宏。实现位于
+@file{libc/src/posix/stdio/}、@file{libc/src/posix/stdlib/}、
+@file{libc/src/posix/string/} 和 @file{libc/src/string/strerror.c}。
+
+@menu
+* BSD String Interface:: <strings.h> 与传统字符串函数
+* POSIX Stream Descriptors:: fileno、fdopen 与宽偏移函数对
+* Delimited Line Input:: getline、getdelim
+* Formatted Output to Descriptors:: dprintf、vdprintf
+* Pipes and Processes:: popen、pclose
+* Memory Streams:: fmemopen、open_memstream
+* Stream Locking:: flockfile 与不加锁快速路径
+* Environment Mutation:: setenv、unsetenv、putenv
+* Temporary Files:: mkstemp、mkdtemp
+* Canonical Paths:: realpath
+* Aligned and Sized Allocation:: posix_memalign、reallocarray
+* BSD Random Interface:: srandom、random、rand_r
+* Error and Signal Messages:: strerror、strerror_r、strsignal
+* POSIX Extension Limits:: 已记录的限制与差异
+@end menu
+
+@node BSD String Interface
+
+@section BSD 字符串接口
+@cindex @code{strings.h}
+@cindex case-insensitive comparison
+
+头文件 @code{<strings.h>} 声明 BSD 字符串接口。它是自包含的：它定义自己的
+@code{size_t}（与独立环境的定义相同），因此任何包含顺序都可以；并且仅当 POSIX
+可见性开启时才可见。
+
+@deftypefun int strcasecmp (const char *@var{s1}, const char *@var{s2})
+在把 ASCII 字母映射为小写后逐字节比较两个字符串，返回负值、零或正值。
+与区域设置无关。
+@end deftypefun
+
+@deftypefun int strncasecmp (const char *@var{s1}, const char *@var{s2}, size_t @var{n})
+与 @code{strcasecmp} 相同，但最多比较 @var{n} 个字节；@var{n} 为零时
+两个字符串总是相等。
+@end deftypefun
+
+传统的内存与字符搜索函数也由 @code{<strings.h>} 声明：
+
+@deftypefun void bzero (void *@var{s}, size_t @var{n})
+把 @var{s} 处的 @var{n} 个字节清零。
+@end deftypefun
+
+@deftypefun void bcopy (const void *@var{src}, void *@var{dst}, size_t @var{n})
+把 @var{n} 个字节从 @var{src} 复制到 @var{dst}；复制按从低地址到高地址
+逐字节进行，因此重叠复制的行为与 @code{memmove} 相同。
+@end deftypefun
+
+@deftypefun int bcmp (const void *@var{s1}, const void *@var{s2}, size_t @var{n})
+比较 @var{n} 个字节，完全相同时返回零。
+@end deftypefun
+
+@deftypefun {char *} index (const char *@var{s}, int @var{c})
+返回指向 @var{s} 中第一次出现 @var{c} 的指针，找不到时返回
+@code{NULL}；这是同一操作的 @code{strchr} 拼写。
+@end deftypefun
+
+@deftypefun {char *} rindex (const char *@var{s}, int @var{c})
+返回指向 @var{s} 中最后一次出现 @var{c} 的指针，找不到时返回 @code{NULL}。
+@end deftypefun
+
+@deftypefun {char *} stpcpy (char *@var{dst}, const char *@var{src})
+把 @var{src} 复制到 @var{dst}，并返回指向 @var{dst} 结尾 @code{NUL} 的
+指针。
+@end deftypefun
+
+@deftypefun {char *} stpncpy (char *@var{dst}, const char *@var{src}, size_t @var{n})
+最多复制 @var{n} 个字节的 @var{src}，@var{src} 较短时用 @code{NUL}
+填充，并返回指向写入的第一个 @code{NUL} 的指针（@var{src} 被截断时为
+@var{dst} + @var{n}）。
+@end deftypefun
+
+@node POSIX Stream Descriptors
+
+@section POSIX 流描述符
+@cindex @code{fileno}
+@cindex @code{fdopen}
+@cindex @code{fseeko}
+@cindex @code{ftello}
+
+@deftypefun int fileno (FILE *@var{stream})
+返回流读自或写至的描述符。三个标准流使用描述符 0、1 和 2。内存流并非
+总是没有描述符：读模式的 @code{fmemopen} 流由一个总是读到文件尾的内部描述符
+支撑，而 @code{open_memstream} 流暴露其内部管道的写端，因此 @code{fileno}
+返回它们。只有写模式的 @code{fmemopen} 流没有描述符；对它 @code{fileno} 以
+@code{EBADF} 失败。
+@end deftypefun
+
+@deftypefun {FILE *} fdopen (int @var{fd}, const char *@var{mode})
+在已有描述符周围创建流。模式字符串为 @code{r}、@code{w} 或 @code{a}，
+每个可选地后跟 @code{+}（更新）和 @code{b}（在本平台上无效果）。追加流定位在
+文件末尾，因此首次写入之前 @code{ftell} 报告文件大小。失败时 @code{fdopen}
+返回 @code{NULL}：当 @var{fd} 不是有效描述符时把 @code{errno} 置为
+@code{EBADF}，当模式与描述符的状态标志不匹配时置为 @code{EINVAL}。流用
+@code{fclose} 关闭，它同时关闭描述符。
+@end deftypefun
+
+@deftypefun int fseeko (FILE *@var{stream}, off_t @var{offset}, int @var{whence})
+@deftypefunx {off_t} ftello (FILE *@var{stream})
+宽偏移定位函数对。在这个 64 位目标上 @code{off_t} 是 @code{long}，
+因此它们与 @code{fseek} 和 @code{ftell} 相同。
+@end deftypefun
+
+@node Delimited Line Input
+
+@section 带分隔符的行输入
+@cindex @code{getline}
+@cindex @code{getdelim}
+
+@deftypefun ssize_t getline (char **restrict @var{lineptr}, size_t *restrict @var{n}, FILE *@var{stream})
+@deftypefunx ssize_t getdelim (char **restrict @var{lineptr}, size_t *restrict @var{n}, int @var{delim}, FILE *@var{stream})
+从 @var{stream} 读取直到并包含下一个换行符（@code{getline}）或下一个
+等于 @var{delim} 的字节（@code{getdelim}），存入 @code{*@var{lineptr}} 指向的
+@code{*@var{n}} 字节缓冲区。当 @code{*@var{lineptr}} 为 @code{NULL} 或
+@code{*@var{n}} 为 0 时，缓冲区用 @code{malloc} 分配，并按需用 @code{realloc}
+增长；两个指针都会被更新，缓冲区由调用者释放。文本总是以 NUL 结尾。返回值是
+读到的字节数，包含分隔符但不包含 NUL；没有分隔符的最后一行按原样返回。在文件尾
+且未读到任何内容时，或出错时，函数返回 @minus{}1（@code{errno} 为
+@code{EINVAL} 表示空参数，@code{ENOMEM} 表示缓冲区无法增长）。声明于
+@code{<stdio.h>}（POSIX 名字可见时，@file{include/bits/posix_stdio.h}；
+@file{libc/src/posix/stdio/getline.c}）。
+@end deftypefun
+
+@smallexample
+#define _DEFAULT_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void)
+@{
+    char *line = NULL;
+    size_t cap = 0;
+    ssize_t len;
+    while ((len = getline(&line, &cap, stdin)) != -1)
+        printf("%zd: %s", len, line);
+    free(line);
+    return 0;
+@}
+@end smallexample
+
+@noindent
+对于输入 @samp{alpha}、@samp{be} 和未终止的 @samp{last-no-newline}，
+这里会打印 @samp{6: alpha}、@samp{3: be} 和 @samp{15: last-no-newline}，
+与 glibc 相同。
+
+@node Formatted Output to Descriptors
+
+@section 格式化输出到描述符
+@cindex @code{dprintf}
+
+@deftypefun int dprintf (int @var{fd}, const char *@var{format}, ...)
+@deftypefunx int vdprintf (int @var{fd}, const char *@var{format}, va_list @var{ap})
+把格式化输出直接写到描述符，绕过任何流。两者都返回写入的字节数，出错时
+返回 @code{-1}。
+@end deftypefun
+
+@node Pipes and Processes
+
+@section 管道与进程
+@cindex @code{popen}
+@cindex @code{pclose}
+
+@deftypefun {FILE *} popen (const char *@var{command}, const char *@var{mode})
+用 @code{/bin/sh -c} 运行 @var{command}，并返回连接到其标准输出
+（@code{"r"}）或标准输入（@code{"w"}）的流。子进程继承当前环境，因此像
+@code{"printf '%s' \"$VAR\""} 这样的命令能看到用 @code{setenv} 设置的值。
+子进程的标准错误保持连接到父进程的。
+@end deftypefun
+
+@deftypefun int pclose (FILE *@var{stream})
+关闭流，等待子进程并返回其原始 @code{wait4} 状态：正常终止的退出码为
+@code{status >> 8}。当 @var{stream} 不是 @code{popen} 返回的流时，返回
+@code{-1} 并把 @code{errno} 置为 @code{ECHILD}。
+@end deftypefun
+
+@node Memory Streams
+
+@section 内存流
+@cindex @code{fmemopen}
+@cindex @code{open_memstream}
+
+@deftypefun {FILE *} fmemopen (void *@var{buf}, size_t @var{size}, const char *@var{mode})
+打开一个从 @var{buf} 处 @var{size} 字节读写的流。读模式下整个缓冲区是
+读窗口；写模式下字节立即落入用户内存，位置从零（@code{"w"}）或字符串长度
+（@code{"a"}）开始。在非二进制 @code{"w"} 模式下第一个字节被设为 @code{NUL}，
+使缓冲区始终持有有效字符串。当 @var{buf} 为 @code{NULL} 时，分配
+@var{size} 字节的缓冲区并由 @code{fclose} 释放。
+@end deftypefun
+
+@deftypefun {FILE *} open_memstream (char **@var{bufp}, size_t *@var{sizep})
+打开一个只写流，其数据通过 @var{bufp} 和 @var{sizep} 暴露。输出先在内部
+暂存，随后在后台冲刷到调用者的缓冲区；每次成功冲刷后 @code{*@var{bufp}} 指向
+当前缓冲区，@code{*@var{sizep}} 保存到目前为止写入的字节数。缓冲区按需通过
+重新分配增长，因此 @code{*@var{bufp}} 在两次观察之间可能移动，且它总是以
+@code{NUL} 结尾。@code{ftell} 给出当前长度。调用者在关闭流后释放缓冲区。
+@end deftypefun
+
+@node Stream Locking
+
+@section 流加锁
+@cindex @code{flockfile}
+@cindex stream locking
+@cindex unlocked functions
+
+每个流都带有一个递归锁。每个公开的 stdio 入口点在调用期间持有其流的锁，
+因此对同一流的并发操作会串行化而不是破坏其缓冲区。@code{flockfile} 和
+@code{funlockfile} 直接获取和释放该锁，@code{ftrylockfile} 尝试非阻塞地获取
+它，成功返回零，另一线程持有它时返回非零。锁是递归的：已持有某流锁的线程可以
+再次获取它（因此对拥有该锁的线程 @code{ftrylockfile} 成功），并且必须为每次
+成功获取调用一次 @code{funlockfile}。
+
+不加锁快速路径（@code{getc_unlocked}、@code{getchar_unlocked}、
+@code{putc_unlocked}、@code{putchar_unlocked}）跳过锁，仅当调用者已持有锁或
+流仅被单一线程使用时才安全。
+
+@node Environment Mutation
+
+@section 环境修改
+@cindex @code{setenv}
+@cindex @code{putenv}
+
+@deftypefun int setenv (const char *@var{name}, const char *@var{value}, int @var{overwrite})
+@deftypefunx int unsetenv (const char *@var{name})
+@deftypefunx int putenv (char *@var{string})
+修改进程环境。@code{setenv} 把 @var{name} 设为 @var{value}，仅当
+@var{overwrite} 非零时才替换；空的 @var{value} 是合法的。@code{unsetenv}
+移除 @var{name}；移除不存在的名字也会成功。@code{putenv} 接管
+@var{string} 的所有权，它必须形如 @code{name=value}；字符串不会被复制，因此在
+它位于环境中期间不得修改或释放。包含 @code{=} 的名字或空名字会被拒绝并返回
+@code{EINVAL}；不含 @code{=} 的 @var{string} 会把该名字从环境中移除，与 glibc
+一致。这些改动对 @code{getenv} 以及由 @code{popen} 启动的子进程可见。
+@end deftypefun
+
+@node Temporary Files
+
+@section 临时文件
+@cindex temporary files
+@cindex @code{mkstemp}
+
+@deftypefun int mkstemp (char *@var{template})
+@deftypefunx {char *} mkdtemp (char *@var{template})
+把 @var{template} 结尾的 @code{XXXXXX} 替换为从 glibc 使用的 62 字符
+字母表中随机选取的后缀，并创建文件（@code{O_RDWR|O_CREAT|O_EXCL}，模式
+@code{0600}）或目录（模式 @code{0700}）。@code{mkstemp} 返回描述符；
+@code{mkdtemp} 成功时返回 @var{template} 本身。失败时两者都返回
+@code{-1} / @code{NULL} 并设置 @code{errno}，且 @var{template} 在失败的尝试后
+保持不变。结尾没有六个 @code{X} 字符的模板会以 @code{EINVAL} 失败。
+@end deftypefun
+
+@node Canonical Paths
+
+@section 规范路径
+@cindex @code{realpath}
+
+@deftypefun {char *} realpath (const char *@var{path}, char *@var{resolved})
+把 @var{path} 解析为绝对规范形式：@code{.} 和 @code{..} 分量按文本方式
+处理，每个分量都检查存在性，@code{readlink} 能解析的分量会被拼接进来（最多
+40 层，之后为 @code{ELOOP}）。根目录处的前导 @code{..} 会被忽略，正如 POSIX
+所要求。@var{resolved} 为 @code{NULL} 时，结果放入一个 @code{malloc} 分配的
+@code{PATH_MAX} 缓冲区，调用者必须 @code{free} 它；否则 @var{resolved} 必须
+至少有 @code{PATH_MAX} 字节，成功时原样返回。失败时返回 @code{NULL} 并把
+@code{errno} 置为 @code{ENOENT}、@code{ELOOP}、@code{ENAMETOOLONG} 或
+@code{ENOMEM}。
+@end deftypefun
+
+@node Aligned and Sized Allocation
+
+@section 对齐与按大小分配
+@cindex @code{posix_memalign}
+@cindex @code{reallocarray}
+
+@deftypefun int posix_memalign (void **@var{memptr}, size_t @var{alignment}, size_t @var{size})
+分配 @var{size} 字节、按 @var{alignment} 对齐，并把指针存入
+@code{*@var{memptr}}，返回零。@var{alignment} 必须是 2 的幂且是
+@code{sizeof(void *)} 的倍数；否则返回 @code{EINVAL} 且不触碰指针。
+@var{size} 为零时，存入 @code{NULL} 或一个唯一指针。
+@end deftypefun
+
+@deftypefun {void *} reallocarray (void *@var{ptr}, size_t @var{nmemb}, size_t @var{size})
+与 @code{realloc(ptr, nmemb * size)} 相同，但当乘积溢出时干净地以
+@code{NULL} 和 @code{ENOMEM} 失败，而不是回绕。
+@end deftypefun
+
+@node BSD Random Interface
+
+@section BSD 随机数接口
+@cindex @code{srandom}
+@cindex @code{random}
+@cindex @code{rand_r}
+
+@deftypefun void srandom (unsigned @var{seed})
+@deftypefunx long random (void)
+@deftypefunx int rand_r (unsigned *@var{seedp})
+BSD 随机数接口。@code{srandom}/@code{random} 实现 glibc 的 TYPE_3
+加性反馈生成器（31 个字组成的环，用一次 Schrage 线性同余过程播种，丢弃 310 个
+输出），因此对给定种子其序列与 glibc 完全一致。@code{rand_r} 也与 glibc 的
+可重入生成器一致：每次调用执行 LCG @code{x = x*1103515245 + 12345} 的
+@emph{三}步（模 @code{2^32}），并把三个商 @code{x / 65536} 组合成 31 位
+结果——第一个取模 2048（11 位），后两个取模 1024（各 10 位），各自左移十位后
+按步骤顺序异或。最终的 LCG 状态写回 @code{*@var{seedp}}，因此序列在多次调用间
+延续。（单步的 POSIX 示例变体——一次 LCG 步，结果取第 16 到 30 位——
+@emph{不是} glibc 产生的结果，未被使用。）
+@end deftypefun
+
+@node Error and Signal Messages
+
+@section 错误与信号消息
+@cindex @code{strerror}
+@cindex @code{strsignal}
+
+@deftypefun int strerror_r (int @var{errnum}, char *@var{buf}, size_t @var{buflen})
+XSI 变体：成功时返回零并把消息存入 @var{buf}；@var{buflen} 太小时返回
+@code{ERANGE}；对未知的 @var{errnum} 存入一条“Unknown error”消息并返回零。
+（返回 @code{char *} 的 GNU 变体未提供。）
+@end deftypefun
+
+@deftypefun {char *} strsignal (int @var{signum})
+返回信号描述的 glibc 措辞（例如 @code{SIGINT} 为 @code{"Interrupt"}，
+@code{SIGUSR1} 为 @code{"User defined signal 1"}）；对未知信号返回非空的
+后备字符串。
+@end deftypefun
+
+@code{strerror} 本身带有完整 glibc 消息表，覆盖目标 @code{errno.h}
+定义的每个错误编号，位于 @file{libc/src/string/strerror.c}。
+
+@node POSIX Extension Limits
+
+@section POSIX 扩展限制
+@cindex limits, POSIX extensions
+@cindex divergences, POSIX extensions
+
+读取超出读模式内存流末尾的内容会返回干净的文件尾：@code{feof} 变为
+真，@code{ferror} 保持为假。POSIX stdio 函数通过与 @code{fopen} 相同的
+分配器动态分配它们的流，因此它们能打开的流数量只受进程的文件描述符上限
+和可用内存的限制；@code{FOPEN_MAX}（16）是保证的最小值，而不是上限。

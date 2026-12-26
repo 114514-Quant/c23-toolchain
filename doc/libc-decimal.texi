@@ -1,0 +1,535 @@
+@c doc/libc-decimal.texi -- DOC-DFP
+@node Decimal Floating Library
+@section Decimal Floating Library
+@cindex decimal floating point
+@cindex _Decimal32
+@cindex _Decimal64
+@cindex _Decimal128
+@cindex BID encoding
+@cindex @code{<math.h>} decimal functions
+
+This section documents the decimal floating-point support of the
+toolchain and library: the types @code{_Decimal32}, @code{_Decimal64}
+and @code{_Decimal128} (C23 6.2.5, feature U3), the decimal literals
+and the @code{<float.h>} macros (feature D1), the decimal functions in
+@code{<math.h>} (feature D2) and the decimal string conversions and
+formatted input/output (feature D3).  The runtime support lives in
+@file{libc/src/dfp/} and the compiler support in the frontend; the
+conformance tests are collected under @file{tests/c/p3/dfp_*}.
+
+@menu
+* Decimal Types and Encoding::
+* Decimal Literals and Quantum::
+* Decimal float.h Macros::
+* Decimal Arithmetic::
+* Decimal Rounding Mode::
+* Decimal String Conversions::
+* Decimal printf and scanf::
+* Decimal Math Functions::
+* Decimal Exact Functions::
+* Decimal Approximate Functions::
+* Decimal Environment::
+* Decimal Limitations::
+@end menu
+
+@node Decimal Types and Encoding
+@subsection Decimal Types and Encoding
+
+The three decimal floating types are @code{_Decimal32} (4 bytes),
+@code{_Decimal64} (8 bytes) and @code{_Decimal128} (16 bytes), with
+alignments 4, 8 and 16 respectively.  Their characteristics follow
+IEEE 754-2008 decimal32/64/128:
+
+@multitable @columnfractions .25 .18 .18 .18
+@headitem Type @tab Precision @tab Min exponent @tab Max exponent
+@item @code{_Decimal32}
+@tab @code{DEC32_MANT_DIG} = 7
+@tab @code{DEC32_MIN_EXP} = -94
+@tab @code{DEC32_MAX_EXP} = 97
+@item @code{_Decimal64}
+@tab @code{DEC64_MANT_DIG} = 16
+@tab @code{DEC64_MIN_EXP} = -382
+@tab @code{DEC64_MAX_EXP} = 385
+@item @code{_Decimal128}
+@tab @code{DEC128_MANT_DIG} = 34
+@tab @code{DEC128_MIN_EXP} = -6142
+@tab @code{DEC128_MAX_EXP} = 6145
+@end multitable
+
+@noindent
+The largest finite values are @code{DEC32_MAX}
+(@samp{9.999999E+96}), @code{DEC64_MAX}
+(@samp{9.999999999999999E+384}) and @code{DEC128_MAX}
+(@samp{9.999999999999999999999999999999999E+6144}); the smallest
+normal values are @code{DEC32_MIN} (@samp{1E-95}),
+@code{DEC64_MIN} (@samp{1E-383}) and @code{DEC128_MIN}
+(@samp{1E-6143}); the smallest positive values (the subnormal
+minima) are @code{DEC32_TRUE_MIN} (@samp{1E-101}),
+@code{DEC64_TRUE_MIN} (@samp{1E-398}) and @code{DEC128_TRUE_MIN}
+(@samp{1E-6176}).  The relative spacings are @code{DEC32_EPSILON}
+(@samp{1E-06}), @code{DEC64_EPSILON} (@samp{1E-15}) and
+@code{DEC128_EPSILON} (@samp{1E-33}).
+
+All three types use the @dfn{binary-integer-decimal} (BID)
+encoding of IEEE 754-2008, the same encoding that the GCC x86-64
+runtime uses for @code{_Decimal32}/@code{_Decimal64}/@code{_Decimal128};
+this is announced by the predefined macro
+@code{__DECIMAL_BID_FORMAT__} (value 1).  A BID value consists of a
+sign bit, a binary exponent field and a binary integer significand
+(@dfn{coefficient}); for example the @code{_Decimal64} value
+@code{1.50} is stored as the coefficient 150 with exponent @minus{}2,
+encoded as @code{0x3180000000000096}.  The @code{encodebindN} and
+@code{decodebindN} functions (@pxref{Decimal Exact Functions}) expose
+this representation directly, and @code{encodedecdN}/@code{decodedecdN}
+expose the densely-packed-decimal (DPD) coefficient form.
+
+The exponent of a decimal value is the power of ten of its least
+significant coefficient digit; the @dfn{quantum} of a value is
+@math{10} raised to that exponent.  Unlike binary floating point,
+decimal values are @emph{cohort}s: @code{1.50}, @code{1.5} and
+@code{1.500} are numerically equal but have different quanta, and
+the type preserves the quantum through operations that are exact.
+The exponent of the quantum of a value can be queried with
+@code{llquantexpd64} and friends (@pxref{Decimal Exact Functions}).
+
+@node Decimal Literals and Quantum
+@subsection Decimal Literals and Quantum
+
+A floating literal takes a decimal type when it carries one of the
+decimal literal suffixes @code{df}, @code{dd}, @code{dl} or their
+uppercase forms @code{DF}, @code{DD}, @code{DL} (C23 6.4.4.3):
+@code{1.5df} has type @code{_Decimal32}, @code{1.5dd} type
+@code{_Decimal64} and @code{1.5dl} type @code{_Decimal128}.  The
+suffix must be homogeneous --- mixing cases such as @code{1.5Df} is
+rejected.  Hexadecimal floating literals cannot take a decimal
+suffix, and integer constants cannot take one either; use a cast
+such as @code{(_Decimal64)42} instead.
+
+The quantum of a decimal literal is taken from the digits that are
+written: @code{1.0DD}, @code{1.00DD} and @code{1.000DD} are three
+different values with quanta @math{10^@minus{}1}, @math{10^@minus{}2}
+and @math{10^@minus{}3}.  This is visible through @code{quantized64}
+and through formatted output with an omitted precision
+(@pxref{Decimal printf and scanf}): @code{printf("%Df", 1.50DD)}
+prints @samp{1.50} while @code{printf("%Df", 1.5DD)} prints
+@samp{1.5}.  Digit separators (@code{'}) are accepted inside decimal
+literals as for the other floating types.
+
+@node Decimal float.h Macros
+@subsection Decimal float.h Macros
+
+When the compiler predefines @code{__DEC32_MANT_DIG__},
+@code{<float.h>} (@file{include/float.h}) defines the C23 decimal
+macros (@file{tests/c/p3/dfp_hdr} covers them):
+
+@itemize @bullet
+@item
+@code{DEC_EVAL_METHOD} is defined as @code{__DEC_EVAL_METHOD__}.
+This implementation performs all decimal arithmetic in software with
+exact intermediate results, so the macro expands to @code{0}
+(indeterminate evaluation method; no excess precision).
+@item
+The characteristic macros @code{DEC32_MANT_DIG},
+@code{DEC64_MANT_DIG}, @code{DEC128_MANT_DIG}, @code{DEC32_MIN_EXP},
+@code{DEC64_MIN_EXP}, @code{DEC128_MIN_EXP}, @code{DEC32_MAX_EXP},
+@code{DEC64_MAX_EXP}, @code{DEC128_MAX_EXP} with the values listed
+in @ref{Decimal Types and Encoding}.
+@item
+The value macros @code{DEC32_MAX}, @code{DEC64_MAX},
+@code{DEC128_MAX}, @code{DEC32_EPSILON}, @code{DEC64_EPSILON},
+@code{DEC128_EPSILON}, @code{DEC32_MIN}, @code{DEC64_MIN},
+@code{DEC128_MIN}, @code{DEC32_TRUE_MIN}, @code{DEC64_TRUE_MIN} and
+@code{DEC128_TRUE_MIN}.
+@item
+The infinity and NaN constants @code{DEC_INFINITY}
+(@code{__builtin_infd32()}) and @code{DEC_NAN}
+(@code{__builtin_nand32("")}), and the signaling NaN constants
+@code{DEC32_SNAN}, @code{DEC64_SNAN} and @code{DEC128_SNAN}.
+@end itemize
+
+@code{<float.h>} also defines @code{__STDC_IEC_60559_DFP__} as
+@code{202311L} in C23 mode when decimal floating support is present;
+the macro is not defined when the translation is not C23 (for
+example under @option{-std=c17}).
+
+@node Decimal Arithmetic
+@subsection Decimal Arithmetic
+
+The usual arithmetic operators @code{+ - * /} and comparisons are
+overloaded for every combination of decimal operand types; a
+decimal operand and a binary floating operand may not be mixed
+without an explicit cast.  Results that are exact keep the
+preferred exponent of the operation: @code{1.00DD - 1.00DD} is
+@code{0.00} (quantum @math{10^@minus{}2}, not the smallest possible
+exponent), @code{5.0DD * 0.0DD} is @code{0.00}, and
+@code{sqrtd64(4.00)} is @code{2.0}.  Results that are inexact are
+rounded to the precision of the common type using the current
+decimal rounding mode (@pxref{Decimal Rounding Mode}); for example
+@code{1.0DD/3.0DD} is @code{0.3333333333333333} in
+@code{_Decimal64}.  Overflow produces @code{DEC_INFINITY} (or the
+appropriate infinity sign) and underflow a subnormal value or zero.
+
+@node Decimal Rounding Mode
+@subsection Decimal Rounding Mode
+
+The decimal rounding mode is controlled independently of the binary
+floating-point mode through two functions declared in
+@code{<fenv.h>} (@file{include/fenv.h}) and implemented in
+@file{libc/src/dfp/}:
+
+@deftypefn Function int fe_dec_setround (int @var{round})
+Sets the decimal rounding mode to @var{round} and returns @code{0}
+on success.  If @var{round} is not one of the @code{FE_DEC_*}
+constants below, the mode is left unchanged and @minus{}1 is
+returned.  The mode is per-thread.
+@end deftypefn
+
+@deftypefn Function int fe_dec_getround (void)
+Returns the current decimal rounding mode as one of the
+@code{FE_DEC_*} constants below.  The initial mode is
+@code{FE_DEC_TONEAREST}.
+@end deftypefn
+
+The mode constants are:
+
+@table @code
+@item FE_DEC_TONEAREST
+Round to nearest, ties to even (value 0).  This is the default.
+@item FE_DEC_DOWNWARD
+Round toward @minus{}infinity (value 1).
+@item FE_DEC_UPWARD
+Round toward +infinity (value 2).
+@item FE_DEC_TOWARDZERO
+Round toward zero (value 3).
+@item FE_DEC_TONEARESTFROMZERO
+Round to nearest, ties away from zero (value 4).
+@end table
+
+The mode affects every decimal operation that rounds, both the
+arithmetic operators and the explicit functions.  For example, with
+@code{_Decimal64} @code{x = 1.0DD/3.0DD} and @code{y = 0.25DD},
+@code{printf("%.1Df", ...)} prints @samp{0.4} for @code{x} under
+@code{FE_DEC_UPWARD} and @samp{0.3} under @code{FE_DEC_DOWNWARD};
+@code{y} prints @samp{0.2} under @code{FE_DEC_TONEAREST} (ties to
+even) but @samp{0.3} under @code{FE_DEC_TONEARESTFROMZERO} (ties
+away from zero).  The formatted output functions apply the same
+decimal mode when they round a value to a requested precision.
+
+@node Decimal String Conversions
+@subsection Decimal String Conversions
+
+@code{<stdlib.h>} declares the @code{strtodN} family and
+@code{<wchar.h>} the @code{wcstodN} family; @code{<stdlib.h>}
+declares @code{strfromdN} (@file{include/stdlib.h}).  All are
+implemented in @file{libc/src/dfp/}.
+
+@deftypefun _Decimal32 strtod32 (const char *@var{nptr}, char **@var{endptr})
+@deftypefunx _Decimal64 strtod64 (const char *@var{nptr}, char **@var{endptr})
+@deftypefunx _Decimal128 strtod128 (const char *@var{nptr}, char **@var{endptr})
+@deftypefunx _Decimal32 wcstod32 (const wchar_t *@var{nptr}, wchar_t **@var{endptr})
+@deftypefunx _Decimal64 wcstod64 (const wchar_t *@var{nptr}, wchar_t **@var{endptr})
+@deftypefunx _Decimal128 wcstod128 (const wchar_t *@var{nptr}, wchar_t **@var{endptr})
+Convert the initial portion of the string pointed to by @var{nptr}
+to a decimal floating value.  The accepted syntax is that of
+@code{strtod}: an optional sign, a decimal digit string with an
+optional fraction part and optional exponent, or a hexadecimal
+form @code{0x@var{h}.@var{h}p@var{exp}}, or an infinity or NaN
+specification.  @code{NaN} may carry a payload in parentheses,
+e.g. @samp{nan(0x2a)}; the payload is preserved and can be
+recovered with @code{getpayloadd64}.
+
+Unlike the binary @code{strtod}, the result keeps the quantum
+implied by the input digit string: @code{strtod64("1.50", ...)}
+yields a value whose quantum is @math{10^@minus{}2} (it prints as
+@samp{1.50}), @code{strtod64("1e10", ...)} has quantum
+@math{10^10} and @code{strtod64("0.00", ...)} yields @code{0.00}.
+For hexadecimal input the largest quantum that represents the
+value exactly is used.  If @var{endptr} is not a null pointer it
+is set to the character after the consumed portion (or to
+@var{nptr} if no conversion was performed).  Overflow returns
+@code{DEC_INFINITY} (the largest finite value under a directed
+rounding mode) and sets @code{errno} to @code{ERANGE}; an
+inexact result below the smallest normal returns a subnormal
+value or zero and sets @code{ERANGE}, while an exact subnormal
+result is returned without error.  A result whose magnitude is
+below the smallest subnormal rounds according to the decimal
+rounding mode: it is @code{+0} or @code{-0} with the etiny
+exponent (for example @code{strtod64("1e-32768", ...)} is
+@code{+0} with exponent @minus{}398 and
+@code{strtod64("-1e-40000", ...)} is @code{-0}), except that a
+directed mode away from zero yields the smallest subnormal
+(@code{1E-398} under @code{FE_DEC_UPWARD}); @code{errno} is set
+to @code{ERANGE} in every case.
+@end deftypefun
+
+@deftypefun int strfromd32 (char *@var{str}, size_t @var{n}, const char *@var{format}, _Decimal32 @var{fp})
+@deftypefunx int strfromd64 (char *@var{str}, size_t @var{n}, const char *@var{format}, _Decimal64 @var{fp})
+@deftypefunx int strfromd128 (char *@var{str}, size_t @var{n}, const char *@var{format}, _Decimal128 @var{fp})
+Convert @var{fp} to a string in @var{str}, writing at most @var{n}
+bytes including the terminating null character.  The C23 grammar
+for @var{format} is @code{%} followed by an optional precision and
+one of the conversions @code{a A e E f F g G}; flags and field
+width are not part of the grammar.  This implementation parses
+flags and width for compatibility but does not apply them; a
+malformed format is treated as @code{%g}.  The function returns
+the number of characters that would have been written had @var{n}
+been large enough, not counting the terminating null character
+(the same convention as @code{snprintf}); the output preserves the
+quantum of @var{fp} for the @code{f} conversion with no precision.
+@end deftypefun
+
+@node Decimal printf and scanf
+@subsection Decimal printf and scanf
+
+The formatted output and input functions accept the length
+modifiers @code{H}, @code{D} and @code{DD} for the decimal types
+(C23 7.23.6.1): @code{H} consumes @code{_Decimal32}, @code{D}
+consumes @code{_Decimal64} and @code{DD} consumes
+@code{_Decimal128}.  They combine with the conversions @code{e E f
+F g G a A}, as in @code{%Df}, @code{%He}, @code{%DDg} or
+@code{%Da}.  There is no default argument promotion for decimal
+types, so the modifier must match the argument exactly;
+@option{-Wformat} diagnoses mismatches at compile time
+(@pxref{Format Diagnostics}).
+
+For the @code{f} conversion with no precision, the value is
+rendered with its own quantum: @code{printf("%Df", 1.50DD)}
+prints @samp{1.50} and @code{printf("%Df", 0.00DD)} prints
+@samp{0.00}.  For the @code{e} conversion with no precision, all
+significant digits of the quantum are printed.  For the @code{a}
+conversion the value is rendered in the scientific form prescribed
+by IEEE 754 for decimal-to-scientific-string conversion.  For the
+@code{g} conversion with no precision, the default precision is 6
+and the value is rendered in scientific notation when the
+exponent is less than @minus{}4 or at least the precision, with
+trailing zeros removed unless @code{#} is given.  When a precision
+is supplied, the value is rounded to that many significant digits
+(@code{e}) or that many digits after the point (@code{f}) using
+the current decimal rounding mode
+(@pxref{Decimal Rounding Mode}).
+
+The @code{scanf} family accepts the same modifiers in the input
+conversions @code{%Df}, @code{%De}, @code{%Dg}, @code{%Da} and
+their @code{H}/@code{DD} variants; the converted value keeps the
+quantum implied by the input digits, so @code{sscanf("1.50",
+"%Df", &x)} stores a value that prints as @samp{1.50}.
+
+@node Decimal Math Functions
+@subsection Decimal Math Functions
+
+@code{<math.h>} declares the decimal functions required by C23
+Annex H and TS 18661-2.  They are grouped into @dfn{exact}
+functions, computed by bit-level integer software in
+@file{libc/src/dfp/} so that every result is either exact or
+correctly rounded, and @dfn{approximate} functions computed by
+the library's own multi-precision decimal engine
+(@pxref{Decimal Approximate Functions}).
+
+
+@node Decimal Exact Functions
+@subsection Decimal Exact Functions
+
+The exact group covers the quantum functions, the arithmetic
+primitives, the rounding and comparison functions, the
+classification macros, the NaN payload functions and the encoding
+conversion functions.
+
+@table @code
+@item quantized32 (@var{x}, @var{y})
+@itemx quantized64 (@var{x}, @var{y})
+@itemx quantized128 (@var{x}, @var{y})
+Return the value of @var{x} with the quantum of @var{y}.  The
+conversion is exact when the exponent of @var{x} can represent the
+quantum of @var{y}; otherwise the result is rounded (raising
+inexact).  For example @code{quantized64(1.5DD, 0.001DD)} is
+@code{1.500}; note that the literal @code{1.0DD} has quantum
+@math{10^@minus{}1}, so @code{quantized64(2.17DD, 1.0DD)} is
+@code{2.2}.
+@item samequantumd32 (@var{x}, @var{y})
+@itemx samequantumd64 (@var{x}, @var{y})
+@itemx samequantumd128 (@var{x}, @var{y})
+Return nonzero if and only if @var{x} and @var{y} have the same
+quantum: @code{samequantumd64(1.50DD, 2.25DD)} is 1 while
+@code{samequantumd64(1.50DD, 2.2DD)} is 0.
+@item llquantexpd32 (@var{x})
+@itemx llquantexpd64 (@var{x})
+@itemx llquantexpd128 (@var{x}, ...)
+Return the exponent of the quantum of @var{x} as a @code{long
+long}: @minus{}2 for @code{1.50DD}, 10 for @code{1e10DD},
+@minus{}3 for @code{0.001DD}.  A zero result carries the quantum
+of its literal, e.g. @minus{}1 for @code{0.0DD} and @minus{}3
+for @code{0.000DD}.
+@item quantumd32 (@var{x})
+@itemx quantumd64 (@var{x})
+@itemx quantumd128 (@var{x})
+Return the quantum of @var{x} as a decimal value:
+@code{quantumd64(1.50DD)} is @code{0.01}.
+@item logbd32 (@var{x})
+@itemx logbd64 (@var{x})
+@itemx logbd128 (@var{x})
+@itemx ilogbd32 (@var{x})
+@itemx ilogbd64 (@var{x})
+@itemx ilogbd128 (@var{x})
+@itemx llogbd32 (@var{x})
+@itemx llogbd64 (@var{x})
+@itemx llogbd128 (@var{x})
+Return the exponent of @var{x}.
+@end table
+
+@deftypefn Function _Decimal64 fmad64 (_Decimal64 @var{x}, _Decimal64 @var{y}, _Decimal64 @var{z})
+@deftypefnx Function _Decimal32 fmad32 (_Decimal32 @var{x}, _Decimal32 @var{y}, _Decimal32 @var{z})
+@deftypefnx Function _Decimal128 fmad128 (_Decimal128 @var{x}, _Decimal128 @var{y}, _Decimal128 @var{z})
+Compute @code{@var{x} * @var{y} + @var{z}} with a single
+rounding: the product is formed exactly before @var{z} is added.
+For example @code{fmad64(2.5DD, 1.5DD, 0.25DD)} is @code{4.00}
+(the exact value 4.0 rounded to the preferred quantum), whereas a
+separately rounded multiply and add could differ.
+@end deftypefn
+
+@deftypefn Function _Decimal64 sqrtd64 (_Decimal64 @var{x})
+@deftypefnx Function _Decimal32 sqrtd32 (_Decimal32 @var{x})
+@deftypefnx Function _Decimal128 sqrtd128 (_Decimal128 @var{x})
+Return the square root of @var{x}, correctly rounded.  An exact
+result keeps the preferred exponent: @code{sqrtd64(4.00DD)} is
+@code{2.0}; an inexact result uses the full precision of the type:
+@code{sqrtd64(2.00DD)} is @code{1.414213562373095}.  Negative
+operands return a NaN.
+@end deftypefn
+
+The rounding functions @code{ceildN}, @code{floordN},
+@code{truncdN}, @code{nearbyintdN}, @code{rintdN},
+@code{rounddN} and @code{roundevendN} round to an integer value
+with the corresponding rule and keep the quantum of the operand;
+@code{roundevend64(0.5DD)} is @code{0} (ties to even).  The
+@code{lrintdN}, @code{llrintdN}, @code{lrounddN}, @code{llrounddN},
+@code{fromfpdN}, @code{ufromfpdN}, @code{fromfpxdN} and
+@code{ufromfpxdN} functions round to an integer type with the
+corresponding rule.  The comparison functions @code{totalorderd32},
+@code{totalorderd64} and @code{totalorderd128} take @emph{pointers}
+to decimal values and return nonzero when the two values are
+ordered by the IEEE 754 @code{totalOrder} predicate (which
+distinguishes @minus{}0 from @code{+0} and orders NaNs by
+payload): with @code{a = 1.5DD} and @code{b = -1.5DD},
+@code{totalorderd64(&a, &b)} is 0 and
+@code{totalorderd64(&b, &a)} is 1.
+
+The classification macros @code{fpclassify}, @code{signbit},
+@code{isfinite}, @code{isinf}, @code{isnan} and @code{issignaling}
+are type-generic and accept decimal arguments;
+@code{fpclassify} returns @code{FP_ZERO}, @code{FP_SUBNORMAL},
+@code{FP_NORMAL}, @code{FP_INFINITE} or @code{FP_NAN}, and
+@code{signbit(-0.0DD)} is nonzero while @code{signbit(0.0DD)} is
+zero.  The NaN payload functions @code{getpayloaddN},
+@code{setpayloaddN} and @code{setpayloadsigdN} take pointers to
+the decimal value and a decimal payload argument:
+@code{getpayloadd64(&nand64("0x2a"))} is 42, and
+@code{setpayloadd64(&n, (_Decimal64)42)} stores a quiet NaN with
+payload 42.
+
+The encoding conversion functions expose the two IEEE 754
+encodings of a decimal value:
+
+@smallexample
+void encodebind32  (unsigned char @var{out}[4],  const _Decimal32  *@var{x});
+void decodebind32  (_Decimal32  *@var{x}, const unsigned char @var{in}[4]);
+void encodebind64  (unsigned char @var{out}[8],  const _Decimal64  *@var{x});
+void decodebind64  (_Decimal64  *@var{x}, const unsigned char @var{in}[8]);
+void encodebind128 (unsigned char @var{out}[16], const _Decimal128 *@var{x});
+void decodebind128 (_Decimal128 *@var{x}, const unsigned char @var{in}[16]);
+void encodedecd32  (unsigned char @var{out}[4],  const _Decimal32  *@var{x});
+void decodedecd32  (_Decimal32  *@var{x}, const unsigned char @var{in}[4]);
+void encodedecd64  (unsigned char @var{out}[8],  const _Decimal64  *@var{x});
+void decodedecd64  (_Decimal64  *@var{x}, const unsigned char @var{in}[8]);
+void encodedecd128 (unsigned char @var{out}[16], const _Decimal128 *@var{x});
+void decodedecd128 (_Decimal128 *@var{x}, const unsigned char @var{in}[16]);
+@end smallexample
+
+@noindent
+@code{encodebindN} stores the BID representation of @code{*@var{x}}
+in native byte order (for @code{1.50DD} in @code{_Decimal64} the
+bytes are @code{96 00 00 00 00 00 80 31} on a little-endian host,
+i.e. @code{0x3180000000000096}); @code{encodedecdN} stores the
+same value with the coefficient in densely-packed-decimal (DPD)
+form.  The @code{decode@dots{}} functions perform the inverse
+conversion, so @code{decodebind64} and @code{decodedecd64}
+round-trip any value their encoders produce.
+
+@node Decimal Approximate Functions
+@subsection Decimal Approximate Functions
+
+The remaining decimal math functions are @dfn{approximate}: they
+are computed by the library's own multi-precision decimal engine
+(@file{libc/src/dfp/trans/trans_mpd.c} and
+@file{libc/src/dfp/trans/trans_core.c}); no binary @code{<math.h>}
+routine is called, and the result is rounded to the precision of
+the decimal type according to the current decimal rounding mode
+(@pxref{Decimal Rounding Mode}).  The group
+comprises the exponential and logarithmic functions
+(@code{expdN}, @code{exp2dN}, @code{exp10dN}, @code{expm1dN},
+@code{exp2m1dN}, @code{exp10m1dN}, @code{logdN}, @code{log2dN},
+@code{log10dN}, @code{log1pdN}, @code{log2p1dN}, @code{log10p1dN},
+@code{logp1dN}), the power function @code{powdN}, the
+trigonometric functions (@code{sindN}, @code{cosdN}, @code{tandN},
+@code{asindN}, @code{acosdN}, @code{atandN}, @code{atan2dN} and
+the @code{@dots{}pidN} variants), the hyperbolic
+functions (@code{sinhdN}, @code{coshdN}, @code{tanhdN},
+@code{asinhdN}, @code{acoshdN}, @code{atanhdN}), the error and
+gamma functions (@code{erfd32}, @code{erfd64}, @code{erfd128}, @code{erfcdN}, @code{lgammadN},
+@code{tgammadN}) and the miscellaneous functions @code{hypotdN},
+@code{cbrtdN}, @code{rsqrtdN}, @code{fmoddN}, @code{remainderdN},
+@code{nextupdN}, @code{nextdowndN}, @code{nextafterdN},
+@code{nexttowarddN}, @code{fdimdN}, @code{fmaxdN}, @code{fmindN},
+@code{fmaximumdN}, @code{fminimumdN}, @code{copysigndN},
+@code{frexpdN}, @code{ldexpdN}, @code{modfdN}, @code{scalbndN},
+@code{scalblndN}, @code{compoundndN}, @code{powndN},
+@code{rootndN} and @code{powrdN}.
+
+Results are correctly rounded within the tested range: a
+comparison of 3,600 random cases against 70-digit reference
+values found a worst error of 0.500 ulp; for
+example @code{expd64(1.0DD)} is @code{2.718281828459045},
+@code{logd64(10.0DD)} is @code{2.302585092994046},
+@code{powd64(2.0DD, 0.5DD)} is @code{1.414213562373095},
+@code{erfd32(1.0DF)} is @code{0.8427008},
+@code{erfd64(1.0DD)} is @code{0.8427007929497149} and
+@code{tgammad64(5.0DD)} is @code{24}.  Functions whose exact
+result is a power of ten of the operand keep the ideal exponent
+where possible: @code{log2d64(8.0DD)} is @code{3e+00} and
+@code{exp10d64(3.0DD)} is @code{1e+03}, while @code{powd64(10.0DD,
+2.0DD)} is @code{1e+02} (trailing zeros of the ideal coefficient
+are stripped toward the ideal exponent).
+
+@node Decimal Environment
+@subsection Decimal Environment and Error Handling
+
+Decimal arithmetic participates in the floating-point environment
+of @code{<fenv.h>}: an
+inexact result sets @code{FE_INEXACT}, overflow to infinity sets
+@code{FE_OVERFLOW} and @code{FE_INEXACT}, and division by a zero
+coefficient sets @code{FE_DIVBYZERO}; the flags can be tested with
+@code{fetestexcept} and cleared with @code{feclearexcept} exactly
+as for binary operations.  The
+decimal rounding mode is separate from the binary mode
+(@pxref{Decimal Rounding Mode}) and is not affected by
+@code{fesetround}.
+
+Domain errors follow the conventions of the binary functions:
+invalid operations (such as @code{sqrtd64} of a negative operand)
+return a NaN, and functions that can fail return the documented
+out-of-range value.  The known limitations of the decimal support
+are listed in @ref{Decimal Limitations}.
+
+@node Decimal Limitations
+@subsection Decimal Limitations
+
+The following deviations and restrictions are known:
+
+@itemize @bullet
+@item
+The @code{strfromdN} functions accept flags and width in the
+format string for compatibility but do not apply them, since the
+C23 grammar for these functions admits only a precision.
+@item
+@code{DEC_EVAL_METHOD} is @code{0}; there is no compile-time
+option to select another evaluation method.
+@end itemize

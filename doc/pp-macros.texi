@@ -1,0 +1,428 @@
+@c doc/pp-macros.texi -- DOC-PP-MACROS
+@node Macro Expansion
+@section Macro Expansion
+
+@cindex macro expansion
+@cindex macros
+A @dfn{macro} is an identifier together with a replacement list of
+preprocessing tokens.  Macros are defined with @code{#define} and removed
+with @code{#undef}; after the directive phase, every remaining occurrence
+of a defined macro name is replaced by its expansion.  The expansion
+engine of @command{c23cc} is implemented in @file{C23/PP/Macro.lean}; the
+directive handling and the initial macro table live in
+@file{C23/PP/Directive.lean}.
+
+There are two kinds of macros.  An @dfn{object-like macro} is defined
+without a parameter list and expands wherever its name appears.  A
+@dfn{function-like macro} is defined with a parameter list and expands
+only when its name is followed by an opening parenthesis.  This section
+describes definition, invocation, the @code{#} and @code{##} operators,
+variadic macros, and the rescanning rules; the macros that the compiler
+defines before reading any source file are listed in
+@ref{Predefined Macros}.
+
+@menu
+* Defining and Undefining Macros::
+* Object-like and Function-like Macros::
+* The Stringize Operator::
+* Token Pasting::
+* Variadic Macros and VA OPT::
+* Rescanning and Hiding::
+* Builtins in Macro Bodies::
+@end menu
+
+@node Defining and Undefining Macros
+@subsection Defining and Undefining Macros
+
+@cindex defining macros
+@cindex undefining macros
+@cindex redefining macros
+@cindex @code{#define}
+@cindex @code{#undef}
+A definition has the form @samp{#define @var{name} @var{replacement-list}}
+(object-like) or
+@samp{#define @var{name}(@var{parameters}) @var{replacement-list}}
+(function-like).  No white space may appear between the macro name and
+the opening parenthesis of a function-like definition; a space there
+turns the definition into an object-like macro whose body starts with
+the parenthesis.
+
+@example
+#define BUFFER_SIZE 1024
+#define ADD(a, b) a + b
+#define EMPTY
+#define WRAP(x) [x]
+@end example
+
+A macro may be redefined only by a definition that is identical to the
+current one: the parameter names and the replacement list must match
+token for token.  Any other redefinition is an error (@file{C23/PP/Directive.lean}
+reports the diagnostic at the line of the new definition):
+
+@example
+e.c:2:1: error: 'V' macro redefined
+@end example
+
+@code{#undef @var{name}} removes the definition; undefining a name that
+is not currently defined is allowed and does nothing.
+
+A small set of names may not be the subject of @code{#define} or
+@code{#undef}: the operator name @code{defined} and the standard
+predefined macros @code{__LINE__}, @code{__FILE__}, @code{__DATE__},
+@code{__TIME__}, @code{__STDC__}, @code{__STDC_VERSION__},
+@code{__STDC_HOSTED__}, @code{__STDC_UTF_16__}, @code{__STDC_UTF_32__},
+@code{__STDC_EMBED_NOT_FOUND__}, @code{__STDC_EMBED_FOUND__} and
+@code{__STDC_EMBED_EMPTY__} (@file{C23/PP/Directive.lean},
+@code{protectedMacroNames}).  The diagnostics are
+@samp{'defined' cannot be used as a macro name},
+@samp{'__STDC__' cannot be used as a macro name} and
+@samp{'__FILE__' cannot be undefined}.  The target macros of
+@ref{Predefined Macros} (for example @code{__x86_64__} or the
+@code{__SIZEOF_*__} family) are not protected and may be redefined or
+undefined from source, and all names can be set or cleared from the
+command line with @option{-D} and @option{-U}; see @ref{Preprocessor
+Options}.
+
+@node Object-like and Function-like Macros
+@subsection Object-like and Function-like Macros
+
+@cindex object-like macro
+@cindex function-like macro
+@cindex macro arguments
+An object-like macro expands wherever its name appears as an
+identifier, even where a function-like macro of the same name would not
+be invoked.  A function-like macro expands only when the next token
+after the name is an opening parenthesis; white space and newlines may
+separate them, and the invocation may span several lines:
+
+@example
+#define ADD(a, b) a + b
+ADD(1, 2)      @r{expands to} 1 + 2
+ADD            @r{stays} ADD
+ADD
+(1, 2)         @r{expands to} 1 + 2
+@end example
+
+The arguments are separated by commas.  Each argument is a possibly
+empty sequence of preprocessing tokens; parentheses inside an argument
+must be balanced, and a comma inside parentheses does not split the
+argument.  An invocation with no tokens between the parentheses
+supplies one empty argument:
+
+@example
+#define PAIR(a, b) a | b
+PAIR(,)        @r{two empty arguments}
+#define WRAP(x) [x]
+WRAP()         @r{expands to} [ ]
+@end example
+
+@noindent
+Because an empty invocation still supplies @emph{one} argument, a macro
+with more than one parameter cannot be invoked with empty parentheses:
+@code{PAIR()} is rejected with @samp{macro "PAIR" passed 1 argument(s)
+but takes 2}.
+
+If the number of arguments differs from the number of parameters the
+invocation is rejected:
+
+@example
+macro "F" passed 1 argument(s) but takes 2
+macro "F" passed 1 argument(s) but takes 2 or more   @r{(variadic)}
+unterminated argument list in macro invocation
+@end example
+
+Before substitution, every argument is completely macro-expanded,
+except that an argument which is the operand of @code{#} or @code{##}
+is used without pre-expansion (@pxref{The Stringize Operator},
+@pxref{Token Pasting}).  The expanded arguments are substituted for the
+parameters, and the result is then rescanned together with the rest of
+the input (@pxref{Rescanning and Hiding}).
+
+@node The Stringize Operator
+@subsection The Stringize Operator
+
+@cindex stringize operator
+@cindex @code{#} operator
+Inside the replacement list of a function-like macro, a @code{#}
+followed by a parameter name replaces the parameter by a string literal
+containing the spelling of the @emph{unexpanded} argument.  Leading and
+trailing white space is dropped, and every run of internal white space
+is replaced by a single space.  Backslashes and double quotes inside
+string and character literals of the argument are escaped with a
+backslash.  An empty argument stringizes to @samp{""}:
+
+@example
+#define S(x) # x
+S(x)           @r{expands to} "x"
+S(  x   y  )   @r{expands to} "x y"
+S("a\b")       @r{expands to} "\"a\\b\""
+S()            @r{expands to} ""
+@end example
+
+A @code{#} in a replacement list that is not followed by a parameter is
+an error (@samp{'#' is not followed by a macro parameter}).  The
+digraph @code{%:} may be written for @code{#}.
+
+@node Token Pasting
+@subsection Token Pasting
+
+@cindex token pasting
+@cindex @code{##} operator
+@cindex placemarker token
+The @code{##} operator pastes the tokens on its sides into one token.
+Its operands are the raw (not pre-expanded) arguments; an empty operand
+becomes a @dfn{placemarker} that disappears after pasting, so a paste
+with an empty side yields the other side unchanged.  Pasting runs left
+to right, and the result must re-lex as a single valid preprocessing
+token:
+
+@example
+#define CAT(a, b) a ## b
+CAT(1, 2)      @r{expands to} 12
+CAT(x, )       @r{expands to} x
+CAT(, y)       @r{expands to} y
+CAT(, )        @r{expands to nothing}
+CAT(1, +)      @r{error: pasting "1" and "+" does not give a valid
+                  preprocessing token}
+@end example
+
+A @code{##} may not occur at the beginning or the end of a replacement
+list (@samp{'##' cannot appear at either end of a macro expansion}).
+Pasting also works in object-like macros, whose replacement list is run
+through the paste pass before substitution.  The pasted token takes
+part in rescanning, so it can name another macro:
+
+@example
+#define CAT(a, b) a ## b
+#define ab Q
+CAT(a, b)      @r{expands to} Q
+@end example
+
+@node Variadic Macros and VA OPT
+@subsection Variadic Macros and VA OPT
+
+@cindex variadic macro
+@cindex @code{__VA_ARGS__}
+@cindex @code{__VA_OPT__}
+A macro whose last parameter is @code{...} is @dfn{variadic}.  The
+trailing arguments of an invocation, commas included, are available in
+the replacement list as @code{__VA_ARGS__}; stringizing
+@code{__VA_ARGS__} keeps the commas, separated from the tokens by a
+single space:
+
+@example
+#define SUM(...) sum(__VA_ARGS__)
+SUM(1, 2, 3)   @r{expands to} sum(1, 2, 3)
+#define STRV(...) # __VA_ARGS__
+STRV(1, 2, 3)  @r{expands to} "1, 2, 3"
+@end example
+
+@code{__VA_OPT__(@var{content})} expands to @var{content} when the
+variable arguments are non-empty, and to nothing otherwise.  The
+content is expanded as if it were the replacement list of the current
+macro, so parameters and nested @code{__VA_OPT__} work inside it.  The
+usual idiom is to elide the comma before empty variable arguments:
+
+@example
+#define LOG(fmt, ...) printf(fmt __VA_OPT__(,) __VA_ARGS__)
+LOG("x")            @r{expands to} printf("x")
+LOG("x %d", 1)      @r{expands to} printf("x", 1)
+@end example
+
+In a non-variadic macro, @code{__VA_OPT__} expands to nothing and
+@code{__VA_ARGS__} is left as an ordinary identifier; C23 requires a
+diagnostic here, which the preprocessor does not emit.
+
+A variadic macro may be invoked with fewer arguments than it has named
+parameters only when the missing ones are exactly the variable part;
+@code{#define F(a, ...) a} invoked as @code{F(1)} supplies an empty
+@code{__VA_ARGS__}.
+
+@node Rescanning and Hiding
+@subsection Rescanning and Hide Sets
+
+@cindex rescanning
+@cindex hide set
+@cindex recursive macros
+After substitution the replacement list is rescanned together with the
+remaining input, and macro names found in it are expanded again.  To
+keep recursion from looping, the expander marks every token that came
+out of a macro with the macro's name (a @dfn{hide set}, Prosser's
+algorithm).  A name that is already hidden for a macro is not expanded
+again by that macro; it is left as an identifier:
+
+@example
+#define S S
+S             @r{expands to} S
+#define A B
+#define B A
+A             @r{expands to} A
+#define f(x) x f
+f(1)          @r{expands to} 1 f
+@end example
+
+The hide set travels with the token, so a self-referential macro
+invoked through another macro still stops after one round:
+@code{#define g f} with @code{#define f(x) x f} turns @code{g(1)(2)}
+into @code{1 f(2)}.
+
+@node Builtins in Macro Bodies
+@subsection Builtins in Macro Bodies
+
+@cindex @code{__LINE__}
+@cindex @code{__FILE__}
+The dynamic builtins are substituted while a macro's replacement list is
+being expanded, not when the macro is defined, and they always take the
+location of the macro @emph{invocation} (C23 6.10.10.1), never the
+location of the @code{#define} --- so @code{#define HERE __LINE__}
+reports the line of each use, and a function-like macro such as
+@code{assert} reports the caller's file and line.  The expansion point of
+a function-like invocation is the invocation itself; the standard does
+not specify which line an invocation that spans several lines reports,
+and this implementation follows gcc in taking the line of the macro
+name (clang takes the line of the closing parenthesis).
+A @code{#line} directive adjusts every use of @code{__LINE__} and
+@code{__FILE__}, direct or from inside a macro replacement list: the
+presumed line and file of the invocation are recorded in each token's
+location before expansion, so a builtin that surfaces anywhere in an
+expansion reports the presumed position (C23 6.10.6).
+
+@node Predefined Macros
+@section Predefined Macros
+
+@cindex predefined macros
+The compiler predefines the following macros before it reads any
+source file (@file{C23/PP/Types.lean}, @code{predefinedMacrosFor}).
+All values are token spellings.  The first table lists the macros that
+are defined in every compilation, the second the macros that depend on
+the command-line options.
+
+@multitable @columnfractions 0.38 0.10 0.52
+@headitem Macro @tab Value @tab Meaning
+@item @code{__STDC__} @tab 1 @r{hosted conforming implementation}
+@item @code{__STDC_VERSION__} @tab @code{202311L} @r{C23; @code{201710L} with @option{-std=c17} or @option{-std=gnu17}, @code{201112L} with @option{-std=c11} or @option{-std=gnu11}}
+@item @code{__STDC_HOSTED__} @tab 1 @r{hosted environment}
+@item @code{__STDC_UTF_16__} @tab 1 @r{UTF-16 @code{char16_t}}
+@item @code{__STDC_UTF_32__} @tab 1 @r{UTF-32 @code{char32_t}}
+@item @code{__STDC_LIB_EXT1__} @tab @code{201112L} @r{Annex K bounds-checking interfaces provided}
+@item @code{__STDC_EMBED_NOT_FOUND__} @tab 0 @r{@code{#embed} status}
+@item @code{__STDC_EMBED_FOUND__} @tab 1 @r{@code{#embed} status}
+@item @code{__STDC_EMBED_EMPTY__} @tab 2 @r{@code{#embed} status}
+@item @code{__x86_64__} @tab 1 @r{x86-64 target}
+@item @code{__x86_64} @tab 1 @r{x86-64 target}
+@item @code{__linux__} @tab 1 @r{Linux target}
+@item @code{__linux} @tab 1 @r{Linux target}
+@item @code{__unix__} @tab 1 @r{Unix target}
+@item @code{__CHAR_BIT__} @tab 8 @r{bits in @code{char}}
+@item @code{__SIZEOF_INT__} @tab 4
+@item @code{__SIZEOF_LONG__} @tab 8
+@item @code{__SIZEOF_LONG_LONG__} @tab 8
+@item @code{__SIZEOF_SHORT__} @tab 2
+@item @code{__SIZEOF_POINTER__} @tab 8
+@item @code{__SIZEOF_FLOAT__} @tab 4
+@item @code{__SIZEOF_DOUBLE__} @tab 8
+@item @code{__SIZEOF_LONG_DOUBLE__} @tab 16
+@item @code{__SIZEOF_SIZE_T__} @tab 8
+@item @code{__SIZEOF_WCHAR_T__} @tab 4
+@item @code{__SIZEOF_PTRDIFF_T__} @tab 8
+@item @code{__ORDER_LITTLE_ENDIAN__} @tab 1234
+@item @code{__BYTE_ORDER__} @tab 1234 @r{little-endian}
+@item @code{__LP64__} @tab 1 @r{64-bit ABI}
+@item @code{_LP64} @tab 1 @r{64-bit ABI}
+@item @code{__ELF__} @tab 1 @r{ELF object format}
+@item @code{__ATOMIC_RELAXED} @tab 0 @r{memory orders of the @code{__atomic} builtins}
+@item @code{__ATOMIC_CONSUME} @tab 1
+@item @code{__ATOMIC_ACQUIRE} @tab 2
+@item @code{__ATOMIC_RELEASE} @tab 3
+@item @code{__ATOMIC_ACQ_REL} @tab 4
+@item @code{__ATOMIC_SEQ_CST} @tab 5
+@item @code{__DEC32_MANT_DIG__} @tab 7 @r{precision of @code{_Decimal32}}
+@item @code{__DEC64_MANT_DIG__} @tab 16 @r{precision of @code{_Decimal64}}
+@item @code{__DEC128_MANT_DIG__} @tab 34 @r{precision of @code{_Decimal128}}
+@item @code{__DEC32_MIN_EXP__} @tab @code{(-94)} @r{exponent range of @code{_Decimal32}}
+@item @code{__DEC32_MAX_EXP__} @tab 97
+@item @code{__DEC64_MIN_EXP__} @tab @code{(-382)} @r{exponent range of @code{_Decimal64}}
+@item @code{__DEC64_MAX_EXP__} @tab 385
+@item @code{__DEC128_MIN_EXP__} @tab @code{(-6142)} @r{exponent range of @code{_Decimal128}}
+@item @code{__DEC128_MAX_EXP__} @tab 6145
+@item @code{__DEC32_MIN__} @tab @code{1E-95DF} @r{smallest positive normal @code{_Decimal32}}
+@item @code{__DEC32_MAX__} @tab @code{9.999999E96DF} @r{largest finite @code{_Decimal32}}
+@item @code{__DEC32_EPSILON__} @tab @code{1E-6DF} @r{difference between 1 and the least representable value > 1}
+@item @code{__DEC32_SUBNORMAL_MIN__} @tab @code{0.000001E-95DF} @r{smallest positive subnormal @code{_Decimal32}}
+@item @code{__DEC64_MIN__} @tab @code{1E-383DD} @r{smallest positive normal @code{_Decimal64}}
+@item @code{__DEC64_MAX__} @tab @code{9.999999999999999E384DD} @r{largest finite @code{_Decimal64}}
+@item @code{__DEC64_EPSILON__} @tab @code{1E-15DD} @r{difference between 1 and the least representable value > 1}
+@item @code{__DEC64_SUBNORMAL_MIN__} @tab @code{0.000000000000001E-383DD} @r{smallest positive subnormal @code{_Decimal64}}
+@item @code{__DEC128_MIN__} @tab @code{1E-6143DL} @r{smallest positive normal @code{_Decimal128}}
+@item @code{__DEC128_MAX__} @tab @code{9.999999999999999999999999999999999E6144DL} @r{largest finite @code{_Decimal128}}
+@item @code{__DEC128_EPSILON__} @tab @code{1E-33DL} @r{difference between 1 and the least representable value > 1}
+@item @code{__DEC128_SUBNORMAL_MIN__} @tab @code{0.000000000000000000000000000000001E-6143DL} @r{smallest positive subnormal @code{_Decimal128}}
+@item @code{__DEC_EVAL_METHOD__} @tab 0 @r{decimal evaluation method (indeterminate)}
+@item @code{__DECIMAL_BID_FORMAT__} @tab 1 @r{decimal types use the binary-integer-decimal (BID) encoding}
+@item @code{__STDC_IEC_60559_DFP__} @tab @code{202311L} @r{C23 decimal floating-point support; not defined outside C23 mode}
+@item @code{__c23cc__} @tab 1 @r{compiler identification}
+@end multitable
+
+@multitable @columnfractions 0.38 0.10 0.52
+@headitem Macro @tab Value @tab Defined when
+@item @code{__STRICT_ANSI__} @tab 1 @r{an ISO spelling @option{-std=c11}, @option{-std=c17} or @option{-std=c23} (or an alias) is given}
+@item @code{__OPTIMIZE__} @tab 1 @r{@option{-O1} or higher}
+@item @code{__NO_INLINE__} @tab 1 @r{@option{-O0} (the default)}
+@end multitable
+
+@cindex dynamic predefined macros
+@cindex @code{__FILE__}
+@cindex @code{__LINE__}
+@cindex @code{__DATE__}
+@cindex @code{__TIME__}
+Four macros are dynamic: they are evaluated at each use instead of
+being fixed table entries (@file{C23/PP/Macro.lean}).
+
+@table @code
+@item __FILE__
+A string literal with the spelling of the current input file as it was
+named on the command line or in @code{#include}, or the name set by the
+last @code{#line} directive.
+@item __LINE__
+A decimal constant, the current presumed input line (1-based): the
+physical line plus the offset of the last @code{#line} directive.
+@item __DATE__
+The fixed string literal @code{"Jan  1 2025"}; the compiler does not
+read the wall-clock date, so the date of translation is not available
+and this implementation-defined valid date is supplied (C23
+6.10.10.2 permits exactly this).
+@item __TIME__
+The fixed string literal @code{"00:00:00"} (C23 6.10.10.2, same rule).
+@end table
+
+@cindex macros that are not defined
+The following common macros are deliberately @emph{not} predefined;
+each was checked to pass through the preprocessor unexpanded:
+@code{__GNUC__}, @code{__GNUC_MINOR__}, @code{__clang__},
+@code{__VERSION__}, @code{__INT_MAX__}, @code{__LONG_MAX__},
+@code{__SIZE_TYPE__}, @code{__PTRDIFF_TYPE__},
+@code{__STDC_ISO_10646__},
+@code{__BIGGEST_ALIGNMENT__}, @code{__OPTIMIZE__},
+@code{__CHAR_UNSIGNED__}, @code{__FLT_EVAL_METHOD__},
+@code{__amd64__}, @code{__amd64}, @code{__ORDER_BIG_ENDIAN__},
+@code{__ORDER_PDP_ENDIAN__}, @code{__SIZEOF_WINT_T__},
+@code{__SIZEOF_INT128__}, @code{__STDC_NO_DYNAMIC_INIT__},
+@code{__STDC_EMBED__}, @code{__STDC_NO_VLA__}, @code{__STDC_11__},
+@code{__unix} and
+@code{__FLOAT_WORD_ORDER__}.  Feature-test macros such as
+@code{__STDC_VERSION_COMPLEX_H__} are defined by the library headers
+that a program includes, not by the compiler; see @ref{C Library}.
+
+Command-line definitions interact with the table as follows
+(@file{C23/Driver/Options.lean}; full option reference in @ref{Preprocessor
+Options}).  @option{-D@var{name}[=@var{value}]} defines a macro before
+compilation, with @code{1} as the default value; only the attached
+spelling is accepted.  The value is tokenized like source text, so
+@option{-DY=2+3} defines @code{Y} as the tokens @code{2 + 3}.
+@option{-D} may set or override even the protected names of
+@ref{Defining and Undefining Macros}, and @option{-U@var{name}} removes
+a predefined macro from the table.  For a dynamic builtin such as
+@code{__FILE__}, @option{-U} removes the builtin from the macro table,
+so it stops expanding everywhere: uses inside macro bodies, direct uses
+on a text line, and @code{#if defined(__FILE__)} all report it as
+undefined.

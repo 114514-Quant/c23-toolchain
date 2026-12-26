@@ -1,0 +1,245 @@
+@c doc/libc-decimal.texi -- 十进制浮点库（中文版，译自 doc/libc-decimal.texi）。
+@node Decimal Floating Library
+@section 十进制浮点库
+@cindex 十进制浮点
+@cindex _Decimal32
+@cindex _Decimal64
+@cindex _Decimal128
+@cindex BID 编码
+@cindex @code{<math.h>} 十进制函数
+
+本节记录工具链与库的十进制浮点支持：类型 @code{_Decimal32}、@code{_Decimal64} 和 @code{_Decimal128}（C23 6.2.5，特性 U3）、十进制字面量与 @code{<float.h>} 宏（特性 D1）、@code{<math.h>} 中的十进制函数（特性 D2），以及十进制字符串转换与格式化输入/输出（特性 D3）。运行时支持位于 @file{libc/src/dfp/}，编译器支持位于前端；一致性测试收集在 @file{tests/c/p3/dfp_*} 之下。
+
+@menu
+* Decimal Types and Encoding::
+* Decimal Literals and Quantum::
+* Decimal float.h Macros::
+* Decimal Arithmetic::
+* Decimal Rounding Mode::
+* Decimal String Conversions::
+* Decimal printf and scanf::
+* Decimal Math Functions::
+* Decimal Exact Functions::
+* Decimal Approximate Functions::
+* Decimal Environment::
+* Decimal Limitations::
+@end menu
+
+@node Decimal Types and Encoding
+@subsection 十进制类型与编码
+
+三种十进制浮点类型是 @code{_Decimal32}（4 字节）、@code{_Decimal64}（8 字节）和 @code{_Decimal128}（16 字节），对齐分别为 4、8 和 16。它们的特性遵循 IEEE 754-2008 的 decimal32/64/128：
+
+@multitable @columnfractions .25 .18 .18 .18
+@headitem 类型 @tab 精度 @tab 最小指数 @tab 最大指数
+@item @code{_Decimal32}
+@tab @code{DEC32_MANT_DIG} = 7
+@tab @code{DEC32_MIN_EXP} = -94
+@tab @code{DEC32_MAX_EXP} = 97
+@item @code{_Decimal64}
+@tab @code{DEC64_MANT_DIG} = 16
+@tab @code{DEC64_MIN_EXP} = -382
+@tab @code{DEC64_MAX_EXP} = 385
+@item @code{_Decimal128}
+@tab @code{DEC128_MANT_DIG} = 34
+@tab @code{DEC128_MIN_EXP} = -6142
+@tab @code{DEC128_MAX_EXP} = 6145
+@end multitable
+
+最大的有限值是 @code{DEC32_MAX}（@samp{9.999999E+96}）、@code{DEC64_MAX}（@samp{9.999999999999999E+384}）和 @code{DEC128_MAX}（@samp{9.999999999999999999999999999999999E+6144}）；最小的正规值是 @code{DEC32_MIN}（@samp{1E-95}）、@code{DEC64_MIN}（@samp{1E-383}）和 @code{DEC128_MIN}（@samp{1E-6143}）；最小的正值（次正规最小值）是 @code{DEC32_TRUE_MIN}（@samp{1E-101}）、@code{DEC64_TRUE_MIN}（@samp{1E-398}）和 @code{DEC128_TRUE_MIN}（@samp{1E-6176}）。相对间距是 @code{DEC32_EPSILON}（@samp{1E-06}）、@code{DEC64_EPSILON}（@samp{1E-15}）和 @code{DEC128_EPSILON}（@samp{1E-33}）。
+
+所有三种类型都使用 IEEE 754-2008 的 @dfn{二进制整数十进制}（binary-integer-decimal，BID）编码，与 GCC x86-64 运行时为 @code{_Decimal32}/@code{_Decimal64}/@code{_Decimal128} 使用的编码相同；预定义宏 @code{__DECIMAL_BID_FORMAT__}（值为 1）宣告了这一点。BID 值由一个符号位、一个二进制指数字段和一个二进制整数尾数（@dfn{系数}，coefficient）组成；例如 @code{_Decimal64} 值 @code{1.50} 存储为系数 150、指数 @minus{}2，编码为 @code{0x3180000000000096}。@code{encodebindN} 和 @code{decodebindN} 函数（@pxref{Decimal Exact Functions}）直接暴露这种表示，而 @code{encodedecdN}/@code{decodedecdN} 暴露密集打包十进制（DPD）系数形式。
+
+指数是其最低有效系数数字的 10 的幂；值的 @dfn{量子}（quantum）是 @math{10} 的该指数次幂。与二进制浮点不同，十进制值是@emph{同值群}（cohort）：@code{1.50}、@code{1.5} 和 @code{1.500} 数值相等但量子不同，并且该类型在精确运算中保留量子。值的量子的指数可以用 @code{llquantexpd64} 等函数查询（@pxref{Decimal Exact Functions}）。
+
+@node Decimal Literals and Quantum
+@subsection 十进制字面量与量子
+
+浮点字面量带有十进制字面量后缀 @code{df}、@code{dd}、@code{dl} 或其大写形式 @code{DF}、@code{DD}、@code{DL}（C23 6.4.4.3）之一时，便取得十进制类型：@code{1.5df} 的类型是 @code{_Decimal32}，@code{1.5dd} 是 @code{_Decimal64}，@code{1.5dl} 是 @code{_Decimal128}。后缀必须大小写一致——像 @code{1.5Df} 这样混用会被拒绝。十六进制浮点字面量不能带十进制后缀，整型常量也不能；请改用 @code{(_Decimal64)42} 这样的强制转换。
+
+十进制字面量的量子取自写出的数字：@code{1.0DD}、@code{1.00DD} 和 @code{1.000DD} 是量子分别为 @math{10^@minus{}1}、@math{10^@minus{}2} 和 @math{10^@minus{}3} 的三个不同值。这一点可以通过 @code{quantized64} 以及省略精度的格式化输出（@pxref{Decimal printf and scanf}）观察到：@code{printf("%Df", 1.50DD)} 打印 @samp{1.50}，而 @code{printf("%Df", 1.5DD)} 打印 @samp{1.5}。数字分隔符（@code{'}) 在十进制字面量中也被接受，与其他浮点类型一样。
+
+@node Decimal float.h Macros
+@subsection 十进制 float.h 宏
+
+当编译器预定义 @code{__DEC32_MANT_DIG__} 时，@code{<float.h>}（@file{include/float.h}）会定义 C23 十进制宏（@file{tests/c/p3/dfp_hdr} 覆盖它们）：
+
+@itemize @bullet
+@item
+@code{DEC_EVAL_METHOD} 定义为 @code{__DEC_EVAL_METHOD__}。本实现以软件执行全部十进制算术并保持精确的中间结果，因此该宏展开为 @code{0}（求值方法不确定；无多余精度）。
+@item
+特征宏 @code{DEC32_MANT_DIG}、@code{DEC64_MANT_DIG}、@code{DEC128_MANT_DIG}、@code{DEC32_MIN_EXP}、@code{DEC64_MIN_EXP}、@code{DEC128_MIN_EXP}、@code{DEC32_MAX_EXP}、@code{DEC64_MAX_EXP}、@code{DEC128_MAX_EXP} 取 @ref{Decimal Types and Encoding} 中列出的值。
+@item
+值宏 @code{DEC32_MAX}、@code{DEC64_MAX}、@code{DEC128_MAX}、@code{DEC32_EPSILON}、@code{DEC64_EPSILON}、@code{DEC128_EPSILON}、@code{DEC32_MIN}、@code{DEC64_MIN}、@code{DEC128_MIN}、@code{DEC32_TRUE_MIN}、@code{DEC64_TRUE_MIN} 和 @code{DEC128_TRUE_MIN}。
+@item
+无穷大与 NaN 常量 @code{DEC_INFINITY}（@code{__builtin_infd32()}）和 @code{DEC_NAN}（@code{__builtin_nand32("")}），以及 signaling NaN 常量 @code{DEC32_SNAN}、@code{DEC64_SNAN} 和 @code{DEC128_SNAN}。
+@end itemize
+
+@code{<float.h>} 还在存在十进制浮点支持的 C23 模式下把 @code{__STDC_IEC_60559_DFP__} 定义为 @code{202311L}；当翻译不是 C23 时（例如在 @option{-std=c17} 下）不定义该宏。
+
+@node Decimal Arithmetic
+@subsection 十进制算术
+
+十进制操作数类型的每一种组合都重载了通常的算术运算符 @code{+ - * /} 和比较运算；十进制操作数与二进制浮点操作数未经显式强制转换不得混用。精确的结果保留运算的首选指数：@code{1.00DD - 1.00DD} 是 @code{0.00}（量子 @math{10^@minus{}2}，而不是最小的可能指数），@code{5.0DD * 0.0DD} 是 @code{0.00}，而 @code{sqrtd64(4.00)} 是 @code{2.0}。不精确的结果用当前十进制舍入模式（@pxref{Decimal Rounding Mode}）舍入到公共类型的精度：例如 @code{1.0DD/3.0DD} 在 @code{_Decimal64} 中是 @code{0.3333333333333333}。上溢产生 @code{DEC_INFINITY}（或相应符号的无穷大），下溢产生次正规值或零。
+
+@node Decimal Rounding Mode
+@subsection 十进制舍入模式
+
+十进制舍入模式独立于二进制浮点模式，通过 @code{<fenv.h>} 中声明的两个函数（@file{include/fenv.h}）控制，实现在 @file{libc/src/dfp/}：
+
+@deftypefn Function int fe_dec_setround (int @var{round})
+把十进制舍入模式设为 @var{round}，成功时返回 @code{0}。若 @var{round} 不是下面的 @code{FE_DEC_*} 常量之一，则模式保持不变并返回 @minus{}1。该模式是每线程的。
+@end deftypefn
+
+@deftypefn Function int fe_dec_getround (void)
+以下面的 @code{FE_DEC_*} 常量之一返回当前十进制舍入模式。初始模式是 @code{FE_DEC_TONEAREST}。
+@end deftypefn
+
+模式常量有：
+
+@table @code
+@item FE_DEC_TONEAREST
+就近舍入，平局取偶（值 0）。这是默认值。
+@item FE_DEC_DOWNWARD
+向 @minus{}无穷大舍入（值 1）。
+@item FE_DEC_UPWARD
+向 @math{+}无穷大舍入（值 2）。
+@item FE_DEC_TOWARDZERO
+向零舍入（值 3）。
+@item FE_DEC_TONEARESTFROMZERO
+就近舍入，平局远离零（值 4）。
+@end table
+
+该模式影响每一个会舍入的十进制运算，既包括算术运算符也包括显式函数。例如，设 @code{_Decimal64} @code{x = 1.0DD/3.0DD}、@code{y = 0.25DD}，在 @code{FE_DEC_UPWARD} 下 @code{printf("%.1Df", ...)} 对 @code{x} 打印 @samp{0.4}，在 @code{FE_DEC_DOWNWARD} 下打印 @samp{0.3}；@code{y} 在 @code{FE_DEC_TONEAREST}（平局取偶）下打印 @samp{0.2}，而在 @code{FE_DEC_TONEARESTFROMZERO}（就近远离零）下打印 @samp{0.3}。格式化输出函数把值舍入到请求的精度时也应用同一十进制模式。
+
+@node Decimal String Conversions
+@subsection 十进制字符串转换
+
+@code{<stdlib.h>} 声明 @code{strtodN} 族，@code{<wchar.h>} 声明 @code{wcstodN} 族；@code{<stdlib.h>} 声明 @code{strfromdN}（@file{include/stdlib.h}）。全部实现在 @file{libc/src/dfp/}。
+
+@deftypefun _Decimal32 strtod32 (const char *@var{nptr}, char **@var{endptr})
+@deftypefunx _Decimal64 strtod64 (const char *@var{nptr}, char **@var{endptr})
+@deftypefunx _Decimal128 strtod128 (const char *@var{nptr}, char **@var{endptr})
+@deftypefunx _Decimal32 wcstod32 (const wchar_t *@var{nptr}, wchar_t **@var{endptr})
+@deftypefunx _Decimal64 wcstod64 (const wchar_t *@var{nptr}, wchar_t **@var{endptr})
+@deftypefunx _Decimal128 wcstod128 (const wchar_t *@var{nptr}, wchar_t **@var{endptr})
+这些函数把 @var{nptr} 指向的字符串的初始部分转换为十进制浮点值。接受的文法与 @code{strtod} 相同：可选符号、带可选小数部分和可选指数的十进制数字串、十六进制形式 @code{0x@var{h}.@var{h}p@var{exp}}，或无穷大/NaN 指示符。@code{NAN} 可以带括号中的载荷，例如 @samp{nan(0x2a)}；载荷被保留，可以用 @code{getpayloadd64} 取回。
+
+与二进制 @code{strtod} 不同，结果保留输入数字串隐含的量子：@code{strtod64("1.50", ...)} 得到的值量子为 @math{10^@minus{}2}（打印为 @samp{1.50}），@code{strtod64("1e10", ...)} 的量子为 @math{10^10}，而 @code{strtod64("0.00", ...)} 得到 @code{0.00}。对十六进制输入，使用能精确表示该值的最大量子。若 @var{endptr} 不是空指针，则把它设置为被消耗部分之后的字符（若未执行转换则设置为 @var{nptr}）。上溢返回 @code{DEC_INFINITY}（定向舍入模式下的最大有限值）并把 @code{errno} 置为 @code{ERANGE}；小于最小正规值的不精确结果返回次正规值或零并置 @code{ERANGE}，而精确的次正规结果不带错误地返回。量级低于最小次正规数的结果按十进制舍入模式舍入：它是带 etiny 指数的 @code{+0} 或 @code{-0}（例如 @code{strtod64("1e-32768", ...)} 是指数为 @minus{}398 的 @code{+0}，@code{strtod64("-1e-40000", ...)} 是 @code{-0}），但远离零的定向模式会产生最小次正规数（@code{FE_DEC_UPWARD} 下的 @code{1E-398}）；每种情况下 @code{errno} 都置为 @code{ERANGE}。
+@end deftypefun
+
+@deftypefun int strfromd32 (char *@var{str}, size_t @var{n}, const char *@var{format}, _Decimal32 @var{fp})
+@deftypefunx int strfromd64 (char *@var{str}, size_t @var{n}, const char *@var{format}, _Decimal64 @var{fp})
+@deftypefunx int strfromd128 (char *@var{str}, size_t @var{n}, const char *@var{format}, _Decimal128 @var{fp})
+把 @var{fp} 转换为字符串存入 @var{str}，最多写 @var{n} 个字节（含终止空字符）。@var{format} 的 C23 文法是 @code{%} 后跟可选精度和 @code{a A e E f F g G} 转换之一；标志字符和字段宽度不属于该文法。为兼容起见本实现会解析标志和宽度但不应用它们；畸形的 format 按 @code{%g} 处理。函数返回假定 @var{n} 足够大时本应写入的字符数（不计终止空字符），与 @code{snprintf} 的约定相同；输出在 @code{f} 转换不带精度时保留 @var{fp} 的量子。
+@end deftypefun
+
+@node Decimal printf and scanf
+@subsection 十进制 printf 与 scanf
+
+格式化输出与输入函数接受十进制类型的长度修饰符 @code{H}、@code{D} 和 @code{DD}（C23 7.23.6.1）：@code{H} 对应 @code{_Decimal32}，@code{D} 对应 @code{_Decimal64}，@code{DD} 对应 @code{_Decimal128}。它们与转换 @code{e E f F g G a A} 组合，如 @code{%Df}、@code{%He}、@code{%DDg} 或 @code{%Da}。十进制类型没有默认实参提升，因此长度修饰符必须与实参完全匹配；@option{-Wformat} 在编译期诊断不匹配（@pxref{Format Diagnostics}）。
+
+对于不带精度的 @code{f} 转换，值按其自身的量子渲染：@code{printf("%Df", 1.50DD)} 打印 @samp{1.50}，@code{printf("%Df", 0.00DD)} 打印 @samp{0.00}。对于不带精度的 @code{e} 转换，打印量子的全部有效数字。对于 @code{a} 转换，值按 IEEE 754 为十进制到科学记数法字符串转换规定的科学形式渲染。对于不带精度的 @code{g} 转换，默认精度为 6，当指数小于 @minus{}4 或不小于精度时用科学记数法渲染，除非给出 @code{#} 否则去掉尾随零。给出精度时，值用当前十进制舍入模式（@pxref{Decimal Rounding Mode}）舍入到该数目的有效数字（@code{e}）或小数点后该数目的数字（@code{f}）。
+
+@code{scanf} 族在输入转换 @code{%Df}、@code{%De}、@code{%Dg}、@code{%Da} 及其 @code{H}/@code{DD} 变体中接受相同的修饰符；转换得到的值保留输入数字隐含的量子，因此 @code{sscanf("1.50", "%Df", &x)} 存入的值打印为 @samp{1.50}。
+
+@node Decimal Math Functions
+@subsection 十进制数学函数
+
+@code{<math.h>} 声明 C23 附录 H 和 TS 18661-2 要求的十进制函数。它们分为 @dfn{精确}函数——由 @file{libc/src/dfp/} 中的位级整数软件计算，使每个结果要么精确要么正确舍入——以及由库自己的多精度十进制引擎计算的 @dfn{近似}函数（@pxref{Decimal Approximate Functions}）。
+
+@node Decimal Exact Functions
+@subsection 十进制精确函数
+
+精确组涵盖量子函数、算术原语、舍入与比较函数、分类宏、NaN 载荷函数以及编码转换函数。
+
+@table @code
+@item quantized32 (@var{x}, @var{y})
+@itemx quantized64 (@var{x}, @var{y})
+@itemx quantized128 (@var{x}, @var{y})
+返回取 @var{y} 的量子的 @var{x} 的值。当 @var{x} 的指数能表示 @var{y} 的量子时转换是精确的；否则结果被舍入（引发 inexact）。例如 @code{quantized64(1.5DD, 0.001DD)} 是 @code{1.500}；注意字面量 @code{1.0DD} 的量子是 @math{10^@minus{}1}，所以 @code{quantized64(2.17DD, 1.0DD)} 是 @code{2.2}。
+@item samequantumd32 (@var{x}, @var{y})
+@itemx samequantumd64 (@var{x}, @var{y})
+@itemx samequantumd128 (@var{x}, @var{y})
+当且仅当 @var{x} 与 @var{y} 具有相同的量子时返回非零：@code{samequantumd64(1.50DD, 2.25DD)} 是 1，而 @code{samequantumd64(1.50DD, 2.2DD)} 是 0。
+@item llquantexpd32 (@var{x})
+@itemx llquantexpd64 (@var{x})
+@itemx llquantexpd128 (@var{x}, ...)
+以 @code{long long} 返回 @var{x} 的量子的指数：@code{llquantexpd64(1.50DD)} 是 @minus{}2，@code{llquantexpd64(1e10DD)} 是 10，@code{llquantexpd64(0.001DD)} 是 @minus{}3。零结果携带其字面量的量子，例如 @code{llquantexpd64(0.0DD)} 是 @minus{}1，@code{llquantexpd64(0.000DD)} 是 @minus{}3。
+@item quantumd32 (@var{x})
+@itemx quantumd64 (@var{x})
+@itemx quantumd128 (@var{x})
+以十进制值返回 @var{x} 的量子：@code{quantumd64(1.50DD)} 是 @code{0.01}。
+@item logbd32 (@var{x})
+@itemx logbd64 (@var{x})
+@itemx logbd128 (@var{x})
+@itemx ilogbd32 (@var{x})
+@itemx ilogbd64 (@var{x})
+@itemx ilogbd128 (@var{x})
+@itemx llogbd32 (@var{x})
+@itemx llogbd64 (@var{x})
+@itemx llogbd128 (@var{x})
+返回 @var{x} 的指数。
+@end table
+
+@deftypefn Function _Decimal64 fmad64 (_Decimal64 @var{x}, _Decimal64 @var{y}, _Decimal64 @var{z})
+@deftypefnx Function _Decimal32 fmad32 (_Decimal32 @var{x}, _Decimal32 @var{y}, _Decimal32 @var{z})
+@deftypefnx Function _Decimal128 fmad128 (_Decimal128 @var{x}, _Decimal128 @var{y}, _Decimal128 @var{z})
+这些函数以单次舍入计算 @code{@var{x} * @var{y} + @var{z}}：乘积在加 @var{z} 之前精确形成。例如 @code{fmad64(2.5DD, 1.5DD, 0.25DD)} 是 @code{4.00}（精确值 4.0 舍入到首选量子），而分别舍入的乘法和加法可能不同。
+@end deftypefn
+
+@deftypefn Function _Decimal64 sqrtd64 (_Decimal64 @var{x})
+@deftypefnx Function _Decimal32 sqrtd32 (_Decimal32 @var{x})
+@deftypefnx Function _Decimal128 sqrtd128 (_Decimal128 @var{x})
+返回 @var{x} 的平方根，正确舍入。精确结果保留首选指数：@code{sqrtd64(4.00DD)} 是 @code{2.0}；不精确结果使用该类型的全部精度：@code{sqrtd64(2.00DD)} 是 @code{1.414213562373095}。负操作数返回 NaN。
+@end deftypefn
+
+舍入函数 @code{ceildN}、@code{floordN}、@code{truncdN}、@code{nearbyintdN}、@code{rintdN}、@code{rounddN} 和 @code{roundevendN} 按相应的规则舍入到整数值并保留操作数的量子；@code{roundeven64(0.5DD)} 是 @code{0}（平局取偶）。舍入到整数类型的函数有 @code{lrintdN}、@code{llrintdN}、@code{lrounddN}、@code{llrounddN}、@code{fromfpdN}、@code{ufromfpdN}、@code{fromfpxdN} 和 @code{ufromfpxdN}，它们按相应的规则舍入。比较函数 @code{totalorderd32}、@code{totalorderd64} 和 @code{totalorderd128} 接受指向十进制值的@emph{指针}，当两个值按 IEEE 754 的 @code{totalOrder} 谓词排序时返回非零（该谓词区分 @minus{}0 与 @code{+0}，并按载荷排序 NaN）：设 @code{a = 1.5DD}、@code{b = -1.5DD}，则 @code{totalorderd64(&a, &b)} 是 0，@code{totalorderd64(&b, &a)} 是 1。
+
+分类宏 @code{fpclassify}、@code{signbit}、@code{isfinite}、@code{isinf}、@code{isnan} 和 @code{issignaling} 是类型泛型的，接受十进制实参；@code{fpclassify} 返回 @code{FP_ZERO}、@code{FP_SUBNORMAL}、@code{FP_NORMAL}、@code{FP_INFINITE} 或 @code{FP_NAN}，并且 @code{signbit(-0.0DD)} 非零而 @code{signbit(0.0DD)} 为零。NaN 载荷函数 @code{getpayloaddN}、@code{setpayloaddN} 和 @code{setpayloadsigdN} 接受指向十进制值的指针和一个十进制载荷实参：@code{getpayloadd64(&nand64("0x2a"))} 是 42，而 @code{setpayloadd64(&n, (_Decimal64)42)} 存入一个载荷为 42 的安静 NaN。
+
+编码转换函数把十进制值的两种 IEEE 754 编码暴露出来：
+
+@smallexample
+void encodebind32  (unsigned char @var{out}[4],  const _Decimal32  *@var{x});
+void decodebind32  (_Decimal32  *@var{x}, const unsigned char @var{in}[4]);
+void encodebind64  (unsigned char @var{out}[8],  const _Decimal64  *@var{x});
+void decodebind64  (_Decimal64  *@var{x}, const unsigned char @var{in}[8]);
+void encodebind128 (unsigned char @var{out}[16], const _Decimal128 *@var{x});
+void decodebind128 (_Decimal128 *@var{x}, const unsigned char @var{in}[16]);
+void encodedecd32  (unsigned char @var{out}[4],  const _Decimal32  *@var{x});
+void decodedecd32  (_Decimal32  *@var{x}, const unsigned char @var{in}[4]);
+void encodedecd64  (unsigned char @var{out}[8],  const _Decimal64  *@var{x});
+void decodedecd64  (_Decimal64  *@var{x}, const unsigned char @var{in}[8]);
+void encodedecd128 (unsigned char @var{out}[16], const _Decimal128 *@var{x});
+void decodedecd128 (_Decimal128 *@var{x}, const unsigned char @var{in}[16]);
+@end smallexample
+
+@noindent
+@code{encodebindN} 以本机字节序存储 @code{*@var{x}} 的 BID 表示（对 @code{_Decimal64} 中的 @code{1.50DD}，小端主机上的字节是 @code{96 00 00 00 00 00 80 31}，即 @code{0x3180000000000096}）；@code{encodedecdN} 存储同一个值，但系数为密集打包十进制（DPD）形式。@code{decode@dots{}} 函数执行逆转换，因此 @code{decodebind64} 和 @code{decodedecd64} 能往返其编码器产生的任何值。
+
+@node Decimal Approximate Functions
+@subsection 十进制近似函数
+
+其余的十进制数学函数是@dfn{近似}的：它们由库自己的多精度十进制引擎（@file{libc/src/dfp/trans/trans_mpd.c} 与 @file{libc/src/dfp/trans/trans_core.c}）计算；不调用任何二进制 @code{<math.h>} 例程，结果按当前十进制舍入模式（@pxref{Decimal Rounding Mode}）舍入到十进制类型的精度。该组包括指数与对数函数（@code{expdN}、@code{exp2dN}、@code{exp10dN}、@code{expm1dN}、@code{exp2m1dN}、@code{exp10m1dN}、@code{logdN}、@code{log2dN}、@code{log10dN}、@code{log1pdN}、@code{log2p1dN}、@code{log10p1dN}、@code{logp1dN}）、幂函数 @code{powdN}、三角函数（@code{sindN}、@code{cosdN}、@code{tandN}、@code{asindN}、@code{acosdN}、@code{atandN}、@code{atan2dN} 及 @code{@dots{}pidN} 变体）、双曲函数（@code{sinhdN}、@code{coshdN}、@code{tanhdN}、@code{asinhdN}、@code{acoshdN}、@code{atanhdN}）、误差与伽马函数（@code{erfd32}、@code{erfd64}、@code{erfd128}、@code{erfcdN}、@code{lgammadN}、@code{tgammadN}）以及杂项函数 @code{hypotdN}、@code{cbrtdN}、@code{rsqrtdN}、@code{fmoddN}、@code{remainderdN}、@code{nextupdN}、@code{nextdowndN}、@code{nextafterdN}、@code{nexttowarddN}、@code{fdimdN}、@code{fmaxdN}、@code{fmindN}、@code{fmaximumdN}、@code{fminimumdN}、@code{copysigndN}、@code{frexpdN}、@code{ldexpdN}、@code{modfdN}、@code{scalbndN}、@code{scalblndN}、@code{compoundndN}、@code{powndN}、@code{rootndN} 和 @code{powrdN}。
+
+在测试范围内结果是正确舍入的：把 3,600 个随机用例与 70 位参考值比较，最坏误差为 0.500 ulp；例如 @code{expd64(1.0DD)} 是 @code{2.718281828459045}，@code{logd64(10.0DD)} 是 @code{2.302585092994046}，@code{powd64(2.0DD, 0.5DD)} 是 @code{1.414213562373095}，@code{erfd32(1.0DF)} 是 @code{0.8427008}，@code{erfd64(1.0DD)} 是 @code{0.8427007929497149}，而 @code{tgammad64(5.0DD)} 是 @code{24}。精确可表示为操作数十的幂的函数在可能时保留理想指数：@code{log2d64(8.0DD)} 是 @code{3e+00}，@code{exp10d64(3.0DD)} 是 @code{1e+03}，而 @code{powd64(10.0DD, 2.0DD)} 是 @code{1e+02}（理想系数的尾随零向理想指数方向剥离）。
+
+@node Decimal Environment
+@subsection 十进制环境与错误处理
+
+十进制算术参与 @code{<fenv.h>} 的浮点环境：不精确结果置 @code{FE_INEXACT}，上溢到无穷大置 @code{FE_OVERFLOW} 和 @code{FE_INEXACT}，除以零系数置 @code{FE_DIVBYZERO}；这些标志可以像二进制运算一样用 @code{fetestexcept} 测试、用 @code{feclearexcept} 清除。十进制舍入模式独立于二进制模式（@pxref{Decimal Rounding Mode}），不受 @code{fesetround} 影响。
+
+定义域错误遵循二进制函数的约定：无效运算（如对负操作数求 @code{sqrtd64}）返回 NaN，可能失败的函数返回文档记载的超出范围的值。十进制支持的已知限制列在 @ref{Decimal Limitations} 中。
+
+@node Decimal Limitations
+@subsection 十进制的限制
+
+已知有以下偏差与限制：
+
+@itemize @bullet
+@item
+@code{strfromdN} 函数在格式串中为兼容起见接受标志和宽度但不应用它们，因为这些函数的 C23 文法只允许精度。
+@item
+@code{DEC_EVAL_METHOD} 是 @code{0}；没有选择其他求值方法的编译期选项。
+@end itemize

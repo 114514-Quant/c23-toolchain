@@ -1,0 +1,247 @@
+@c doc/invoke.texi
+@node Invoking c23cc
+@chapter Invoking @command{c23cc}
+@cindex invoking @command{c23cc}
+@cindex options, command-line
+@cindex input files
+
+The @command{c23cc} driver accepts a list of options and input file names in
+any order.  Preprocessing, compilation, assembly and linking all happen inside
+one process; @command{c23cc} never starts another program
+(@file{C23/Driver/Main.lean}).  The driver recognizes the GCC-compatible
+option subset described in this chapter; the option parser itself is
+@code{parseArgs} in @file{C23/Driver/Options.lean}, and every statement below
+is based on that code.
+
+@cindex input files, suffixes
+@cindex suffixes of input files
+Input files are classified by their suffix (@file{C23/Driver/Main.lean}).
+Files ending in @file{.c} are C source files; they are preprocessed, parsed,
+semantically analyzed, lowered to IR, optimized, and turned into assembly.
+Files ending in @file{.s} are assembly files; they are assembled.  Files
+ending in @file{.o} are relocatable object files, and files ending in
+@file{.a} are static archives whose members are pulled in on demand; both are
+meaningful only when linking, and using one with @option{-c}, @option{-S} or
+@option{-E} produces the diagnostic @samp{linker input file '@var{file}'
+unused because linking not done}.  Any other suffix is rejected with
+@samp{c23cc: error: unsupported input file '@var{file}'}.
+
+@cindex options and input files, mixing
+Options and input files may be intermixed freely on the command line; they
+are processed from left to right.  An argument that does not start with
+@option{-} is an input file name.  If more than one of @option{-E},
+@option{-S} and @option{-c} is given, the last one on the command line takes
+effect.  Options are case-sensitive: @option{-o} and @option{-O} are
+different options.
+
+@cindex combining single-letter options
+You cannot combine single-letter options, even when the combined form would
+be unambiguous: @command{c23cc} parses each argument on its own, so
+@option{-Ec} is rejected as an unknown option rather than read as
+@option{-E} followed by @option{-c}.
+
+@cindex option arguments
+Most options take no argument.  Eleven options take their argument as the
+next command-line argument: @option{-o}, @option{-I}, @option{-isystem},
+@option{-iquote}, @option{-idirafter}, @option{-include}, @option{-imacros},
+@option{-MF}, @option{-MT}, @option{-MQ} and @option{-x}.  Of these,
+@option{-I}, @option{-MF}, @option{-MT}, @option{-MQ} and @option{-x}
+additionally accept the attached form (@option{-I@var{dir}},
+@option{-MF@var{file}}, @option{-MT@var{target}}, @option{-x@var{language}}).
+The remaining argument-taking options accept only the attached form, with
+the argument glued to the option: @option{-D@var{name}[=@var{value}]},
+@option{-U@var{name}}, @option{-L@var{dir}}, @option{-l@var{library}} and
+@option{--sysroot=@var{dir}}.  If @option{-o} or @option{-isystem} is the
+last argument on the command line, so that no argument follows,
+@command{c23cc} reports @samp{c23cc: error: unknown option '@var{option}'};
+the other options that take a separate argument report @samp{c23cc: error:
+missing argument to '@var{option}'} instead.  @option{-I} is the one
+exception: as the last argument it is accepted, with the empty string taken
+as the directory name, because its attached form is matched first.  This is
+an implementation boundary, not a documented behavior; do not rely on it.
+
+@cindex order of options, significant
+The order of some options is significant.  Include directories are searched
+in the order given: for a quoted @code{#include}, the directory of the
+including file first, then the @option{-iquote} directories in
+command-line order, then the directory of the main source file, then the
+@option{-I} directories in command-line order, then the @option{-isystem}
+directories in command-line order, then the sysroot's @file{include}
+directory (unless @option{-nostdinc} was given), and finally the
+@option{-idirafter} directories in command-line order; for an
+angle-bracket @code{#include}, the same list without the directory of the
+including file, without the @option{-iquote} directories and without the
+directory of the main source file (@file{C23/PP/Directive.lean}).  Library
+search directories are scanned in the order given: @option{-L} directories
+in command-line order, then the sysroot's @file{lib} directory.  Libraries
+named with @option{-l} are searched in the order given, and the default
+library @file{libc.a} is linked last, unless @option{-lc} was given
+explicitly or @option{-nostdlib} suppresses it.  Macro definitions are
+collected in command-line order, with a later @option{-D} of the same name
+replacing an earlier one; all @option{-U} options are applied after all
+@option{-D} options, so @option{-U} cancels a @option{-D} of the same name
+regardless of where the two appear on the command line
+(@file{C23/PP/Directive.lean}).
+
+@cindex ignored options
+@cindex options, accepted and ignored
+GCC options that @command{c23cc} does not implement are never silently
+ignored: an unknown @option{-W@var{name}} produces
+@samp{c23cc: warning: unknown warning option '-W@var{name}'
+[-Wunsupported-option]}
+(an unknown @option{-Wno-@var{name}} is accepted quietly, as in GCC), and
+an unknown option of the @option{-f} or @option{-m} families produces
+@samp{c23cc: warning: unrecognized command-line option
+'@var{option}'}; compilation then continues
+(@file{C23/Driver/Options.lean}, @code{parseArgs}).  The options that
+are implemented work as in GCC: @option{-std=} selects the language
+revision (@pxref{C Dialect Options}), @option{-W@var{name}},
+@option{-Werror}, @option{-pedantic} and @option{-w} control the
+warnings (@pxref{Warning Options}), @option{-g} emits DWARF 4 debug
+information (@pxref{Debugging Options}) and @option{-O1}/@option{-O2}
+enable the optimizer (@pxref{Optimize Options}).  @option{-static} and
+@option{-pthread} are accepted and do nothing, because every executable
+is statically linked and the thread library is always part of
+@file{libc.a} (@option{-static} cannot be combined with
+@option{-shared}).  @option{-shared} builds a shared object instead of
+an executable (@pxref{Link Options}).  Options that request something
+the toolchain cannot do,
+such as @option{-m32}, @option{-march=native},
+@option{-ansi} or @option{-std=c99}, are errors.
+
+@cindex unknown options
+@cindex exit status
+Any other argument starting with @option{-} is rejected with the diagnostic
+@samp{c23cc: error: unknown option '@var{option}'}, and @command{c23cc}
+exits with status 1.  Diagnostics are written to standard error; the exit
+status is 0 when the requested operation succeeds and 1 on any error.
+Invoking @command{c23cc} with no input files (and without
+@option{--version} or @option{--help}, which are handled before the
+arguments are parsed) reports @samp{c23cc: error: no input files} and
+exits with status 1.
+
+@menu
+* Option Summary::
+* Overall Options::
+* C Dialect Options::
+* Diagnostic Message Formatting Options::
+* Warning Options::
+* Debugging Options::
+* Optimize Options::
+* Preprocessor Options::
+* Assembler Options::
+* Link Options::
+* Directory Options::
+* Code Gen Options::
+* Developer Options::
+* Machine-Dependent Options::
+* Environment Variables::
+@end menu
+
+@node Option Summary
+@section Option Summary
+@cindex option summary
+@cindex options, classes of
+
+Here is a summary of all the options accepted by @command{c23cc}, grouped by
+type.  Explanations are in the following sections.  Every option literal that
+the parser in @file{C23/Driver/Options.lean} recognizes appears exactly once
+in this summary, including the options it recognizes only to reject them with
+an error; classes for which no option exists are marked as having none.
+
+@table @emph
+@item Overall Options
+@xref{Overall Options}.
+@smallexample
+--help  -c  -E  -S  -o @var{file}  -fsyntax-only  -pipe  -save-temps  -v  -x @var{language}  --version
+@end smallexample
+
+@item C Dialect Options
+@xref{C Dialect Options}.
+@smallexample
+-std=@var{standard}  -ansi  -trigraphs
+@end smallexample
+
+@item Diagnostic Message Formatting Options
+@xref{Diagnostic Message Formatting Options}.
+@smallexample
+-fmax-errors=@var{n}
+@end smallexample
+
+@item Warning Options
+@xref{Warning Options}.
+@smallexample
+-w  -W  -Wall  -Wextra  -Werror  -Werror=@var{flag}  -Wno-error
+-Wno-error=@var{flag}  -Wpedantic  -pedantic  -pedantic-errors
+-Wfatal-errors  -fpermissive  -Wno-@var{name}  -W@var{name}
+-Wl,@var{opts}  -Wa,@var{opts}  -Wp,@var{opts}
+@end smallexample
+
+@item Debugging Options
+@xref{Debugging Options}.
+@smallexample
+-g  -g0  -g@var{option}
+@end smallexample
+
+@item Optimize Options
+@xref{Optimize Options}.
+@smallexample
+-O0  -O1  -O2  -O3  -Ofast  -Og  -Os  -Oz  -O@var{number}  -O
+@end smallexample
+
+@item Preprocessor Options
+@xref{Preprocessor Options}.
+@smallexample
+-D@var{name}[=@var{value}]  -U@var{name}
+-dM  -dD  -dI  -H  -imacros @var{file}  -include @var{file}  -P  -undef
+-M  -MM  -MD  -MMD  -MP  -MG  -MF @var{file}  -MT @var{target}  -MQ @var{target}
+-Wp,-MD,@var{file}  -Wp,-MMD,@var{file}
+@end smallexample
+
+@item Assembler Options
+@xref{Assembler Options}.
+No options of this class are recognized; see that section.
+
+@item Link Options
+@xref{Link Options}.
+@smallexample
+-l@var{library}  -nostartfiles  -nostdlib  -static  -pthread  -shared
+-Wl,-soname,@var{name}
+@end smallexample
+
+@item Directory Options
+@xref{Directory Options}.
+@smallexample
+-I@var{dir}  -isystem @var{dir}  -iquote @var{dir}  -idirafter @var{dir}  -L@var{dir}  -nostdinc  --sysroot=@var{dir}
+@end smallexample
+
+@item Code Gen Options
+@xref{Code Gen Options}.
+@smallexample
+-fPIC  -fpic  -fno-pic  -fno-PIC  -fPIE  -fpie  -pie  -ftls-model=@var{model}
+@end smallexample
+
+@item Developer Options
+@xref{Developer Options}.
+@smallexample
+--emit-ir
+@end smallexample
+
+@item Machine-Dependent Options
+@xref{Machine-Dependent Options}.
+@smallexample
+-m64  -march=x86-64  -march=x86-64-v2  -march=x86-64-v3  -march=x86-64-v4
+@end smallexample
+@option{-m64} and @option{-march=x86-64} (also with the suffixes
+@option{-v2}, @option{-v3} and @option{-v4}) are accepted and do nothing,
+because they describe the only target; @option{-march=native} and every
+other @option{-march=} target are errors, as are @option{-m32},
+@option{-m16} and @option{-mx32}; every other @option{-m} option produces
+an @samp{unrecognized command-line option} warning and is ignored.
+
+@item Environment Variables
+@xref{Environment Variables}.
+@smallexample
+C23_SYSROOT
+@end smallexample
+@end table

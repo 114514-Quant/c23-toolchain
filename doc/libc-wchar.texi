@@ -1,0 +1,576 @@
+@c doc/libc-wchar.texi -- DOC-LIBC-WCHAR
+@node Wide Character and Unicode Utilities
+@section Wide Character and Unicode Utilities
+@cindex wide characters
+@cindex Unicode utilities
+@cindex multibyte characters
+
+The header @code{<wchar.h>} (@file{include/wchar.h}) declares the
+wide-character string, memory, numeric-conversion, restartable-multibyte,
+formatted-input/output and time-formatting functions of C23 clause 7.31.
+The header @code{<uchar.h>} declares the Unicode conversions of C23 clause
+7.30 between the narrow (UTF-8) multibyte encoding and the fixed-width
+character types @code{char8_t}, @code{char16_t} and @code{char32_t}.
+
+Every function declared in the two headers is implemented.  The
+implementations are organized as follows: the wide string and memory
+functions and @code{wcsftime} live in @file{libc/src/wchar/wstr.c}; the
+single-byte/wide conversion and the restartable multibyte functions in
+@file{libc/src/wchar/wchar.c}; the numeric conversions in
+@file{libc/src/wchar/wconv.c}; the wide input/output in
+@file{libc/src/wchar/wio.c}; the wide formatted output and input in
+@file{libc/src/wchar/wprintf.c} and @file{libc/src/wchar/wscanf.c}; and
+the Unicode conversions in @file{libc/src/uchar/uchar.c}.  All of them
+share the strict UTF-8 codec of @file{libc/src/wchar/utf8.h}.
+
+@menu
+* Wide Character Types and Constants::
+* Strict UTF-8 Validation::
+* Restartable Multibyte Conversion::
+* Wide String and Memory Functions::
+* Wide Numeric Conversion Functions::
+* Wide Character File Input and Output::
+* Wide Formatted Output::
+* Wide Formatted Input::
+* Unicode Conversion Functions::
+* Wide Character Time Formatting::
+@end menu
+
+@node Wide Character Types and Constants
+@subsection Wide Character Types and Constants
+@cindex wchar_t
+@cindex wint_t
+@cindex mbstate_t
+@cindex WEOF
+
+The wide-character model is fixed by the target (@file{docs/DESIGN.md},
+section 2):
+
+@table @code
+@item wchar_t
+A typedef for @code{int}.  A @code{wchar_t} holds one wide character as a
+UTF-32 code unit, so a valid wide character is a code point in
+@code{0x0000}..@code{0x10FFFF}.  @code{WCHAR_MIN} is
+@code{(-2147483647 - 1)} and @code{WCHAR_MAX} is @code{2147483647}; both
+are also defined by @code{<stdint.h>} (@file{include/stdint.h}), which
+spells them identically.
+
+@item wint_t
+A typedef for @code{unsigned int}.  @code{WEOF} is defined as
+@code{((wint_t)0xffffffffu)}: a @code{wint_t} value that cannot name any
+valid wide character.  @code{<wctype.h>} spells the type and the macro
+identically (@file{include/wctype.h}), so the headers can be included
+together in any order.
+
+@item mbstate_t
+A struct with two @code{unsigned int} members (@code{__c23_count} and
+@code{__c23_value}).  The layout is private to the implementation; an
+all-zero object (or a zero-initialized one) is the initial conversion
+state, and @code{mbsinit} reports exactly that.  The state holds the
+pending bytes of an incomplete UTF-8 sequence (at most three), so no
+conversion ever needs more than the 8 bytes of the struct.
+@end table
+
+@code{<uchar.h>} additionally defines @code{char8_t} as a typedef for
+@code{unsigned char}, @code{char16_t} for @code{unsigned short} and
+@code{char32_t} for @code{unsigned int} (C23 clause 7.30p3 declares
+the three as typedefs, not keywords, in C — @code{char16_t} is
+@code{uint_least16_t} and @code{char32_t} is @code{uint_least32_t}
+there, and this target spells them @code{unsigned short} and
+@code{unsigned int}; the definitions are guarded so that C++
+compilers, where they are keywords, are not affected).
+It also defines
+@code{__STDC_UTF_8__} and @code{__STDC_UTF_16__} as @code{1}: the library
+treats @code{char8_t} strings as UTF-8 and @code{char16_t} strings as
+UTF-16.
+
+Both headers define @code{NULL} (if not already defined) and their own
+@code{size_t} and @code{mbstate_t} spellings identical to
+@code{<stddef.h>}; @code{<wchar.h>} additionally defines @code{FILE}
+and @code{va_list} identical to @code{<stdio.h>} and @code{<stdarg.h>}
+(@file{include/wchar.h}, @file{include/uchar.h}).
+
+@node Strict UTF-8 Validation
+@subsection Strict UTF-8 Validation
+@cindex UTF-8, strict validation
+@cindex overlong encodings
+@cindex surrogate code points
+
+All multibyte conversions share one strict codec,
+@file{libc/src/wchar/utf8.h}.  Decoding rejects:
+
+@itemize @bullet
+@item
+overlong encodings (for example @code{0xC0 0xAF} for U+002F);
+@item
+UTF-16 surrogate code points U+D800..U+DFFF;
+@item
+code points above U+10FFFF;
+@item
+sequences of five or more bytes, and any byte that cannot start a
+well-formed sequence (continuation bytes @code{0x80}..@code{0xBF} as a
+lead byte, @code{0xC0}/@code{0xC1}, and @code{0xF5}..@code{0xFF});
+@item
+a continuation byte outside the range permitted after its lead byte
+(@code{0xE0} requires @code{0xA0}..@code{0xBF}, @code{0xED} requires
+@code{0x80}..@code{0x9F}, @code{0xF0} requires @code{0x90}..@code{0xBF},
+@code{0xF4} requires @code{0x80}..@code{0x8F}).
+@end itemize
+
+Encoding produces the canonical 1..4 byte form and refuses surrogate code
+points and values above U+10FFFF (the encoder reports them as invalid).
+A rejected sequence sets @code{errno} to @code{EILSEQ} in the functions
+below and leaves the conversion state reset to the initial state.
+
+@node Restartable Multibyte Conversion
+@subsection Restartable Multibyte Conversion
+@cindex restartable multibyte conversion
+@cindex mbrtowc
+@cindex mbsinit
+
+These functions convert between the UTF-8 multibyte encoding and
+@code{wchar_t} (UTF-32).  They are @dfn{restartable}: an incomplete
+sequence is remembered in the caller's @code{mbstate_t} and the next call
+continues where the previous one stopped.
+
+@ftable @code
+@item wint_t btowc(int c)
+Converts the single-byte character @code{c} to its wide counterpart.
+Because a single-byte UTF-8 character is exactly U+0000..U+007F,
+@code{btowc} returns @code{WEOF} when @code{c} is @code{EOF} or
+@code{(unsigned)c >= 0x80}, and otherwise @code{(wint_t)(unsigned char)c}.
+
+@item wint_t wctob(wint_t c)
+The inverse of @code{btowc}: returns @code{EOF} when @code{c} is
+@code{WEOF} or @code{c >= 0x80}, otherwise the byte value @code{(int)c}.
+
+@item int mbsinit(const mbstate_t *ps)
+Returns nonzero when @code{ps} is a null pointer or describes the initial
+conversion state (@code{__c23_count == 0}); otherwise zero.
+
+@item size_t mbrlen(const char *restrict s, size_t n, mbstate_t *restrict ps)
+Inspects @code{n} bytes without producing a wide character; equivalent to
+@code{mbrtowc} with a null destination.  A null @code{ps} selects an
+internal static state object, which is @emph{not} reset between calls.
+A null @code{s} resets the state and returns 0.  Otherwise the return
+value is 0 for the null character, the number of bytes of a complete
+character, @code{(size_t)-2} when the next @code{n} bytes form an
+incomplete sequence (state saved), or @code{(size_t)-1} for an invalid
+sequence (@code{errno} is set to @code{EILSEQ}).
+
+@item size_t mbrtowc(wchar_t *restrict pwc, const char *restrict s, size_t n, mbstate_t *restrict ps)
+Converts one multibyte character.  @code{pwc} may be a null pointer to
+advance the state only.  A null @code{s} resets @code{*ps} (when
+@code{ps} is not null) to the initial state and returns 0.  A null
+@code{ps} selects an internal state object.  Return values are as for
+@code{mbrlen}: 0 for the null wide character, the number of bytes
+consumed for a complete character, @code{(size_t)-2} for an incomplete
+sequence, @code{(size_t)-1} for an invalid sequence with @code{errno}
+set to @code{EILSEQ}.
+
+@item size_t mbsrtowcs(wchar_t *restrict dst, const char **restrict src, size_t len, mbstate_t *restrict ps)
+Converts the null-terminated multibyte string starting at @code{**src}.
+When @code{dst} is a null pointer, the function returns the number of
+wide characters the string would occupy (excluding the terminator) and
+does not modify @code{*src}.  When @code{dst} is not null, at most
+@code{len} wide characters are stored; if the terminating null wide
+character would exceed @code{len}, the function stores the first
+@code{len} characters, points @code{*src} at the first unconverted byte
+and returns the number stored without null-terminating @code{dst};
+otherwise it stores the terminator, sets @code{*src} to a null pointer
+and returns the number of wide characters stored.  A null @code{src} or
+a null @code{**src} makes the function return @code{(size_t)-1}.  A
+truncated string (the input ends inside a character before the
+terminator) is treated as an encoding error: @code{errno} is set to
+@code{EILSEQ}.
+
+@item size_t wcrtomb(char *restrict s, wchar_t wc, mbstate_t *restrict ps)
+Converts one wide character to UTF-8.  A null @code{s} resets the state
+and returns 1.  The null wide character stores one zero byte and resets
+the state.  A value that is not a scalar value (a surrogate code point or
+a value above U+10FFFF) sets @code{errno} to @code{EILSEQ} and returns
+@code{(size_t)-1}.  Otherwise 1 to 4 bytes are written.  Because the
+encoding is stateless, @code{ps} is otherwise unused.
+
+@item size_t wcsrtombs(char *restrict dst, const wchar_t **restrict src, size_t len, mbstate_t *restrict ps)
+The inverse of @code{mbsrtowcs}.  When @code{dst} is a null pointer, the
+function returns the number of bytes the string would occupy (excluding
+the terminator) and does not modify @code{*src}.  When @code{dst} is not
+null, bytes are written until the terminator; if the next character
+would not fit in @code{len} bytes, the function stops before it, points
+@code{*src} at the first unconverted wide character and returns the
+number of bytes written; at the terminating null wide character it
+stores one zero byte when it fits (and sets @code{*src} to a null
+pointer), otherwise it points @code{*src} at the terminating wide
+character.  A wide character that is not a scalar value sets
+@code{errno} to @code{EILSEQ}.
+@end ftable
+
+@node Wide String and Memory Functions
+@subsection Wide String and Memory Functions
+@cindex wide string functions
+@cindex wide memory functions
+
+The wide string functions mirror the byte functions of @code{<string.h>}
+(@file{libc/src/wchar/wstr.c}).  The collation order of the @code{"C"}
+locale is by code unit, so @code{wcscoll} behaves exactly like
+@code{wcscmp} and @code{wcsxfrm} copies the string unchanged (returning
+its length).
+
+@ftable @code
+@item size_t wcslen(const wchar_t *s)
+Length of the wide string.
+
+@item wchar_t *wcscpy(wchar_t *restrict s1, const wchar_t *restrict s2)
+@itemx wchar_t *wcsncpy(wchar_t *restrict s1, const wchar_t *restrict s2, size_t n)
+Copy.  @code{wcsncpy} copies at most @code{n} characters and pads with
+null wide characters up to @code{n} when @code{s2} is shorter.
+
+@item wchar_t *wcscat(wchar_t *restrict s1, const wchar_t *restrict s2)
+@itemx wchar_t *wcsncat(wchar_t *restrict s1, const wchar_t *restrict s2, size_t n)
+Copy and append.  @code{wcsncat} appends at most @code{n} characters and
+always null-terminates.
+
+@item wchar_t *wmemcpy(wchar_t *restrict s1, const wchar_t *restrict s2, size_t n)
+@itemx wchar_t *wmemmove(wchar_t *s1, const wchar_t *s2, size_t n)
+@itemx wchar_t *wmemset(wchar_t *s, wchar_t c, size_t n)
+Copy @code{n} wide characters from @code{s2} into @code{s1}, copy
+@code{n} wide characters even when source and destination overlap, and
+fill @code{n} wide characters with @code{c}.  All three return the
+destination pointer.
+
+@item int wcscmp(const wchar_t *s1, const wchar_t *s2)
+@itemx int wcsncmp(const wchar_t *s1, const wchar_t *s2, size_t n)
+@itemx int wmemcmp(const wchar_t *s1, const wchar_t *s2, size_t n)
+Comparison by code unit values (the sign convention is the usual
+negative/zero/positive one).
+
+@item int wcscoll(const wchar_t *s1, const wchar_t *s2)
+Locale collation; identical to @code{wcscmp} in the @code{"C"} locale.
+
+@item wchar_t *wcschr(const wchar_t *s, wchar_t c)
+@itemx wchar_t *wcsrchr(const wchar_t *s, wchar_t c)
+@itemx wchar_t *wmemchr(const wchar_t *s, wchar_t c, size_t n)
+Search for the first occurrence, the last occurrence, and the first
+occurrence among the first @code{n} elements.  @code{wcschr} and
+@code{wcsrchr} also consider the terminating null character when
+searching for it.
+
+@item wchar_t *wcspbrk(const wchar_t *s1, const wchar_t *s2)
+First occurrence of any character from @code{s2}.
+
+@item size_t wcsspn(const wchar_t *s1, const wchar_t *s2)
+@itemx size_t wcscspn(const wchar_t *s1, const wchar_t *s2)
+Length of the initial segment consisting of (or not consisting of)
+characters from @code{s2}.
+
+@item wchar_t *wcsstr(const wchar_t *s1, const wchar_t *s2)
+Substring search; an empty @code{s2} returns @code{(wchar_t *)s1}.
+
+@item wchar_t *wcstok(wchar_t *restrict s1, const wchar_t *restrict s2, wchar_t **restrict ptr)
+Split into tokens; the caller's @code{ptr} holds the scan position
+between calls.  A null @code{s1} continues from @code{**ptr}.
+@end ftable
+
+@node Wide Numeric Conversion Functions
+@subsection Wide Numeric Conversion Functions
+@cindex wide numeric conversion
+@cindex wcstol
+@cindex wcstod
+
+The numeric conversions of @code{<wchar.h>} (@file{libc/src/wchar/wconv.c})
+copy the leading run of ASCII wide characters of the input into a narrow
+buffer and reuse the narrow implementations of @code{<stdlib.h>}
+(@file{libc/src/conv/strtol.c}, @file{libc/src/conv/strtod.c}).  The
+numeric grammar is ASCII-only, so the consumed byte count equals the
+consumed wide-character count and the @code{endptr} semantics are exact.
+
+@ftable @code
+@item double wcstod(const wchar_t *restrict nptr, wchar_t **restrict endptr)
+@itemx float wcstof(const wchar_t *restrict nptr, wchar_t **restrict endptr)
+@itemx long double wcstold(const wchar_t *restrict nptr, wchar_t **restrict endptr)
+Convert the initial part of the string to @code{double}, @code{float} and
+@code{long double}.  The conversion rules, rounding and @code{errno}
+behavior (@code{ERANGE} on overflow and underflow) are those of the
+narrow @code{strtod} family.
+
+@item long wcstol(const wchar_t *restrict nptr, wchar_t **restrict endptr, int base)
+@itemx unsigned long wcstoul(const wchar_t *restrict nptr, wchar_t **restrict endptr, int base)
+@itemx long long wcstoll(const wchar_t *restrict nptr, wchar_t **restrict endptr, int base)
+@itemx unsigned long long wcstoull(const wchar_t *restrict nptr, wchar_t **restrict endptr, int base)
+Convert to the integer types in @code{base} 2..36 (or 0 for
+prefix-detected bases), with the same rules, @code{errno} behavior
+(@code{ERANGE} on overflow) and clamping to @code{LONG_MAX}/@code{LONG_MIN}
+(and the unsigned counterparts) as the narrow @code{strtol} family.
+@end ftable
+
+If the memory for the narrow copy cannot be allocated, the functions
+return 0 and set @code{*endptr} (when @code{endptr} is not a null
+pointer) to @code{nptr}, so the input is reported as not converted.
+
+@node Wide Character File Input and Output
+@subsection Wide Character File Input and Output
+@cindex wide character file input and output
+
+Streams are byte streams carrying UTF-8 (@file{libc/src/stdio/stdio.c}
+provides the byte layer; the wide layer is @file{libc/src/wchar/wio.c}).
+There is no separate wide buffering: @code{fgetwc} decodes one character
+byte by byte through the byte input primitive, pushing the bytes of an
+aborted sequence back, and @code{fputwc} encodes with the shared encoder
+and writes the bytes.
+
+@ftable @code
+@item wint_t fgetwc(FILE *stream)
+Reads and decodes one character.  When the stream ends in the middle of
+a sequence, the bytes read so far are pushed back and @code{WEOF} is
+returned (end of file).  When a byte is invalid in its position, the
+offending byte is consumed, the earlier bytes of the sequence are pushed
+back, @code{errno} is set to @code{EILSEQ} and @code{WEOF} is returned.
+
+@item wchar_t *fgetws(wchar_t *restrict s, int n, FILE *restrict stream)
+Reads up to @code{n - 1} wide characters, stopping after a newline, and
+null-terminates.  Returns @code{s}, or a null pointer when @code{n <= 0}
+or when end-of-file/error occurs before any character was read.
+
+@item wint_t fputwc(wchar_t c, FILE *stream)
+Encodes @code{c} and writes it.  A value that is not a scalar value sets
+@code{errno} to @code{EILSEQ}.  On success the character written is
+returned; on error @code{WEOF}.
+
+@item int fputws(const wchar_t *restrict s, FILE *restrict stream)
+Writes the wide string as UTF-8 bytes; returns @code{EOF} (-1) on error,
+0 on success.
+
+@item wint_t getwc(FILE *stream)
+@itemx wint_t getwchar(void)
+@itemx wint_t putwc(wchar_t c, FILE *stream)
+@itemx wint_t putwchar(wchar_t c)
+Equivalent to @code{fgetwc}, @code{fgetwc(stdin)}, @code{fputwc} and
+@code{fputwc(c, stdout)} respectively.
+
+@item wint_t ungetwc(wint_t c, FILE *stream)
+Pushes @code{c} back onto @code{stream} by encoding it and pushing its
+UTF-8 bytes back in reverse order, so the next @code{fgetwc} reads the
+same character again.  Returns @code{c}, or @code{WEOF} when @code{c}
+is @code{WEOF} or not a scalar value.
+
+@item int fwide(FILE *stream, int mode)
+Stream orientation.  This implementation does not track orientation:
+streams are byte streams and wide and narrow operations may be mixed
+freely.  @code{fwide} only reports the request: it returns a positive
+value when @code{mode > 0}, a negative value when @code{mode < 0} and 0
+when @code{mode == 0}.  This matches the C23 signature but not its
+semantics, where @code{fwide} sets the orientation of a stream that has
+none and mixed access is undefined.
+@end ftable
+
+@node Wide Formatted Output
+@subsection Wide Formatted Output
+@cindex wide formatted output
+@cindex fwprintf
+
+The six wide output functions translate the wide format string into a
+narrow one and run the shared narrow core
+(@file{libc/src/wchar/wfmt.h}, @file{libc/src/wchar/wprintf.c}):
+
+@ftable @code
+@item int fwprintf(FILE *restrict stream, const wchar_t *restrict format, ...)
+@itemx int vfwprintf(FILE *restrict stream, const wchar_t *restrict format, va_list arg)
+Write to a stream; the core's UTF-8 output is written to the byte stream
+unchanged while the number of wide characters produced is counted by
+decoding it.
+
+@item int swprintf(wchar_t *restrict ws, size_t n, const wchar_t *restrict format, ...)
+@itemx int vswprintf(wchar_t *restrict ws, size_t n, const wchar_t *restrict format, va_list arg)
+Write into a wide buffer of @code{n} characters; the core output is
+decoded back into wide characters.
+
+@item int wprintf(const wchar_t *restrict format, ...)
+@itemx int vwprintf(const wchar_t *restrict format, va_list arg)
+Like @code{fwprintf} on @code{stdout}.
+@end ftable
+
+The translation has these consequences:
+
+@itemize @bullet
+@item
+Conversion specifications are copied to the narrow format, so the
+argument types follow the narrow conventions: @code{%s} takes a
+@code{char *} (narrow string) and @code{%ls} takes a @code{wchar_t *}
+(wide string).  This matches C23, where @code{%s} without the
+@code{l} modifier in the wide functions also takes a pointer to a
+narrow multibyte string (converted as if by @code{mbrtowc}) and
+@code{%ls} takes a pointer to @code{wchar_t} storage.
+@item
+A bare @code{%c} (without the @code{l} modifier) is translated to
+@code{%lc}, so its argument is a @code{wint_t} holding one wide
+character, which the core converts to UTF-8 (unlike C23, where a bare
+@code{%c} in the wide functions takes an @code{int} converted as if
+by @code{btowc}).
+@item
+@code{%lc} and @code{%ls} pass through unchanged and take wide
+arguments.
+@end itemize
+
+Return values: @code{fwprintf} and @code{wprintf} return the number of
+wide characters written, or a negative value on error.
+@code{swprintf} returns the number of wide characters stored excluding
+the terminator; when the output would be @code{n} or more wide
+characters it stores @code{n - 1} characters plus a terminator (when
+@code{n > 0}) and returns a negative value, matching the C23 rule that
+@code{swprintf} reports truncation with a negative return (unlike
+@code{snprintf}, which returns the would-be length).  An empty format
+yields 0.
+
+@node Wide Formatted Input
+@subsection Wide Formatted Input
+@cindex wide formatted input
+@cindex fwscanf
+
+The six wide input functions (@file{libc/src/wchar/wscanf.c}) translate
+the wide format string into a narrow one (@file{libc/src/wchar/wfmt.h})
+and run the narrow scan core:
+
+@ftable @code
+@item int fwscanf(FILE *restrict stream, const wchar_t *restrict format, ...)
+@itemx int vfwscanf(FILE *restrict stream, const wchar_t *restrict format, va_list arg)
+Read from a stream through the byte input primitive.
+
+@item int swscanf(const wchar_t *restrict ws, const wchar_t *restrict format, ...)
+@itemx int vswscanf(const wchar_t *restrict ws, const wchar_t *restrict format, va_list arg)
+The whole wide string (terminator included) is first encoded as UTF-8
+and the core consumes it through get/unget callbacks.  Values that are
+not scalar values are encoded leniently as their raw byte value.
+
+@item int wscanf(const wchar_t *restrict format, ...)
+@itemx int vwscanf(const wchar_t *restrict format, va_list arg)
+Like @code{fwscanf} on @code{stdin}.
+@end ftable
+
+As on output, conversion specifications follow the narrow conventions:
+@code{%s}, @code{%c} and @code{%[} without the @code{l} modifier store
+narrow bytes into a @code{char} array, while @code{%ls}, @code{%lc} and
+@code{%l[} store wide characters (decoded from UTF-8) into a
+@code{wchar_t} array.  Return values are the number of successful
+assignments, 0 for a matching failure before the first conversion, and
+@code{EOF} for an input failure before the first conversion.
+
+@node Unicode Conversion Functions
+@subsection Unicode Conversion Functions
+@cindex char16_t
+@cindex char32_t
+@cindex char8_t
+@cindex mbrtoc16
+@cindex mbrtoc32
+@cindex mbrtoc8
+
+@code{<uchar.h>} declares six restartable conversions between the UTF-8
+multibyte encoding and the fixed-width types (@file{libc/src/uchar/uchar.c}).
+Their return values follow C23 clause 7.30.1:
+
+@table @code
+@item 0
+The character converted was the null character.
+@item n in [1, nmax]
+The number of bytes of @code{s} consumed to complete the character.
+@item (size_t)-2
+The next @code{nmax} bytes form an incomplete character; the state is
+saved.
+@item (size_t)-1
+An encoding error; @code{errno} is set to @code{EILSEQ} and the state is
+reset.
+@item (size_t)-3
+(@code{mbrtoc16} and @code{mbrtoc8} only) The next output unit comes
+from the pending state; no input byte is consumed.
+@end table
+
+@ftable @code
+@item size_t mbrtoc32(char32_t *restrict pc32, const char *restrict s, size_t n, mbstate_t *restrict ps)
+Decodes one UTF-8 character into a @code{char32_t}.  A null @code{s}
+resets the state and returns 0.
+
+@item size_t c32rtomb(char *restrict s, char32_t c32, mbstate_t *restrict ps)
+Encodes one @code{char32_t} as UTF-8.  A null @code{s} resets the state
+and returns 1.  The null character stores one zero byte and resets the
+state.  A value that is not a scalar value sets @code{errno} to
+@code{EILSEQ}.
+
+@item size_t mbrtoc16(char16_t *restrict pc16, const char *restrict s, size_t n, mbstate_t *restrict ps)
+Decodes one UTF-8 character into UTF-16.  A character outside the BMP
+produces a surrogate pair: the call stores the high surrogate and
+returns the number of input bytes consumed, and the next call returns
+@code{(size_t)-3} and stores the low surrogate without consuming input.
+A pending low surrogate is delivered even when @code{s} is null (the
+reset request is honored only after the pending unit is emitted).
+
+@item size_t mbrtoc8(char8_t *restrict pc8, const char *restrict s, size_t nmax, mbstate_t *ps)
+Decodes one UTF-8 character into a sequence of @code{char8_t} units.
+The first call stores the first unit and returns the number of input
+bytes consumed; the remaining units (1 to 3 of them) are returned by
+follow-up calls returning @code{(size_t)-3}, one unit per call.
+
+@item size_t c16rtomb(char *restrict s, char16_t c16, mbstate_t *restrict ps)
+Encodes one UTF-16 code unit as UTF-8.  A high surrogate
+(@code{0xD800}..@code{0xDBFF}) is saved in the state and the call
+returns 0 without writing; the next call must supply a low surrogate
+(@code{0xDC00}..@code{0xDFFF}), which is combined with the pending high
+surrogate into the 4-byte UTF-8 sequence.  Any low surrogate is accepted
+as the pair partner, whether or not it is the one Unicode pairs with the
+high surrogate.  A lone low surrogate sets @code{errno} to
+@code{EILSEQ}.  The null character stores one zero byte and resets the
+state; a null @code{s} resets the state and returns 1.
+
+@item size_t c8rtomb(char *restrict s, char8_t c8, mbstate_t *restrict ps)
+Encodes a sequence of @code{char8_t} units.  Each unit is fed through
+the UTF-8 decoder: while the sequence is incomplete the call returns 0
+and writes nothing; when the last unit completes the character the
+canonical UTF-8 encoding of the whole character is written and its
+length (1 to 4) is returned.  A unit that cannot appear in a valid
+sequence (a lone continuation byte, an invalid lead byte, or a
+continuation byte outside the range required by its lead byte) sets
+@code{errno} to @code{EILSEQ}.
+@end ftable
+
+All six functions use an internal static state object when @code{ps} is
+a null pointer.
+
+@node Wide Character Time Formatting
+@subsection Wide Character Time Formatting
+@cindex wcsftime
+
+@ftable @code
+@item size_t wcsftime(wchar_t *restrict s, size_t maxsize, const wchar_t *restrict format, const struct tm *restrict tm)
+Formats the broken-down time @code{*tm} into the wide buffer @code{s}
+(@file{libc/src/wchar/wstr.c}).  The @code{"C"} locale names are used:
+the full and abbreviated weekday and month names are the English ones,
+and @code{%p} produces @code{AM} or @code{PM}.  The supported conversion
+specifications are:
+
+@multitable @columnfractions 0.12 0.85
+@item @code{%A} @tab full weekday name
+@item @code{%a} @tab abbreviated weekday name (three letters)
+@item @code{%B} @tab full month name
+@item @code{%b} @tab abbreviated month name (three letters)
+@item @code{%d} @tab day of the month, two digits
+@item @code{%H} @tab hour (00--23)
+@item @code{%I} @tab hour (01--12)
+@item @code{%m} @tab month number (01--12)
+@item @code{%M} @tab minute
+@item @code{%p} @tab @code{AM} or @code{PM}
+@item @code{%S} @tab second
+@item @code{%w} @tab weekday number (0 = Sunday)
+@item @code{%y} @tab year without century (last two digits of
+@code{tm_year + 1900})
+@item @code{%Y} @tab year
+@item @code{%x} @tab the date as @code{%m/%d/%y} (the @samp{"C"} locale form, same as @code{%D})
+@item @code{%X} @tab the time as @code{%H:%M:%S}
+@item @code{%%} @tab a literal @code{%}
+@end multitable
+
+An unrecognized conversion is copied to the output as the two wide
+characters @code{%} and the conversion character; a @code{%} at the very
+end of the format produces nothing.  If the result (including the
+terminator) does not fit in @code{maxsize} wide characters, the function
+returns 0 and the contents of the buffer are unspecified; otherwise it
+returns the number of wide characters stored excluding the terminator.
+@end ftable

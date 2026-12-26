@@ -1,0 +1,19 @@
+gcd(1071,462)=21 lcm=23562 bezout=1071*-3+462*7=21
+gcd(462,1071)=21 lcm=23562 bezout=462*7+1071*-3=21
+gcd(17,5)=1 lcm=85 bezout=17*-2+5*7=1
+gcd(270,192)=6 lcm=8640 bezout=270*5+192*-7=6
+gcd(10007,7)=1 lcm=70049 bezout=10007*2+7*-2859=1
+gcd(1,1)=1 lcm=1 bezout=1*0+1*1=1
+gcd(0,9)=9 lcm=0 bezout=0*0+9*1=9
+gcd(9,0)=9 lcm=0 bezout=9*1+0*0=9
+gcd(123456,7890)=6 lcm=162344640 bezout=123456*-649+7890*10155=6
+gcd(65537,65535)=1 lcm=4294967295 bezout=65537*-32767+65535*32768=1
+inv(1) mod 97 = 1
+inv(2) mod 97 = 49
+inv(3) mod 97 = 65
+inv(4) mod 97 = 73
+inv(5) mod 97 = 39
+inv(6) mod 97 = 81
+inv(7) mod 97 = 14
+inv(8) mod 97 = 85
+bezout_ok=1 inverses_ok=1

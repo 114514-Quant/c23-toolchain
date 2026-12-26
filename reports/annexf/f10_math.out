@@ -1,0 +1,80 @@
+math_errhandling=3 MATH_ERRNO=1 MATH_ERREXCEPT=2
+PASS F.10p5: ERREXCEPT set
+PASS both errno and exception reporting
+sqrt(-1)       r=-nan                     flags=0x1 errno=33(EDOM)
+log(-1)        r=-nan                     flags=0x1 errno=33(EDOM)
+acos(2)        r=-nan                     flags=0x1 errno=33(EDOM)
+log(0)         r=-inf                     flags=0x4 errno=34(ERANGE)
+log10(0)       r=-inf                     flags=0x4 errno=34(ERANGE)
+exp(1000)      r=inf                      flags=0x28 errno=34(ERANGE)
+exp(-1000)     r=0x0p+0                   flags=0x30 errno=34(ERANGE)
+pow(0,-1)      r=inf                      flags=0x4 errno=34(ERANGE)
+pow(-1,0.5)    r=-nan                     flags=0x1 errno=33(EDOM)
+lgamma(0)      r=inf                      flags=0x4 errno=34(ERANGE)
+tgamma(0)      r=inf                      flags=0x4 errno=34(ERANGE)
+atan2(0,0)     r=0x0p+0                   flags=0x0 errno=0(0)
+hypot(3,4)     r=0x1.4p+2                 flags=0x0 errno=0(0)
+PASS hypot(3,4) == 5
+PASS acos(1) == +0
+PASS asin(-0) == -0
+PASS atan(-0) == -0
+PASS atan(inf) = +-pi/2
+PASS atan2(+0,-0)=+pi, atan2(-0,-0)=-pi
+PASS atan2(+0,+0)=+0
+PASS atan2(-0,+0)=-0
+PASS cos(+-0) == 1
+PASS sin(-0) == -0
+PASS cos(inf) = NaN
+PASS sin(inf) = NaN
+PASS tan(inf) = NaN
+PASS tan(-0) == -0
+PASS acosh(1) == +0
+PASS acosh(<1) = NaN
+PASS asinh(-0) == -0
+PASS sinh(inf) = inf
+PASS tanh(-0) == -0
+PASS tanh(inf) = 1
+PASS exp(inf) = inf
+PASS exp(+-0) = 1
+PASS exp2(+-0) = 1
+PASS expm1(-0) == -0
+PASS log(1) == +0
+PASS log(+0) = -inf
+PASS log(-0) = -inf
+PASS log2(1) == +0
+PASS log10(1) == +0
+PASS log1p(-0) == -0
+PASS log1p(-1) = -inf
+PASS pow(inf,inf) = inf
+PASS pow(1,inf) = 1
+PASS pow(1,NaN) = 1 (C23)
+PASS pow(NaN,0) = 1 (C23)
+PASS pow(-1,0.5) = NaN + invalid
+PASS fmod(+0,y) = +0
+PASS fmod(-0,y) = -0
+PASS fmod(x,0) = NaN
+PASS fmod(6.5,3) = 0.5
+PASS remainder(6.5,3) = 0.5
+PASS remainder(6.5,2) = 0.5 (6.5/2=3.25 -> n=3)
+PASS fmax(+0,-0) = +0
+PASS fmax(-0,-0) = -0
+PASS fmin(+0,-0) = -0
+PASS fmax ignores NaN
+PASS fmin ignores NaN
+PASS fdim
+PASS fdimf (C23)
+PASS fmaximum (C23)
+PASS fmaximum_num ignores NaN (C23)
+PASS nan(str) returns NaN
+PASS fabs(-0) = +0
+PASS hypot(inf,y) = inf
+PASS copysign(NaN,-1) is NaN
+PASS copysign(NaN,-1) has sign bit
+PASS ilogb(0) = FP_ILOGB0
+PASS ilogb(inf) = FP_ILOGBNAN
+PASS logb(1024) = 10
+PASS scalbn
+PASS frexp(8) exponent 4
+PASS modf(3.75)
+PASS modf(-0.5): frac -0.5, ip -0
+F.10 error/special-value probe done: 0 failures

@@ -1,0 +1,130 @@
+@c doc/impl-library.texi -- DOC-IMPL-LIB1
+@node Library functions implementation
+@section 库函数实现
+
+@cindex 库，实现定义行为
+@cindex 实现定义行为，库函数
+@cindex 独立程序，库设施
+
+本节记录 C 库的实现定义行为，如 ISO/IEC 9899:2024 附录 J.3.13 所列举。库是自包含的：它从 @file{libc/src} 下的源码针对 @file{include} 中的头文件编译，而 @command{c23cc} 产生的程序除 Linux 内核系统调用接口外不依赖任何东西（@file{docs/DESIGN.md}）。因此这里描述的行为覆盖整个库，从 @code{assert} 打印的诊断到维护在 SSE 控制和状态寄存器中的浮点环境。
+
+@menu
+* Library functions general implementation::
+* Library functions stdio implementation::
+* Library functions utilities implementation::
+@end menu
+
+@node Library functions general implementation
+@subsection 库函数一般实现
+
+@cindex 独立程序，库设施
+@cindex assert 宏，诊断格式
+@cindex 浮点状态标志，表示
+@cindex setlocale，支持的 locale
+@cindex float_t 和 double_t 类型
+@cindex 十进制浮点类型
+@cindex 数学函数，错误处理
+@cindex fmod，第二实参为零
+@cindex remainder，第二实参为零
+@cindex remquo，商的模
+@cindex 信号处理器，重装
+@cindex NULL 宏，展开
+
+@itemize @bullet
+@item
+@cite{独立程序可用的、除第 4 章要求的最小集合之外的库设施（5.1.2.2）。}
+
+实现不区分宿主程序和独立程序：整个库（包括 C 库一章描述的头文件和函数）对每个程序都可用。@file{scripts/build_libc.py} 以 @option{-ffreestanding} 和 @option{-fno-builtin} 编译库，得到的 @file{libc.a} 和 @file{crt1.o} 被链接进每个可执行文件；它们唯一的运行时依赖是 Linux 内核系统调用接口。因此以 @option{-ffreestanding} 编译的程序可以像宿主程序一样调用例如 @code{printf} 或 @code{malloc}。库的可选部分全部提供：原子操作（@code{<stdatomic.h>}；不预定义 @code{__STDC_NO_ATOMICS__}）和线程（构建在本 libc 的 POSIX 线程之上的 @code{<threads.h>}，以及 @code{<pthread.h>}；不预定义 @code{__STDC_NO_THREADS__}；见 @file{C23/PP/Types.lean}）。复数算术是提供的（@pxref{Complex Arithmetic Header}）。
+
+@item
+@cite{打印 assert 宏诊断的格式（7.2.2.1）。}
+
+当 @code{assert} 宏的控制表达式比较等于零时，该宏展开为对 @code{__assert_fail}（@file{include/assert.h}）的调用，它把诊断以如下形式写到标准错误
+
+@smallexample
+@var{file}:@var{line}: @var{function}: assertion `@var{expression}' failed
+@end smallexample
+
+@noindent
+后跟一个换行符，然后调用 @code{abort}（@file{libc/src/process/assert.c}）。@var{file} 和 @var{line} 是失败的 @code{assert} 的 @code{__FILE__} 和 @code{__LINE__}，@var{function} 是外围函数的 @code{__func__}（若指针为空则为 @code{?}），@var{expression} 是字符串化的控制表达式，写在反引号和单引号之间。由于标准错误是用 @code{SYS_write} 系统调用直接写的，即使 @code{stdio} 流尚未初始化，消息也会产生。
+
+@item
+@cite{fegetexceptflag 函数存储的浮点状态标志的表示（7.6.4.2）。}
+
+类型 @code{fexcept_t} 是具有三个成员的结构：@code{__status}（一个 @code{unsigned short}）、@code{__pad}（一个 @code{unsigned short}）和 @code{__mxcsr}（一个 @code{unsigned int}）；@code{__status} 和 @code{__mxcsr} 都保存相同的值（@file{include/fenv.h}、@file{libc/src/fenv/fenv.c}）。该值使用 x87/MXCSR 异常标志编码，与 @code{FE_*} 宏相同的位位置：位 0 无效，位 2 除以零，位 3 溢出，位 4 下溢，位 5 不精确；位 1（非正规）存在于硬件编码中但不作为 @code{FE_*} 宏暴露（@code{FE_ALL_EXCEPT} 为 @code{0x3D}）。@code{fegetexceptflag} 存储 SSE 控制和状态寄存器（MXCSR）中的硬件标志与精确数学例程使用的软件覆盖层的并集，并按所选异常掩码。
+
+@item
+@cite{feraiseexcept 函数在“溢出”或“下溢”浮点异常之外是否还引发“不精确”浮点异常（7.6.4.3）。}
+
+当被要求引发 @code{FE_OVERFLOW} 或 @code{FE_UNDERFLOW} 时，@code{feraiseexcept} 也会引发 @code{FE_INEXACT}，因为溢出或下溢的结果必然是不精确的（@file{libc/src/fenv/fenv.c}）。引发任何其他异常、或既不含溢出也不含下溢的组合时，只引发所选的标志。
+
+@item
+@cite{除 "C" 和 "" 之外、可作为第二实参传给 setlocale 函数的字符串（7.11.1.1）。}
+
+没有。库恰好支持一个 locale：以 UTF-8 作为多字节编码的 @code{"C"} locale。@code{setlocale} 接受字符串 @code{"C"} 和 @code{""}（两者都为每个类别选择 @code{"C"} locale）并返回指向字符串 @code{"C"} 的指针；任何其他字符串都被以空指针返回值拒绝，该类别当前的 locale 保持不变。第二实参为空指针时查询当前设置而不改变它（@file{libc/src/locale/locale.c}）。超出六个 @code{LC_*} 宏范围的类别实参同样被以空指针返回值拒绝。
+
+@item
+@cite{当 FLT_EVAL_METHOD 宏的值小于 0 时为 float_t 和 double_t 定义的类型（7.12）。}
+
+该问题在本实现中不会出现：@code{__FLT_EVAL_METHOD__} 为 0（对 @code{float} 和 @code{double} 的运算按其自身宽度在 SSE2 上求值），因此 @code{float_t} 是 @code{float}，@code{double_t} 是 @code{double}（@file{include/math.h}）。头文件仍为该宏的其他值提供常规定义：当 @code{__FLT_EVAL_METHOD__} 为 1 时两个类型都是 @code{double}，为 2 时都是 @code{long double}。
+
+@item
+@cite{当 DEC_EVAL_METHOD 宏的值小于 0 时为 _Decimal32_t 和 _Decimal64_t 定义的类型（7.12）。}
+
+支持十进制浮点类型（@code{DEC_EVAL_METHOD} 为 0，因此关于负值的条款不适用）。@code{<math.h>} 为该 @code{DEC_EVAL_METHOD} 值定义 7.12 的交换和求值宏：@code{_Decimal32_t} 是 @code{_Decimal32} 的 typedef，@code{_Decimal64_t} 是 @code{_Decimal64} 的 typedef，两者都以 @code{#if __DEC_EVAL_METHOD__ == 0} 保护（@pxref{Decimal Floating Library}）。
+
+@item
+@cite{数学函数的定义域错误，本文档所要求的之外（7.12.1）。}
+
+没有。数学函数只报告标准对给定函数所要求的定义域错误；没有额外的实参值被当作定义域错误。每个函数的行为由 @file{libc/src/math} 下的实现决定，并在 C 库一章中描述。
+
+@item
+@cite{数学函数在定义域错误或极点错误时返回的值（7.12.1）。}
+
+在定义域错误时，函数返回一个安静 NaN，把 @code{errno} 置为 @code{EDOM}；NaN 通过在运行时求值 @code{(x - x) / (x - x)} 产生，因此即使实参是编译期常量，硬件异常标志也会被置位（@file{libc/src/math/trans/matherr.c}）。在极点错误时，函数返回带适当符号的无穷大，把 @code{errno} 置为 @code{ERANGE}，并引发除以零异常。由于 @code{math_errhandling} 为 @code{MATH_ERRNO | MATH_ERREXCEPT}（@file{include/math.h}），两种机制总是同时活跃。
+
+@item
+@cite{在下溢范围错误时数学函数返回的值、当整数表达式 math_errhandling & MATH_ERRNO 非零时 errno 是否被置为宏 ERANGE 的值，以及当整数表达式 math_errhandling & MATH_ERREXCEPT 非零时是否引发“下溢”浮点异常。（7.12.1）。}
+
+在下溢范围错误时，函数返回正确舍入的结果，它可能是零或带适当符号的次正规值。@code{errno} 被置为 @code{ERANGE}，下溢异常与不精确异常一起被引发（@file{libc/src/math/trans/matherr.c}）。@file{libc/src/math/exact} 下的精确整数例程（如 @code{scalbn}）在指数超出范围时通过 @file{libc/src/fenv/fenv.c} 中的软件覆盖层引发 @code{FE_UNDERFLOW | FE_INEXACT}。
+
+@item
+@cite{当 fmod 函数的第二实参为零时是否发生定义域错误或返回零（7.12.10.1）。}
+
+两者都不是：@code{fmod} 返回一个安静 NaN 且不报告定义域错误——@code{errno} 保持不变，也没有浮点异常被引发（@file{libc/src/math/exact/fmod.c}）。@code{fmodf} 和 @code{fmodl} 同样如此。
+
+@item
+@cite{当 remainder 函数的第二实参为零时是否发生定义域错误或返回零（7.12.10.2）。}
+
+两者都不是：@code{remainder} 返回一个安静 NaN 且不报告定义域错误，与 @code{fmod} 一样（@file{libc/src/math/exact/fmod.c}）。
+
+@item
+@cite{remquo 函数在约简商时使用的模的以 2 为底的对数（7.12.10.3）。}
+
+模为 128，因此以 2 为底的对数是 7：@code{quo} 实参所指的对象接收整数商 @code{x/y} 的低七位，带数学商的符号，由 @file{libc/src/math/exact/fmod.c} 中的精确尾数归约计算。
+
+@item
+@cite{当 remquo 函数的第二实参为零时是否发生定义域错误或返回零（7.12.10.3）。}
+
+两者都不是：@code{remquo} 返回一个安静 NaN 且不报告定义域错误。此时所有三个函数都把零存入 @code{quo} 所指的对象。
+
+@item
+@cite{在调用信号处理器之前是否执行 signal(sig, SIG_DFL) 的等价操作；若不执行，则执行了何种信号阻塞（7.14.1.1）。}
+
+不执行。@code{signal} 用 Linux @code{rt_sigaction} 系统调用安装处理器，不带复位为默认的标志，因此处理器在运行后仍保持安装状态，并会在该信号下一次出现时再次被调用（@file{libc/src/signal/signal.c}）。随处理器一起安装的信号掩码是空的，因此除了内核自身的行为之外没有信号被阻塞：在处理器执行期间，触发它的信号被阻塞，所有其他信号都不被阻塞。
+
+@item
+@cite{若执行环境既非大端也非小端时 __STDC_ENDIAN_NATIVE__ 的值（7.18.2）。}
+
+执行环境是小端的，因此该问题不会出现：@code{__STDC_ENDIAN_NATIVE__} 展开为 1，即 @code{__STDC_ENDIAN_LITTLE__} 的值（@file{include/stdbit.h}）。
+
+@item
+@cite{NULL 宏展开为的空指针常量（7.21）。}
+
+@code{NULL} 展开为 @code{((void *)0)}（@file{include/stddef.h}）。
+
+@item
+@cite{<math.h> 中的函数在 ISO/IEC 60559 一致实现中是否遵循舍入方向模式，除非另有明确规定（F.10）。}
+
+不遵循，有一个例外。最近整数函数 @code{rint}、@code{nearbyint}、@code{lrint} 和 @code{llrint} 及其 float 和 long double 变体通过 MXCSR 舍入位查询当前舍入方向并相应地舍入（@file{libc/src/math/exact/rounding.c} 及其变体）。所有其他 @code{<math.h>} 函数都按向最近舍入方向计算，不受 @code{fesetround} 影响。
+@end itemize

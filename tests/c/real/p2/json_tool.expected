@@ -1,0 +1,45 @@
+parsed ok
+{"service":"metrics-ingest","version":7,"debug":true,"endpoints":[{"path":"/v1/put","timeout":30,"retries":3},{"path":"/v1/scan","timeout":120,"retries":0}],"limits":{"rate":6000,"burst":250,"max_body":65536},"tags":["edge","eu-west","prod"],"owner":null}
+{
+    "service": "metrics-ingest",
+    "version": 7,
+    "debug": true,
+    "endpoints": [
+      {
+        "path": "/v1/put",
+        "timeout": 30,
+        "retries": 3
+    },
+      {
+        "path": "/v1/scan",
+        "timeout": 120,
+        "retries": 0
+    }
+  ],
+    "limits": {
+      "rate": 6000,
+      "burst": 250,
+      "max_body": 65536
+  },
+    "tags": [
+      "edge",
+      "eu-west",
+      "prod"
+  ],
+    "owner": null
+}
+path service            -> string "metrics-ingest"
+path version            -> int 7
+path debug              -> bool true
+path owner              -> null
+path endpoints.0.path   -> string "/v1/put"
+path endpoints.1.timeout -> int 120
+path limits.rate        -> int 6000
+path tags.2             -> string "prod"
+path tags.3             -> <missing>
+path nope.deep          -> <missing>
+stats: nodes=22 objects=4 arrays=2 strings=6 ints=8 flags=1 nulls=1 depth=4 width=7
+ep 0: /v1/put timeout=30 retries=3
+ep 1: /v1/scan timeout=120 retries=0
+total timeout 150
+broken doc: unexpected character at 37

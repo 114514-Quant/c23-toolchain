@@ -1,0 +1,20 @@
+@c doc/impl-hints.texi -- DOC-IMPL-CORE
+@node Hints implementation
+@section 提示的实现
+@cindex register 存储类说明符
+@cindex inline 函数说明符
+@cindex 提示，效果
+
+@itemize @bullet
+@item
+@cite{使用 register 存储类说明符所给出的建议在多大程度上有效（6.7.2）。}
+
+@code{register} 存储类说明符会被接受并解析，但它对代码生成没有任何影响。声明为 @code{register} 的对象被完全当作普通的自动对象对待：它像其他任何自动对象一样被分配，并且允许用 @code{&} 取其地址——当实现使该声明不产生任何效果时，标准是允许这样做的。对 @code{register} 对象取地址不会产生诊断（@file{C23/Sema/Decl.lean}）。
+@end itemize
+
+@itemize @bullet
+@item
+@cite{使用 inline 函数说明符所给出的建议在多大程度上有效（6.7.5）。}
+
+@code{inline} 函数说明符会被接受并记录。在 @option{-O2} 及以上（@option{-O3}、@option{-Ofast}）的优化级别上，优化器会执行函数内联：对在同一模块中定义的小型非递归函数的直接调用，可以被替换为被调用者函数体的一份副本。声明为 @code{inline} 或 @code{static} 的函数是优先的内联目标，并比其他函数获得更大的体积预算；声明为 @code{always_inline} 的函数无论体积如何都会被内联，而声明为 @code{noinline} 的函数永远不会被内联。可变参数函数、使用 @code{alloca} 或变参支持的函数、含内联汇编的函数、查询帧或返回地址的函数，以及递归函数和弱定义的函数，永远不会被内联。一个函数体已被完全内联、具有内部链接且不再有任何引用的被调用者会被删除（@file{C23/Opt/Inline.lean}）。在 @option{-O0} 和 @option{-O1} 下不执行任何内联，该说明符对代码生成没有影响。
+@end itemize

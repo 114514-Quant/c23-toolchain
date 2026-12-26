@@ -1,0 +1,5 @@
+members 30 of 30
+false_positives=0 bogus=0
+bits=88 check=88 agree=1
+fp_small=0 fp_big=0 bits_small=88 bits_big=120
+idempotent=1

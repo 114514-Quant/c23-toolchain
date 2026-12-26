@@ -1,0 +1,613 @@
+@c doc/c23-features.texi -- DOC-C23FEAT
+@node C23 Language Features
+@section C23 Language Features
+@cindex C23 language features
+@cindex language features, support status
+@cindex support status of C23 features
+
+This section lists the C23 language features (@w{ISO/IEC 9899:2024},
+clauses 6.4 through 6.10) that @command{c23cc} implements, organized by
+clause of the standard, and states the support status of each feature:
+@dfn{supported}, @dfn{partial}, or @dfn{not supported}.
+
+The status of a feature is determined by its test suite, not by inspection
+alone.  Every feature in the catalogs @file{spec/catalog/lang.json} (language)
+and @file{spec/catalog/pp.json} (preprocessor) is exercised by at least one
+end-to-end test under @file{tests/c/}; each test declares the features it
+covers in a @code{// FEATURES:} header comment.  The set of tests that
+currently pass is recorded in @file{reports/ratchet.json}, in two lists:
+@code{c23cc} (tests run against the freestanding test runtime) and
+@code{c23cc_hostlibc} (tests run against the host-built C library).  A
+feature is reported as @emph{supported} when all of its tests appear in the
+ratchet, as @emph{partial} when some of its tests fail, or as @emph{not
+supported} when the implementation rejects the construct outright.  The
+language tests live under @file{tests/c/lang/} (for example
+@file{tests/c/lang/c23decl/constexpr-int.c}), the preprocessor tests under
+@file{tests/c/pp/}, and the negative tests under @file{tests/c/neg/}; a
+negative test checks that an invalid program is rejected with a diagnostic,
+so a passing negative test is evidence that the diagnostic exists.  Where a
+status could not be confirmed from the tests or the source, this section
+says so and marks the statement with a @code{DOC-UNCLEAR} comment in the
+Texinfo source.
+
+Known gaps that span several features are collected in
+@xref{Known Limitations}.
+
+@menu
+* C23 Lexical Elements::
+* C23 Predefined Constants::
+* BitInt::
+* Atomic::
+* Complex::
+* thread-local::
+* auto::
+* typeof::
+* constexpr::
+* Attributes::
+* alignas alignof::
+* static-assert::
+* empty initializer::
+* compound literals::
+* variable length arrays::
+* unnamed parameters::
+* tag redefinition::
+* enum fixed underlying type::
+* zero length arrays::
+* C23 Constant Expressions::
+* C23 Diagnostics::
+* C23 Preprocessing Directives::
+* C23 Unsupported Features::
+@end menu
+
+@node C23 Lexical Elements
+@subsection C23 Lexical Elements
+@cindex lexical elements, C23
+@cindex keywords, C23
+@cindex digraphs
+@cindex comments
+
+@table @asis
+@item Keywords (6.4.1)
+
+All C23 keywords are recognized, including the keywords that are new in
+C23: @code{alignas}, @code{alignof}, @code{bool}, @code{constexpr},
+@code{false}, @code{nullptr}, @code{static_assert}, @code{thread_local},
+@code{true}, @code{typeof}, and @code{typeof_unqual}.  The alternate
+spellings @code{_Alignas}, @code{_Alignof}, @code{_Bool},
+@code{_Static_assert}, and @code{_Thread_local} map to the same keywords
+(@file{C23/Core/Token.lean}).  The reserved words @code{_Atomic},
+@code{_BitInt}, @code{_Complex}, @code{_Decimal32}, @code{_Decimal64},
+@code{_Decimal128}, @code{_Generic}, @code{_Imaginary}, and
+@code{_Noreturn} are also recognized; of these, @code{_BitInt},
+@code{_Atomic} (as a qualifier) and @code{_Complex} are accepted by the
+type system, as described below.  Tests: @code{lang/lex/keywords_basic},
+@code{lang/lex/keywords_c23}, @code{lang/w5_lex/kw_bool_true_false},
+@code{lang/w5_lex/kw_c23_spellings}.
+
+@item Identifiers (6.4.2)
+
+Identifiers may contain universal character names (@code{\u} and
+@code{\U}); tests @code{lang/lex/ident_basic}, @code{lang/lex/ident_ucn}.
+
+@item Integer constants (6.4.4.1)
+
+Decimal, octal, hexadecimal, and @emph{binary} constants
+(@code{0b1010}, @code{0B11111111}) are supported, with digit separators
+(@code{0b1'0'1}, @code{1'000'000}).  The suffixes @code{u}/@code{U},
+@code{l}/@code{L}, @code{ll}/@code{LL} and the C23 bit-precise suffixes
+@code{wb}/@code{uwb} are accepted.  The type of an integer constant
+follows the 6.4.4.1 table (tests @code{lang/lex/int_dec_types},
+@code{lang/lex/int_suffix_types}).  A trailing digit separator
+(@code{1'}) is rejected (negative test
+@code{neg/c23/lex_digit_sep_trailing}), as is a binary constant with a
+bad digit (@code{0b2}, negative test
+@code{neg/c23/lex_int_bin_bad_digit}) and @code{0x} without digits
+(@code{neg/c23/lex_int_hex_no_digits}).
+
+@item Floating constants (6.4.4.2)
+
+Decimal and hexadecimal floating constants with @code{f}/@code{l}
+suffixes are supported (tests @code{lang/w5_lex/float_types},
+@code{lang/lex/float_hex_basic}).  A decimal exponent without digits
+(@code{1e}) is rejected (negative test
+@code{neg/c23/lex_float_exp_no_digits}).
+
+@item Character constants and escapes (6.4.4.4)
+
+Character constants with the prefixes @code{u8}, @code{u}, @code{U},
+and @code{L} are supported.  A @code{u8} character constant has type
+@code{char8_t} (one byte), @code{u} has type @code{char16_t} (two
+bytes), and @code{U}/@code{L} have type @code{char32_t} (four bytes);
+tests @code{lang/lex/char_prefix_basic},
+@code{lang/lex/char_prefix_unicode}, @code{lang/w5_lex/char_ucn}.
+Character and string literals accept simple, octal, and hexadecimal
+escapes and universal character names.  Malformed escapes are rejected
+with a diagnostic: an incomplete UCN (@code{'\u123'}), an out-of-range
+UCN (@code{'\U00110000'}), a delimited escape with empty braces
+(@code{'\u@{@}'}), and a hexadecimal escape beyond the type's range
+(@code{'\x1100'}) are all rejected
+(@code{neg/c23/lex_char_ucn_incomplete},
+@code{neg/c23/lex_char_ucn_out_of_range},
+@code{neg/c23/lex_char_delimited_escape_empty},
+@code{neg/c23/lex_char_hex_escape_out_of_range}).
+
+@item String literals (6.4.5)
+
+String literals with the prefixes @code{u8}, @code{u}, @code{U}, and
+@code{L} are supported.  @code{u8"ab"} is an array of @code{char8_t}
+(three bytes including the terminator), @code{u"ab"} of
+@code{char16_t}, and @code{U"ab"}/@code{L"ab"} of four-byte elements
+(test @code{lang/lex/string_prefix_sizes}).  Adjacent string literals
+are concatenated; concatenating literals with different encoding
+prefixes is accepted, with the encoding of the prefixed literal (C23
+6.4.5p5; test @code{lang/w5_lex/string_concat_types}).
+
+@item Comments and line splicing (6.4.9, 5.1.1.2)
+
+Both @code{/* ... */} and @code{//} comments are supported, and a
+backslash immediately followed by a newline splices physical lines
+(tests @code{lang/lex/comments_basic},
+@code{lang/w5_lex/comment_splice}).
+
+@item Digraphs (6.4.6)
+
+The digraphs @code{<:}, @code{:>}, @code{<%}, @code{%>}, @code{%:}, and
+@code{%:%:} are recognized as alternate spellings of the corresponding
+punctuators (@file{C23/Core/Token.lean}); test
+@code{lang/lex/digraphs_basic}.
+@end table
+
+@node C23 Predefined Constants
+@subsection C23 Predefined Constants
+@cindex true, false, nullptr
+@cindex nullptr constant
+@cindex nullptr_t type
+
+@code{true}, @code{false}, and @code{nullptr} are keywords in C23 and are
+recognized as such (@file{C23/Core/Token.lean}); they do not require
+@code{<stdbool.h>} or @code{<stddef.h>} to be included.  @code{true} and
+@code{false} have type @code{bool} and the values 1 and 0.  @code{nullptr}
+has the type @code{nullptr_t}, which @code{<stddef.h>} declares as
+@code{typedef typeof(nullptr) nullptr_t;} (@file{include/stddef.h}).
+@code{nullptr} converts to any pointer type and to @code{bool}; using it
+in arithmetic or converting it to an integer type is rejected with a
+diagnostic (negative tests @code{neg/c23/nullptr_arith} and
+@code{neg/c23/nullptr_to_int}).  Tests: @code{lang/c23decl/nullptr-basic},
+@code{lang/c23decl/nullptr-t}, @code{lang/lex/predef_nullptr_t},
+@code{libc/freestanding/t06_stddef_nullptr}.
+
+@node BitInt
+@subsection Bit-Precise Integer Types _BitInt
+@cindex _BitInt
+@cindex bit-precise integer types
+@cindex wb, integer constant suffix
+
+The bit-precise integer types @code{_BitInt(@var{N})} and
+@code{unsigned _BitInt(@var{N})} are supported with @var{N} between 2
+and 65535 for signed types and 1 and 65535 for unsigned types; the
+maximum width @code{BITINT_MAXWIDTH} in @code{<limits.h>} is 65535
+(@file{C23/Core/Types.lean}).  Storage is the smallest of 1, 2, 4, 8 or
+16 bytes that can hold @var{N} bits; wider types use multiple 16-byte
+units, so @code{sizeof(_BitInt(65535))} is 8192 bytes.  A width above
+@code{BITINT_MAXWIDTH} is rejected with @code{error: _BitInt width
+exceeds BITINT_MAXWIDTH (65535)}, a width of zero with @code{error:
+_BitInt width must be a positive constant}, and a signed width of one
+with @code{error: signed _BitInt of width 1 is invalid (minimum width
+is 2)}.  Integer constants with the suffixes @code{wb} and
+@code{uwb} have the corresponding bit-precise type (test
+@code{lang/w5_lex/int_bitint}: @code{5wb}, @code{-7wb}, @code{7uwb}).
+@code{_BitInt} types are not promoted by the integer promotions; their
+conversion rank is below that of a standard integer type of the same
+width (@file{C23/Sema/Types.lean}).
+
+@node Atomic
+@subsection _Atomic
+@cindex _Atomic
+@cindex atomic objects
+@cindex stdatomic.h
+
+The @code{_Atomic} qualifier and the @code{_Atomic(T)} type specifier
+are supported, and the header @code{<stdatomic.h>} is provided
+(@pxref{Atomic Operations}).  Atomic objects support the operations of
+their unqualified type plus the C23 semantics of 6.2.5p35: loads and
+stores of @code{atomic_int} and other atomic objects are performed with
+the operations of @code{<stdatomic.h>} (@code{atomic_load},
+@code{atomic_store}, @code{atomic_fetch_add}, @dots{}), and
+@code{atomic_is_lock_free} returns 1 for all supported types.
+@code{__STDC_NO_ATOMICS__} is not defined.
+
+@node Complex
+@subsection Complex Floating Types _Complex
+@cindex _Complex
+@cindex complex floating types
+@cindex complex arithmetic
+
+The complex floating types @code{float _Complex}, @code{double _Complex}
+and @code{long double _Complex} are supported (6.2.5, 6.7.2), with
+@code{_Complex} accepted both before and after the real type keyword
+(@file{C23/Sema/Types.lean}).  Their sizes are 8, 16 and 32 bytes
+respectively; each type holds two real floating values of the
+corresponding real type.  Usual arithmetic conversions, the operators
+@code{+ - * / == != && || !}, casts, and assignment follow 6.3.1.6
+through 6.3.1.8; multiplication and division of two complex operands
+with non-constant values call the libgcc helpers @code{__mulsc3},
+@code{__muldc3}, @code{__mulxc3}, @code{__divsc3}, @code{__divdc3} and
+@code{__divxc3} so that infinities and NaNs are handled as gcc does.
+Complex values are returned in @code{xmm0}/@code{xmm1} (and
+@code{%st(0)}/@code{%st(1)} for @code{long double _Complex}) following
+the x86-64 psABI.  The header @code{<complex.h>} is provided; see
+@xref{Complex Arithmetic Header}.  @code{_Imaginary} is recognized as a
+keyword but no imaginary types are provided.  Tests:
+@code{p3/complex/}.
+
+@node thread-local
+@subsection thread_local
+@cindex thread_local
+@cindex thread-local storage
+
+@code{thread_local} (and the alternate spelling @code{_Thread_local}) is
+supported for objects with static storage duration, at file scope and at
+block scope with @code{static} or @code{extern}.  Objects are real
+thread-local storage: each thread gets its own copy, initialized when
+the thread is created --- @code{pthread_create} copies the TLS
+initializer image (@code{.tdata}) into the new thread's TLS block, and
+the main thread's block is set up at process start from the
+@code{PT_TLS} segment (@pxref{TLS ABI}).  The header
+@code{<threads.h>} is provided and @code{__STDC_NO_THREADS__} is not
+defined (@pxref{Threads}).  A block-scope @code{thread_local}
+declaration without @code{static} or @code{extern} is rejected with
+@code{error: _Thread_local at block scope requires static or extern
+storage}, as C23 6.7.1p5 requires (negative test
+@code{lang/w5_spec/n05_tls_block}).  Tests:
+@code{lang/storage/tls/tl01_zero} through @code{tl06_struct}.
+
+@node auto
+@subsection auto Type Inference
+@cindex auto type inference
+
+@code{auto} as a storage class with type inference is supported for
+block-scope declarations with an initializer; the declared type is the
+type of the initializer with the top-level qualifiers adjusted as C23
+6.7.10 specifies (tests @code{lang/c23decl/auto-basic},
+@code{auto-ptr}, @code{auto-qual}).  @code{auto} is rejected where C23
+does not allow it: without an initializer (@code{auto x;}, negative test
+@code{neg/c23/auto_no_initializer}) and in the parameter list of a
+declaration without a definition (@code{int f(auto x);}, negative test
+@code{neg/c23/auto_in_prototype}).  File-scope @code{auto} declarations
+are rejected (@code{error: not inside a function}).
+
+@node typeof
+@subsection typeof and typeof_unqual
+@cindex typeof
+@cindex typeof_unqual
+
+@code{typeof(@var{expr})} and @code{typeof(@var{type-name})} are
+supported, as is @code{typeof_unqual}, which removes top-level
+qualifiers from the result (@file{C23/Parse/Decl.lean}).  The GNU
+spellings @code{__typeof__}, @code{__typeof}, @code{__typeof_unqual__},
+and @code{__typeof_unqual} are also accepted.  Using @code{typeof} or
+@code{typeof_unqual} as an identifier is rejected (negative tests
+@code{neg/c23/typeof_as_identifier} and
+@code{neg/c23/typeof_unqual_as_identifier}).  Tests:
+@code{lang/c23decl/typeof-basic}, @code{typeof-arr},
+@code{typeof-generic}, @code{generic-typeof}.
+
+@node constexpr
+@subsection constexpr Objects
+@cindex constexpr
+@cindex constant expressions from constexpr objects
+
+@code{constexpr} object declarations are supported at file scope and
+block scope for all constant-capable types: arithmetic types (integer,
+floating, @code{_Complex}), null pointers and @code{nullptr_t}, and
+aggregates (structures, unions, arrays), including nested combinations.
+A @code{constexpr} declaration requires an initializer; the initializer
+must be a constant expression exactly representable in the object's
+type (a pointer initializer must be a null pointer constant), and the
+type shall not be volatile, @code{_Atomic} or variably modified
+(@file{C23/Sema/Decl.lean}, @file{C23/Sema/Init.lean}).  A
+@code{constexpr} function declaration is rejected (negative test
+@code{neg/c23/constexpr_function}), as is a non-constant initializer
+(@code{neg/c23/constexpr_nonconst_init}) and a missing initializer
+(@code{lang/w5_spec/n13_constexpr_no_init}).
+
+The value of a @code{constexpr} object is usable in any constant
+expression, including array bounds, case labels, enumerator values and
+static initializers.  For an aggregate @code{constexpr} object the
+compiler keeps the object's complete value tree, so a member selection
+such as @code{p.x} (also through nested structures) folds to the
+member's compile-time constant, and the whole object can initialize
+other static objects.  Array subscripting on a @code{constexpr} array
+is not an integer constant expression, matching the treatment of other
+aggregate accesses.
+
+@node Attributes
+@subsection Attributes
+@cindex attributes
+@cindex nodiscard attribute
+@cindex deprecated attribute
+@cindex fallthrough attribute
+@cindex maybe_unused attribute
+@cindex noreturn attribute
+@cindex unsequenced attribute
+@cindex reproducible attribute
+
+Attribute specifier sequences @code{[[@var{attr}]]},
+@code{[[@var{ns}::@var{attr}]]}, and @code{[[@var{attr}(@var{args})]]}
+are parsed on declarations, structure and union members, enumerators,
+labels, statements, and types (@file{C23/Parse/Decl.lean}).  The GNU
+spelling @code{__attribute__((...))} is also parsed and discarded.
+
+The seven standard attributes @code{deprecated}, @code{fallthrough},
+@code{maybe_unused}, @code{nodiscard}, @code{noreturn},
+@code{unsequenced}, and @code{reproducible} are recognized by
+@code{__has_c_attribute}, which expands to 1 for each of them and 0 for
+unknown attributes (@file{C23/PP/Directive.lean}).  Attributes are
+otherwise parsed and have no effect: no warning is issued for an
+unknown attribute, and none of the standard attributes changes
+diagnostics or code generation.  Tests: @code{lang/c23decl/attr-basic},
+@code{attr-nodiscard}, @code{attr-maybe-unused},
+@code{attr-noreturn}, @code{attr-struct-enum},
+@code{attr-unknown}.
+
+@node alignas alignof
+@subsection alignas and alignof
+@cindex alignas
+@cindex alignof
+@cindex alignment
+
+@code{alignas} (and @code{_Alignas}) is supported on structure members,
+on objects, and in the @code{alignas(@var{type-name})} form.
+@code{alignof} (and @code{_Alignof}) is supported on type names.
+Applying @code{_Alignof} to an expression is also supported, in both the
+parenthesized form @code{_Alignof(@var{expr})} and the bare form
+@code{_Alignof @var{unary-expression}} (@pxref{Alignof on Expressions});
+test @code{lang/struct/s08_alignof_expr} passes.  Tests:
+@code{lang/struct/al01_alignas_member}, @code{al02_alignas_var},
+@code{al03_alignas_type}.
+
+@node static-assert
+@subsection static_assert
+@cindex static_assert
+@cindex static assertions
+
+@code{static_assert} (and @code{_Static_assert}) is supported with one
+or two arguments: the message is optional in C23 (tests
+@code{lang/c23decl/sassert-nomsg}, @code{sassert-c23-kw}).
+@code{static_assert} is allowed at file scope and at block scope
+(@code{sassert-file-scope}, @code{sassert-block-scope}).  A failing
+assertion is a compile-time diagnostic (feature
+@code{lang.diag.static-assert}, tests @code{lang/w5_const/neg_sassert_*}).
+
+@node empty initializer
+@subsection Empty Initializers
+@cindex empty initializer
+
+The empty initializer @code{@{@}} is supported for scalars, arrays,
+structures, and nested aggregates, and zero-initializes the object
+(tests @code{lang/c23decl/empty-braces-scalar},
+@code{empty-braces-array}, @code{empty-braces-2d},
+@code{empty-braces-struct}, @code{empty-braces-static}).
+
+@node compound literals
+@subsection Compound Literals
+@cindex compound literals
+@cindex storage class in compound literals
+
+Compound literals @code{(@var{type})@{@var{init}@}} are supported at
+file scope (where they designate static objects usable in static
+initializers) and at block scope.  A storage-class specifier inside the
+compound literal, as in @code{(static int[])@{5@}}, is accepted
+(@file{C23/Parse/Decl.lean}); test @code{lang/w5_init/compound_static},
+@code{compound_auto}.
+
+@node variable length arrays
+@subsection Variable Length Arrays
+@cindex VLA
+@cindex variable length arrays
+
+Block-scope arrays with a runtime bound are supported, including
+two-dimensional VLAs and @code{sizeof} of a one-dimensional VLA
+(tests @code{lang/decl/t41_vla_basic}, @code{t42_vla_sizeof},
+@code{t43_vla_2d}, @code{t46_vla_sizeof_expr},
+@code{t47_vla_runtime_size}, @code{lang/expr_ptr/szvla_basic},
+@code{lang/w5_declr/a09_vla_sizeof}, @code{a10_vla_2d}).  Also
+supported are VLAs as function parameters
+(@code{lang/decl/t44_vla_func_param},
+@code{lang/w5_declr/a11_vla_param}), pointers to VLA types
+(@code{int (*p)[n]}, test @code{lang/decl/t45_vla_ptr}),
+@code{sizeof} of a two-dimensional VLA (@code{szvla_2d}), and VLAs
+whose size expression has side effects
+(the side effect is evaluated once, test @code{szvla_eval}).  A VLA at
+file scope is rejected (negative tests
+@code{lang/w5_const/neg_vla_filescope} and
+@code{lang/w5_declr/n08_neg_vla_file_scope}).
+
+@node unnamed parameters
+@subsection Unnamed Parameters and f(void)
+@cindex unnamed parameters
+@cindex f(void)
+
+In a function @emph{definition}, parameters may be unnamed, as in
+@code{int pick(int a, int) @{ ... @}} (C23 6.9.6; tests
+@code{lang/decl/t49_param_unnamed}, @code{lang/w5_declr/f04_unnamed_params}).
+In a @emph{declaration}, @code{f()} means @code{f(void)} (C23 6.7.7.4);
+test @code{lang/w5_declr/f03_empty_parens}.
+
+@node tag redefinition
+@subsection Compatible Tag Redefinition
+@cindex tag redefinition
+
+Redefining a @code{struct}, @code{union}, or @code{enum} tag in the same
+scope with a compatible definition is allowed, as in C23 (tests
+@code{lang/c23decl/tag-redecl}, @code{tag-redecl-block},
+@code{tag-redecl-enum}, @code{lang/w5_tags/p40_tag_redecl_c23});
+redefinition with an incompatible definition is rejected
+(@code{tag-redecl-neg}).
+
+@node enum fixed underlying type
+@subsection Enumerations with Fixed Underlying Type
+@cindex enum with fixed underlying type
+@cindex fixed underlying type, enumerations
+
+An enumeration may declare a fixed underlying type, as in
+@code{enum F : int @{ A = 7, B = 9 @};} (@file{C23/Parse/Decl.lean}).
+The underlying type determines the values the enumeration can hold and
+its size; the values of the enumeration are exactly the values of the
+underlying type.  A fixed-type enumeration may also be forward-declared
+(@code{enum F : int;}) and completed later with a compatible underlying
+type.  Tests: @code{lang/bitint_enum/enum_fixed_basic},
+@code{enum_fixed_values}, @code{enum_fixed_sizes},
+@code{enum_fixed_promote}, @code{lang/w5_tags/p31_enum_fixed_uchar},
+@code{lang/w5_tags/p34_enum_fwd_decl}.
+
+@node zero length arrays
+@subsection Zero-Length Arrays
+@cindex zero-length arrays
+
+Zero-length arrays are accepted as a GNU extension: @code{int a[0];}
+and @code{int f[1 && 0];} compile, and @code{sizeof} of such an array is
+0.  C23 itself requires the dimension to be greater than zero, so this
+is an extension beyond the standard.
+
+@node C23 Constant Expressions
+@subsection C23 Constant Expressions
+@cindex constant expressions
+@cindex integer constant expressions
+
+Integer constant expressions support the arithmetic, bitwise, shift,
+logical, relational, and equality operators, @code{sizeof},
+@code{_Alignof}, casts, enumerators, and @code{constexpr} objects
+(tests @code{lang/w5_const/ice_*}).  Constant expressions that
+reference a @code{constexpr} object, including inside another
+@code{constexpr} initializer, are folded (see @ref{constexpr}).
+
+@node C23 Diagnostics
+@subsection C23 Diagnostics
+@cindex diagnostics for C23 constructs
+
+The following invalid C23 constructs are rejected with a compile-time
+diagnostic (negative tests, all passing): @code{auto} without an
+initializer or in a prototype (@code{neg/c23/auto_no_initializer},
+@code{neg/c23/auto_in_prototype}); @code{constexpr} functions and
+non-constant initializers (@code{neg/c23/constexpr_function},
+@code{neg/c23/constexpr_nonconst_init}); arithmetic on or integer
+conversion of @code{nullptr} (@code{neg/c23/nullptr_arith},
+@code{neg/c23/nullptr_to_int}); @code{typeof} used as an identifier
+(@code{neg/c23/typeof_as_identifier},
+@code{neg/c23/typeof_unqual_as_identifier}); malformed integer,
+floating, and character constants and digit separators
+(@code{neg/c23/lex_int_bin_bad_digit},
+@code{neg/c23/lex_int_hex_no_digits},
+@code{neg/c23/lex_digit_sep_trailing},
+@code{neg/c23/lex_float_exp_no_digits},
+@code{neg/c23/lex_char_*}).
+
+@node C23 Preprocessing Directives
+@subsection C23 Preprocessing Directives
+@cindex preprocessing directives, C23
+@cindex #embed
+@cindex embed directive
+@cindex __has_embed
+@cindex __has_include
+@cindex __has_c_attribute
+@cindex __VA_OPT__
+@cindex #elifdef
+@cindex #warning
+
+The C23 preprocessor features are implemented in @file{C23/PP/Directive.lean}:
+
+@table @asis
+@item #embed (6.10.9)
+
+@code{#embed "@var{file}"} expands to a comma-separated list of
+character constants, one per byte of the file.  The parameters
+@code{limit(@var{n})} and @code{if_empty(@var{tokens})} are supported
+(tests @code{lang/w5_ppcond/e01_embed_basic}, @code{e02_embed_limit},
+@code{e03_embed_if_empty}, @code{pp/misc/embed_scalar}).  The
+@code{prefix(@var{tokens})} and @code{suffix(@var{tokens})} parameters
+place the token sequence immediately before, respectively immediately
+after, the embedded byte list, exactly as C23 6.10.4.4 and 6.10.4.3
+specify: the standard does not insert a separating comma, so the
+programmer supplies any needed commas as part of the tokens.  For
+example, with a three-byte file, @code{#embed "@var{file}"
+prefix(0xEF, 0xBB, 0xBF, ) suffix(,)} expands to
+@code{0xEF, 0xBB, 0xBF,97,98,99,}, a valid initializer list; writing
+@code{prefix(0xEF, 0xBB, 0xBF)} without the trailing comma makes the
+last prefix token run into the first byte constant and the program does
+not compile, which is the behavior the standard requires
+(@file{C23/PP/Directive.lean}; test @code{pp/misc/embed_prefix_suffix}).
+
+@item __has_embed (6.10.2)
+
+@code{__has_embed("@var{file}")} expands to 0 if the file cannot be
+read, 1 if it is non-empty, and 2 if it is empty; the corresponding
+@code{__STDC_EMBED_NOT_FOUND__}, @code{__STDC_EMBED_FOUND__}, and
+@code{__STDC_EMBED_EMPTY__} macros are predefined
+(@file{C23/PP/Types.lean}).
+
+@item __has_c_attribute (6.10.2)
+
+@code{__has_c_attribute(@var{attr})} expands to 1 for the seven
+standard attributes and 0 otherwise (see @ref{Attributes}).
+
+@item __has_include (6.10.1)
+
+@code{__has_include("@var{file}")} and
+@code{__has_include(<@var{file}>)} expand to 1 if the header can be
+found and 0 otherwise.
+
+@item #elifdef and #elifndef (6.10.1)
+
+The C23 conditional directives @code{#elifdef} and @code{#elifndef} are
+supported, including in @code{#if} chains after @code{#else} is
+rejected (negative tests @code{neg/pp/elifdef_no_name},
+@code{lang/w5_ppcond/n05_elifdef_after_else}).
+
+@item true and false in #if (6.10.1)
+
+The identifiers @code{true} and @code{false} are expanded to 1 and 0 in
+@code{#if} expressions when they are not macro parameters (test
+@code{pp/cond/c36_truefalse}).
+@end table
+
+@node C23 Unsupported Features
+@subsection C23 Features Not Supported
+@cindex unsupported C23 features
+
+The following C23 features are recognized by the lexer but rejected by
+the type system or are absent from the implementation:
+
+@table @asis
+@item _Imaginary
+
+The keyword @code{_Imaginary} is recognized, but imaginary types are not
+implemented; any use of the type specifier is rejected with
+@code{error: expected declaration specifiers (at '_Imaginary')}.  The complex types
+@code{_Complex} @emph{are} supported (see @ref{Complex}).
+
+@item _Decimal32, _Decimal64, _Decimal128
+
+The decimal floating types are supported in full, with the BID
+encoding of IEEE 754-2008: the literal suffixes @code{df}, @code{dd}
+and @code{dl} (and their uppercase forms), the @code{<float.h>}
+decimal macros, the decimal functions of @code{<math.h>} and the
+decimal string conversions.  See @ref{Decimal Floating Library}.
+
+@item Atomics
+
+@code{_Atomic} and @code{<stdatomic.h>} @emph{are} supported
+(see @ref{Atomic}).
+
+@item Threads
+
+Threads @emph{are} supported: @code{<threads.h>} is provided and
+@code{thread_local} objects are real thread-local storage
+(see @ref{thread-local}).
+
+@item constexpr functions
+
+A @code{constexpr} function declaration is rejected
+(@code{neg/c23/constexpr_function}); only @code{constexpr} @emph{objects}
+are supported.
+@end table

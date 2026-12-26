@@ -1,0 +1,6 @@
+and 0123456789ab00ef 0123456789abcdef 0123456789abcdef
+or ffffffffffffcdff ffffffffffffffff ffffffffffffffff
+xor fedcba987654cd10 fedcba9876543210 fedcba9876543210
+nota fedcba9876543210 fedcba9876543210 fedcba9876543210
+notb 000000000000ff00 0000000000000000 0000000000000000
+mix ffffffffffffcdff ffffffffffffffff ffffffffffffffff

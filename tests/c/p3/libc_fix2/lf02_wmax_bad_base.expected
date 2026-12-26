@@ -1,0 +1,8 @@
+wimax b=1: 0 1 1
+wumax b=1: 0 1 1
+wimax b=37: 0 1 1
+wumax b=37: 0 1 1
+wimax b=-1: 0 1 1
+wumax b=-1: 0 1 1
+wimax b=-2147483648: 0 1 1
+wumax b=-2147483648: 0 1 1

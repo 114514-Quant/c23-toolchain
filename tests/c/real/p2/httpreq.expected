@@ -1,0 +1,17 @@
+req1: rc=0 GET /search HTTP/1.1 hdrs=3
+  Host: example.com
+  User-Agent: demo/1.0
+  Accept: text/html
+params=3
+  q = hello world
+  lang = en
+  page = 2
+req2: rc=0 POST /api/items HTTP/1.0 hdrs=1
+  Content-Length: 5
+decode bad: n=-1 off=1
+decode short: n=-1 off=0
+decode ok: n=4 out=100%
+bad method: err=-1 at=2
+bad version: err=-3 at=7
+bad header: err=-4 at=17
+too many: err=-5 at=120

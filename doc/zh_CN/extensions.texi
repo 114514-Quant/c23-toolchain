@@ -1,0 +1,643 @@
+@c doc/extensions.texi -- DOC-EXT
+@node C Extensions
+@chapter C 扩展
+@cindex 扩展，GNU
+@cindex GNU 扩展
+@cindex 扩展，内建函数
+
+@command{c23cc} 编译器接受 GNU Compiler Collection 提供的 GNU C 扩展中一个
+小而精心挑选的子集。该子集由以下部分组成：lean-c23 的 C 库头文件所依赖的
+编译器内建函数（@pxref{C Library}）、@code{typeof} 的 GNU 拼写和 C 关键字
+的 GNU 关键字拼写、GNU 属性说明符、GNU 语句表达式、表达式上的
+@code{__alignof__}、内联汇编（@pxref{Inline Asm}）、GNU 复数扩展
+（@pxref{GNU Complex Extensions}）、asm 标号（@pxref{Asm Labels}），以及类型查询内建函数
+@code{__builtin_types_compatible_p} 和 @code{__builtin_choose_expr}。
+GNU C 在 ISO C23 之外支持的其他一切都会被诊断拒绝；@ref{GNU
+Extensions Not Supported} 列出了常见情形及其产生的错误消息。
+
+这些内建函数使用与 GCC 对应物相同的拼写，并且除非另有说明，语义也相同，
+因此 lean-c23 随附的标准头文件既可以由 @command{c23cc} 编译，也可以由其他
+C23 编译器编译（@file{docs/DESIGN.md}）。本章描述的所有内建函数都由
+@file{C23/Sema/Expr.lean} 中的前端识别，并在 @file{C23/IR/Builtins.lean}
+中降低为中间表示；@ref{Statement Expressions}、@ref{Alignof on Expressions}
+和 @ref{Type Query Built-ins} 的 GNU 表达式扩展在 @file{C23/Parse/Expr.lean}、
+@file{C23/Sema/GnuExpr.lean} 和 @file{C23/IR/LowerGnu.lean} 中处理。
+
+@menu
+* Extent of GNU Compatibility::
+* Statement Expressions::
+* Built-in Type for Variable Argument Lists::
+* Variable Argument Built-ins::
+* Checked Arithmetic Built-ins::
+* Bit Manipulation Built-ins::
+* Floating-Point Constant Built-ins::
+* Optimization Hint Built-ins::
+* Constant Expression Built-ins::
+* Dynamic Stack Allocation::
+* Offset of a Member::
+* GNU Typeof Extensions::
+* Alignof on Expressions::
+* Type Query Built-ins::
+* The GNU Attribute Specifier::
+* GNU Complex Extensions::
+* Asm Labels::
+* GNU Extensions Not Supported::
+@end menu
+
+@node Extent of GNU Compatibility
+@section GNU 兼容性的范围
+@cindex GNU 兼容性
+@cindex 兼容性，与 GNU C
+
+@command{c23cc} 提供的扩展恰好是以下这些：
+
+@itemize @bullet
+@item
+GNU 语句表达式 @code{(@{ @var{stmts} @})}（@ref{Statement
+Expressions}）；
+
+@item
+内建类型 @code{__builtin_va_list} 以及用于可变实参列表的内建函数
+@code{__builtin_va_start}、@code{__builtin_va_arg}、
+@code{__builtin_va_end} 和 @code{__builtin_va_copy}；
+
+@item
+带检查的算术内建函数 @code{__builtin_add_overflow}、
+@code{__builtin_sub_overflow} 和 @code{__builtin_mul_overflow}；
+
+@item
+位操作内建函数 @code{__builtin_bswap16}、@code{__builtin_bswap32}、
+@code{__builtin_bswap64}、@code{__builtin_clz}、@code{__builtin_ctz}
+和 @code{__builtin_popcount}；
+
+@item
+浮点常量内建函数 @code{__builtin_inf}、@code{__builtin_inff}、
+@code{__builtin_infl}、@code{__builtin_nan}、@code{__builtin_nanf}、
+@code{__builtin_nanl}、@code{__builtin_nans}、@code{__builtin_nansf}、
+@code{__builtin_nansl}、@code{__builtin_huge_val}、
+@code{__builtin_huge_valf} 和 @code{__builtin_huge_vall}；
+
+@item
+优化提示内建函数 @code{__builtin_expect}、@code{__builtin_unreachable}
+和 @code{__builtin_trap}；
+
+@item
+栈分配内建函数 @code{__builtin_alloca}；
+
+@item
+成员偏移内建函数 @code{__builtin_offsetof}；
+
+@item
+C23 @code{typeof} 和 @code{typeof_unqual} 类型说明符的 GNU 拼写
+@code{__typeof__}、@code{__typeof}、@code{__typeof_unqual__} 和
+@code{__typeof_unqual}，以及 GNU 关键字拼写 @code{__inline__}、
+@code{__restrict__}、@code{__restrict}、@code{__const__}、
+@code{__volatile__}、@code{__signed__} 和 @code{__extension__}；
+
+@item
+以表达式为操作数的 @code{__alignof__} 和 @code{_Alignof}
+（@ref{Alignof on Expressions}）；
+
+@item
+类型查询内建函数 @code{__builtin_types_compatible_p} 和
+@code{__builtin_choose_expr}（@ref{Type Query Built-ins}）；
+
+@item
+常量表达式内建函数 @code{__builtin_constant_p}
+（@pxref{Constant Expression Built-ins}）；
+
+@item
+内存与字符串函数内建函数 @code{__builtin_memcpy}、
+@code{__builtin_memmove}、@code{__builtin_memset}、
+@code{__builtin_memcmp}、@code{__builtin_memchr}、
+@code{__builtin_strlen}、@code{__builtin_strcpy}、
+@code{__builtin_strncpy}、@code{__builtin_strcat}、
+@code{__builtin_strncat}、@code{__builtin_strcmp}、
+@code{__builtin_strncmp}、@code{__builtin_strchr}、
+@code{__builtin_strrchr}、@code{__builtin_strspn}、
+@code{__builtin_strcspn}、@code{__builtin_abs} /
+@code{__builtin_labs} / @code{__builtin_llabs} 家族，以及
+@code{__builtin_fabs} / @code{__builtin_sqrt} /
+@code{__builtin_sin} / @code{__builtin_cos} /
+@code{__builtin_exp} / @code{__builtin_log} /
+@code{__builtin_pow} / @code{__builtin_fmod} /
+@code{__builtin_floor} / @code{__builtin_ceil} /
+@code{__builtin_copysign} 家族（连同它们的 @code{f} 和 @code{l}
+变体）：每一个都是对应库函数的直接拼写，并被发出为对它的调用，
+因此程序的行为如同调用了普通库函数；该内建函数可以在不包含相应
+头文件的情况下使用，此时它被隐式声明；
+
+@item
+GNU 复数扩展：@code{__real__} 和 @code{__imag__} 运算符，以及带
+@code{i}/@code{j} 后缀的虚数常量（@ref{GNU Complex Extensions}）；
+
+@item
+声明上的 asm 标号 @code{__asm__("@var{name}")}，它重命名被发出的符号
+（@ref{Asm Labels}）；
+
+@item
+内联汇编，使用 @code{asm}、@code{__asm} 和 @code{__asm__} 关键字，
+基本形式和扩展形式都支持（@pxref{Inline Asm}）；
+
+@item
+GNU 拼写 @code{__attribute__}（及其替代拼写 @code{__attribute}）和
+ISO C23 拼写 @code{[[...]]} 的属性；其中一部分属性有实际效果
+（@pxref{Ext Attributes}）。
+@end itemize
+
+没有其他 GNU 扩展可用。上面的列表是内建函数的完整集合；对任何其他
+@code{__builtin_@var{name}} 的调用都会被诊断
+@code{unknown builtin '__builtin_@var{name}'} 拒绝
+（@file{C23/Sema/Expr.lean}）。
+
+@node Statement Expressions
+@section 语句表达式
+@cindex 语句表达式
+@cindex @code{(@{ ... @})}
+
+语句表达式是一个带括号的花括号组
+
+@example
+(@{ @var{block-items} @})
+@end example
+
+@noindent
+其中 @var{block-items} 是任意块项序列：声明、表达式语句、循环、@code{if}、
+@code{switch}、@code{break}/@code{continue} 和 @code{goto} 全部可用，与函数
+体中完全一样。该构造是一个初等表达式（@file{C23/Parse/Expr.lean}），只在
+GNU 扩展启用时被接受；在 ISO C 模式下解析器报告
+@samp{ISO C forbids braced-groups within expressions}。
+
+语句表达式的值是其最后一个块项为表达式语句时该语句的值；类型是该表达式
+经过左值转换后的类型。如果最后一个块项不是表达式语句，语句表达式的类型
+为 @code{void}。最后一个表达式语句恰好求值一次：它不会作为语句体重复出现，
+其经过检查的表达式就是整个构造的值（@file{C23/Sema/GnuExpr.lean}）。这正是
+经典的单次求值宏得以实现的原因：
+
+@example
+#define MAX(a, b) (@{ int _a = (a), _b = (b); _a > _b ? _a : _b; @})
+@end example
+
+@noindent
+这里 @code{MAX(i++, j)} 恰好把 @code{i} 递增一次。
+
+语句表达式内的 @code{break} 和 @code{continue} 作用于外围函数的
+循环或 @code{switch}，@code{goto} 可以跳出语句表达式跳到外围函数的标号；
+标号也可以定义在语句表达式内部并从外部跳入。值具有聚合或联合类型的语句
+表达式产生持有该值的临时对象的地址（@file{C23/IR/LowerGnu.lean}），因此
+该值可以被复制、通过它赋值或传给函数。
+
+@node Built-in Type for Variable Argument Lists
+@section 可变实参列表的内建类型
+@cindex @code{__builtin_va_list}
+@cindex 可变实参列表类型
+@cindex va_list 类型
+
+类型说明符 @code{__builtin_va_list} 是一个额外的实现定义类型说明符，在
+声明说明符中与标准类型说明符一起被接受。它表示一个含一个
+@code{struct __va_list_tag} 的数组：
+
+@example
+struct __va_list_tag @{
+  unsigned gp_offset;
+  unsigned fp_offset;
+  void *overflow_arg_area;
+  void *reg_save_area;
+@};
+typedef struct __va_list_tag __builtin_va_list[1];
+@end example
+
+该结构体长 24 字节，对齐为 8（@file{C23/Core/Types.lean}）。这是 System V
+AMD64 的 @code{va_list} 布局：@code{va_list} 的 @code{gp_offset} 和
+@code{fp_offset} 计数已消耗的通用寄存器和浮点寄存器保存槽，
+@code{overflow_arg_area} 指向下一个栈传递的实参，@code{reg_save_area} 指向
+当前帧的寄存器保存区。
+
+头文件 @code{<stdarg.h>} 把 @code{va_list} 定义为 @code{__builtin_va_list}
+的 typedef（@file{include/stdarg.h}）。
+
+@node Variable Argument Built-ins
+@section 可变实参列表的内建函数
+@cindex @code{__builtin_va_start}
+@cindex @code{__builtin_va_copy}
+@cindex @code{__builtin_va_end}
+
+下面的四个内建函数实现同名的 @code{<stdarg.h>} 宏
+（@file{C23/Sema/Expr.lean}、@file{C23/IR/Builtins.lean}）。它们只在调用
+位置被识别；被调用者标识符未声明，因此这些内建函数不能被赋值、作为函数
+实参传递或以其他方式使用，只能被调用。
+
+@deffn Built-in Function void __builtin_va_start (va_list ap)
+@deffnx Built-in Function void __builtin_va_start (va_list ap, @var{last})
+@cindex @code{__builtin_va_start}
+
+标记外围变参函数的可变实参部分的开始。@code{ap} 必须是 @code{va_list}
+对象本身（数组类型的左值，内建函数按地址取用）或指向
+@code{__va_list_tag} 的指针。C23 的单实参形式和旧式的双实参形式都被
+接受；第二个实参要求是一个表达式，但其值不被使用。该内建函数降低为
+@code{vaStart} 中间表示指令，它初始化当前帧的寄存器保存区簿记。
+@end deffn
+
+@deffn Built-in Function @var{type} __builtin_va_arg (va_list ap, @var{type})
+@cindex @code{__builtin_va_arg}
+
+取回下一个可变实参。@var{type} 是一个类型名；结果具有该类型。@code{ap}
+遵循与 @code{__builtin_va_start} 相同的规则。该构造以专用语法解析
+（@file{C23/Parse/Expr.lean}），因为其第二个操作数是类型，不是表达式。
+@end deffn
+
+@deffn Built-in Function void __builtin_va_end (va_list ap)
+@cindex @code{__builtin_va_end}
+
+结束 @code{ap} 的使用。它不降低为任何代码
+（@file{C23/IR/Builtins.lean}）；它存在是为了让标准 @code{va_end} 宏可以
+用它来定义。
+@end deffn
+
+@deffn Built-in Function void __builtin_va_copy (va_list dest, va_list src)
+@cindex @code{__builtin_va_copy}
+
+把 @code{src} 复制到 @code{dest}，使 @code{dest} 随后从同一位置遍历同一
+实参列表。两个实参都遵循上面的 @code{va_list} 规则。该内建函数降低为
+@code{vaCopy} 中间表示指令。
+@end deffn
+
+@node Checked Arithmetic Built-ins
+@section 带检查的整数算术内建函数
+@cindex @code{__builtin_add_overflow}
+@cindex @code{__builtin_sub_overflow}
+@cindex @code{__builtin_mul_overflow}
+@cindex 带检查的整数算术
+
+@deffn Built-in Function _Bool __builtin_add_overflow (@var{a}, @var{b}, @var{res})
+@deffnx Built-in Function _Bool __builtin_sub_overflow (@var{a}, @var{b}, @var{res})
+@deffnx Built-in Function _Bool __builtin_mul_overflow (@var{a}, @var{b}, @var{res})
+
+在精确的数学算术中计算 @code{a + b}、@code{a - b} 或 @code{a * b}，把结果
+按 @var{res} 所指类型回绕后的低位存入 @code{*@var{res}}，若精确结果不能
+放入该类型则返回 @code{1}，否则返回 @code{0}。@var{a} 和 @var{b} 可以是
+任意整数类型（不必相同）；@var{res} 必须是指向整数类型的指针。结果类型
+是 @code{_Bool}。
+
+计算通过把两个操作数保值地加宽到 64 位、再按目标类型判断精确结果是否
+放得下来完成；对于乘法，数量级超过 64 位的乘积会在回绕之前用一次除法
+检测出来（@file{C23/IR/Builtins.lean}）。类型泛型宏 @code{ckd_add}、
+@code{ckd_sub} 和 @code{ckd_mul}（@code{<stdckdint.h>}）使用了这些内建
+函数（@file{include/stdckdint.h}）。
+@end deffn
+@node Bit Manipulation Built-ins
+@section 位操作内建函数
+@cindex 位操作内建函数
+@cindex 字节交换
+@cindex 位计数
+
+@deffn Built-in Function unsigned short __builtin_bswap16 (unsigned short @var{x})
+@deffnx Built-in Function unsigned int __builtin_bswap32 (unsigned int @var{x})
+@deffnx Built-in Function unsigned long __builtin_bswap64 (unsigned long @var{x})
+
+返回字节顺序反转后的 @var{x}。实参被转换为名字所指示的无符号类型，该类型
+也是结果类型。
+@end deffn
+
+@deffn Built-in Function int __builtin_clz (unsigned int @var{x})
+@deffnx Built-in Function int __builtin_clzl (unsigned long @var{x})
+@deffnx Built-in Function int __builtin_clzll (unsigned long long @var{x})
+@deffnx Built-in Function int __builtin_ctz (unsigned int @var{x})
+@deffnx Built-in Function int __builtin_ctzl (unsigned long @var{x})
+@deffnx Built-in Function int __builtin_ctzll (unsigned long long @var{x})
+@deffnx Built-in Function int __builtin_popcount (unsigned int @var{x})
+@deffnx Built-in Function int __builtin_popcountl (unsigned long @var{x})
+@deffnx Built-in Function int __builtin_popcountll (unsigned long long @var{x})
+分别返回 @var{x} 从最高有效位起前导 0 位的数目、从最低有效位起末尾 0 位的
+数目，以及 @var{x} 中 1 位的数目。实参可以是任意整数类型；它按赋值转换规则
+转换为名字所指示的无符号参数类型，结果类型在所有情况下都是 @code{int}。
+因此不带后缀的拼写总是在 32 位上操作：64 位实参被截断为低 32 位，所以
+@code{__builtin_clz(1ul)} 与 GCC 一样是 31，而向 @code{__builtin_clz} 或
+@code{__builtin_ctz} 传入低 32 位全为零的值是未定义的。对值为 0 的实参，
+@code{__builtin_clz} 和 @code{__builtin_ctz} 的结果未定义并产生任意值
+（@file{C23/IR/Builtins.lean}）。
+@end deffn
+
+@deffn Built-in Function int __builtin_parity (unsigned int @var{x})
+@deffnx Built-in Function int __builtin_parityl (unsigned long @var{x})
+@deffnx Built-in Function int __builtin_parityll (unsigned long long @var{x})
+@deffnx Built-in Function int __builtin_ffs (int @var{x})
+@deffnx Built-in Function int __builtin_ffsl (long @var{x})
+@deffnx Built-in Function int __builtin_ffsll (long long @var{x})
+分别返回 @var{x} 的奇偶性（@var{x} 中 1 位的数目对 2 取模），以及 @var{x}
+最低有效 1 位的从 1 开始的位置（@var{x} 为 0 时返回 0）。实参按赋值转换
+规则转换为名字所指示的参数类型；结果类型在所有情况下都是 @code{int}。
+@end deffn
+
+@deffn Built-in Function void * __builtin_frame_address (unsigned int @var{level})
+@deffnx Built-in Function void * __builtin_return_address (unsigned int @var{level})
+分别返回调用栈上方第 @var{level} 个帧的帧地址（0 是当前函数）和第
+@var{level} 个帧上方的返回地址。@var{level} 必须是常量非负整数；负的或
+非常量的实参是一个诊断。在 x86_64 上只有级别 0 保证有意义
+（@file{C23/IR/Builtins.lean}）。
+@end deffn
+
+@deffn Built-in Function void __builtin_prefetch (const void *@var{addr}, ...)
+@deffnx Built-in Function void __builtin_prefetch (const void *@var{addr})
+数据预取提示：仅为副作用求值 @var{addr}（地址本身不被解引用，程序状态
+不变）。可选的第二、第三个实参必须是整数常量：读/写标志（0 表示读，
+默认；1 表示写）和局部性（0 到 3，默认 3）。
+@end deffn
+
+@node Floating-Point Constant Built-ins
+@section 浮点常量内建函数
+@cindex 浮点常量内建函数
+@cindex 无穷大
+@cindex NaN
+
+@deffn Built-in Function double __builtin_inf (void)
+@deffnx Built-in Function float __builtin_inff (void)
+@deffnx Built-in Function long double __builtin_infl (void)
+@deffnx Built-in Function double __builtin_huge_val (void)
+@deffnx Built-in Function float __builtin_huge_valf (void)
+@deffnx Built-in Function long double __builtin_huge_vall (void)
+
+返回所指类型的正无穷大。@code{__builtin_huge_val} 家族与
+@code{__builtin_inf} 家族完全相同；两者都展开为浮点常量
+（@file{C23/Sema/Expr.lean}）。
+@end deffn
+
+@deffn Built-in Function double __builtin_nan (const char *@var{tag})
+@deffnx Built-in Function float __builtin_nanf (const char *@var{tag})
+@deffnx Built-in Function long double __builtin_nanl (const char *@var{tag})
+@deffnx Built-in Function double __builtin_nans (const char *@var{tag})
+@deffnx Built-in Function float __builtin_nansf (const char *@var{tag})
+@deffnx Built-in Function long double __builtin_nansl (const char *@var{tag})
+返回所指类型的安静 NaN（@code{__builtin_nan} 家族）或触发信号的 NaN
+（@code{__builtin_nans} 家族）。字符串实参在 GCC 中选择一个载荷；在这里
+它被忽略，内建函数返回该类型的默认 NaN 位模式。实参不会被检查是否为
+字符串常量。@code{<math.h>} 和 @code{<float.h>} 的宏 @code{INFINITY} 和
+@code{NAN} 用这些内建函数定义（@file{include/math.h}、
+@file{include/float.h}）。
+@end deffn
+
+@node Optimization Hint Built-ins
+@section 优化提示内建函数
+@cindex 优化提示内建函数
+@cindex 优化提示
+
+@deffn Built-in Function long __builtin_expect (long @var{exp}, long @var{c})
+
+返回 @var{exp} 转换为 @code{long} 后的值。第二个实参 @var{c} 是必需的，
+但不被求值也没有效果；编译器不做分支概率优化，因此该内建函数在语义上
+是透明的（@file{C23/IR/Builtins.lean}）。
+@end deffn
+
+@deffn Built-in Function void __builtin_unreachable (void)
+声明控制流永远不会到达这一点。它不生成代码；如果控制流真的到达了这里，
+行为是未定义的。
+@end deffn
+
+@deffn Built-in Function void __builtin_trap (void)
+故意触发未定义行为：它降低为 @code{ud2} 机器指令，在 x86-64 目标上引发
+非法指令陷阱（@file{C23/CG/ISel.lean}）。
+@end deffn
+
+@node Constant Expression Built-ins
+@section 常量表达式内建函数
+@cindex @code{__builtin_constant_p}
+
+@deffn Built-in Function int __builtin_constant_p (@var{exp})
+
+当 @var{exp} 已知是编译期常量时返回 1，否则返回 0。整数和浮点字面量、
+字符常量、字符串字面量以及可折叠为常量的表达式返回 1；涉及非
+@code{const} 变量的表达式返回 0（@file{C23/Sema/Expr.lean}）。
+@end deffn
+
+@node Dynamic Stack Allocation
+@section 动态栈分配
+@cindex 动态栈分配
+@cindex @code{__builtin_alloca}
+@cindex alloca
+
+@deffn Built-in Function void *__builtin_alloca (@var{size})
+
+在栈上分配 @var{size} 字节并返回指向该块开头的 @code{void *} 指针，
+对齐为 16 字节。实参被转换为 @code{size_t}。内存在函数返回时释放；
+在循环中分配会为每次迭代增长栈。变长数组用同一机制分配
+（@file{C23/IR/Builtins.lean}）。
+@end deffn
+
+@node Offset of a Member
+@section 成员的偏移
+@cindex @code{__builtin_offsetof}
+@cindex offsetof
+
+@deffn Built-in Function unsigned long __builtin_offsetof (@var{type}, @var{member-designator})
+
+返回 @var{member-designator} 在 @var{type} 内的字节偏移，为一个
+@code{unsigned long} 类型的整数常量表达式。@var{type} 是
+一个类型名；@var{member-designator} 是一个标识符，后跟任意多个
+@code{.@var{identifier}} 和 @code{[@var{integer-literal}]} 成分
+（@file{C23/Parse/Expr.lean}）。数组下标必须是普通整数字面量：不接受
+一般常量表达式作为下标，不解析到成员的指示符是一个诊断
+（@samp{invalid __builtin_offsetof}）。
+
+@code{<stddef.h>} 的 @code{offsetof} 宏用这个内建函数定义
+（@file{include/stddef.h}）。
+@end deffn
+
+@node GNU Typeof Extensions
+@section GNU typeof 扩展
+@cindex @code{__typeof__}
+
+除了 C23 的 @code{typeof} 和 @code{typeof_unqual} 类型说明符之外，
+@command{c23cc} 还接受 GNU 拼写 @code{__typeof__}、@code{__typeof}、
+@code{__typeof_unqual__} 和 @code{__typeof_unqual}。它们按标识符词法
+分析，而不是关键字，并在声明说明符和参数列表中被识别
+（@file{C23/Parse/Decl.lean}）。@code{__typeof__} 和 @code{__typeof}
+等价于 @code{typeof}；@code{__typeof_unqual__} 和
+@code{__typeof_unqual} 等价于 @code{typeof_unqual}。
+
+与 C23 中一样，操作数可以是类型名或表达式。对表达式操作数，类型按
+书写形式取得：数组和函数类型被保留（不衰变），顶层限定符由
+@code{__typeof__} 保留、由 @code{__typeof_unqual__} 去除
+（@file{C23/Sema/Decl.lean}）。
+
+@node Alignof on Expressions
+@section 表达式上的 @code{__alignof__}
+@cindex @code{__alignof__}
+@cindex 表达式上的 @code{_Alignof}
+
+除了 ISO 形式 @code{_Alignof(@var{type-name})} 和
+@code{alignof(@var{type-name})} 之外，@command{c23cc} 还接受 GNU 形式
+@code{__alignof__(@var{operand})}、@code{_Alignof(@var{operand})} 和
+@code{alignof(@var{operand})}，其中 @var{operand} 是一个表达式，以及
+不带括号的 @code{__alignof__ @var{unary-expression}}，与 @code{sizeof}
+一样（@file{C23/Parse/Expr.lean}）。在 ISO C 模式下，不带括号的形式
+报告 @samp{ISO C requires parentheses around the alignof operand}。
+
+对表达式操作数，当操作数是其声明对齐被 @code{_Alignas} 提高过的具名
+对象时，结果是该对象的声明对齐；否则是操作数类型的对齐
+（@file{C23/Sema/GnuExpr.lean}）。结果与 @code{sizeof} 一样是一个
+@code{size_t} 类型的整数常量表达式。
+
+@node Type Query Built-ins
+@section 类型查询内建函数
+@cindex @code{__builtin_types_compatible_p}
+@cindex @code{__builtin_choose_expr}
+
+@deffn Built-in Function int __builtin_types_compatible_p (@var{type1}, @var{type2})
+
+在 @var{type1} 和 @var{type2} 于 GCC @command{comptypes} 的意义上兼容时
+返回 1，否则返回 0。两个类型名被直接解析并比较
+（@file{C23/Sema/GnuExpr.lean}），调用被折叠为整数常量：该内建函数是
+一个整数常量表达式，可用于 @code{_Static_assert}、case 标号和数组
+大小。
+
+与 GCC 一样，比较忽略两个类型的顶层限定符：@code{int} 与
+@code{const int} 兼容，而 @code{char *} 与 @code{const char *} 不
+兼容，因为被指向类型的限定符不是顶层限定符。数组类型在其元素类型
+兼容且长度一致时兼容，不完整数组与对应的完整数组兼容；结构和联合
+类型只与同一声明兼容；枚举类型与自身兼容，并且当它有固定底层类型时
+也与该类型兼容；@code{void}、函数和指针类型像其他任何类型一样比较。
+该内建函数从不求值任何东西，也没有运行时效果。
+@end deffn
+
+@deffn Built-in Function @var{type} __builtin_choose_expr (@var{const}, @var{e1}, @var{e2})
+
+返回被选中的操作数：@var{const} 非零时返回 @var{e1}，为零时返回
+@var{e2}，不求值另一个分支。@var{const} 必须是整数常量表达式（GCC：
+“first argument to '__builtin_choose_expr' not a constant”）。结果
+具有被选中操作数的类型和值类别：两个分支不被统一，结果也不做左值
+转换，因此 @code{__builtin_choose_expr(1, x, y) = 3} 赋给 @code{x}。
+两个操作数都被类型检查（GCC 也会诊断未选中分支中的错误），但只有被
+选中的那个被求值和发出（@file{C23/Sema/GnuExpr.lean}）。
+@end deffn
+
+@node The GNU Attribute Specifier
+@section GNU 属性说明符
+@cindex @code{__attribute__}
+@cindex 属性，GNU
+
+@command{c23cc} 编译器接受 GNU 属性说明符
+
+@example
+__attribute__ (( @var{attribute-list} ))
+@end example
+
+@noindent
+及其替代拼写 @code{__attribute}（一对尾随下划线），以及 ISO C23 拼写
+@code{[[...]]}（普通名字和带命名空间的名字，@code{[[gnu::unused]]}）。
+实参子句可以是任意配平的记号序列；其内容不被验证。一部分属性对翻译和
+代码生成有实际效果；完整的语法、被解释的属性以及未知属性的诊断在
+@ref{Ext Attributes} 中描述。
+
+属性说明符在 C23 @code{[[...]]} 属性说明符序列被接受的任何位置都被
+接受，特别是：
+
+@itemize @bullet
+@item
+声明开头、声明说明符之前；
+
+@item
+声明说明符之中、类型关键字之后；
+
+@item
+@code{struct}、@code{union} 或 @code{enum} 关键字之后，以及
+各个结构体成员和枚举符之上；
+
+@item
+声明符之中：@code{*} 之后、参数声明之中，以及声明符之后（附属到被
+声明的实体）；
+
+@item
+作为只有属性的声明，@code{__attribute__((...));}。
+@end itemize
+
+语句开头或标号上的属性也被接受，但被忽略。
+
+@node GNU Complex Extensions
+@section GNU 复数扩展
+@cindex @code{__real__}
+@cindex @code{__imag__}
+@cindex 虚数常量
+@cindex 复数扩展，GNU
+
+GCC 的 GNU 复数扩展为 C23 复数类型（@pxref{Complex}）提供：
+
+@itemize @bullet
+@item
+@code{__real__ @var{expr}} 产生复数表达式的实部，@code{__imag__ @var{expr}}
+产生其虚部。对于实（非复数）类型的操作数，@code{__real__ @var{expr}} 就是
+该操作数本身，而 @code{__imag__ @var{expr}} 是同类型的零，与 GCC 一致。
+
+@item
+对于复数左值，这两个运算符本身也是左值：@code{__real__ @var{z}} 指定对象
+@var{z} 的实部，可以被赋值或取地址；@code{__imag__ @var{z}} 同理。
+
+@item
+虚数常量是带有后缀 @code{i} 或 @code{j}（大小写均可）的浮点常量，后缀
+还可以与 @code{f} 或 @code{l} 以任意顺序组合：@code{2.0i}、@code{1.5if}
+和 @code{1.5fi} 都被接受。该常量具有对应的复数类型：无类型后缀时为
+@code{_Complex double}，带 @code{f} 时为 @code{_Complex float}，带
+@code{l} 时为 @code{_Complex long double}。使用 @option{-pedantic} 时，
+编译器报告警告 @samp{imaginary constants are a GNU extension}；ISO C23
+的 @code{_Imaginary} 说明符不被提供（@pxref{Complex}）。
+@end itemize
+
+复数@emph{整数}常量（如 @code{3i}）会被拒绝，并给出
+@samp{complex integer constant '@var{c}' is not supported}。
+
+@node Asm Labels
+@section Asm 标号
+@cindex asm 标号
+@cindex @code{__asm__}，重命名声明
+@cindex 符号名，重命名
+
+声明可以带一个 asm 标号，它重命名编译器为被声明实体发出的符号：
+
+@smallexample
+int myfunc(int) __asm__("renamed_func");
+@end smallexample
+
+@noindent
+此后 @code{myfunc} 的定义和所有使用都指向符号 @code{renamed_func}；
+源名字只出现在诊断和调试信息中。asm 标号在与 GNU 属性说明符相同的
+位置被接受于函数和对象声明上，且 @code{asm}、@code{__asm} 和
+@code{__asm__} 拼写等价（@pxref{Inline Asm}）。
+
+与同一实体上前一个 asm 标号冲突的 asm 标号是错误：@samp{asm label
+'@var{name}' conflicts with a previous declaration of '@var{entity}'}。
+GCC 对该冲突只给出警告；@command{c23cc} 拒绝它。
+
+@node GNU Extensions Not Supported
+@section 不支持的 GNU 扩展
+@cindex 不支持的扩展
+@cindex GNU 扩展，不支持
+
+以下 GNU C 构造不被支持。每一项给出 @command{c23cc} 报告的诊断；这些消息
+由解析器和语义分析器产生（@file{C23/Parse/Expr.lean}、
+@file{C23/Parse/Stmt.lean}、@file{C23/Parse/Decl.lean}、
+@file{C23/Sema/Expr.lean}）。
+
+@itemize @bullet
+@item
+嵌套函数定义：块内的函数体是一个声明错误（左花括号处
+@samp{expected ';'}）。
+
+@item
+标号作为值 @code{&&@var{label}} 和计算 goto @code{goto *@var{expr}}：
+@code{&&} 处 @samp{expected expression}。
+
+@item
+局部标号声明 @code{__label__}：不是关键字；标识符未声明。
+
+@item
+case 范围 @code{case @var{lo} ... @var{hi}:}：@code{...} 处
+@samp{expected ':'}。
+
+@item
+省略中间操作数的条件运算符 @code{@var{c} ?: @var{e}}：@code{:} 处
+@samp{expected expression}。
+
+@item
+其余的 GCC 内建函数，例如 @code{__builtin_apply} 和
+@code{__builtin_return}：@samp{unknown builtin
+'__builtin_@var{name}'}。
+@end itemize

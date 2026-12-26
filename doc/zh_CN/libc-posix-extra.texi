@@ -1,0 +1,220 @@
+@c doc/libc-posix-extra.texi -- POSIX Extra Interfaces.
+@node POSIX Supplementary Interfaces
+@chapter POSIX 补充接口
+@cindex POSIX supplementary interfaces
+@cindex uname
+@cindex resource limits
+@cindex terminal interface
+@cindex scatter-gather I/O
+@cindex user database
+
+本节记录 C 库的 POSIX 补充接口：系统标识（@code{uname}）、资源限制与用量
+（@code{getrlimit}、@code{setrlimit}、@code{getrusage}）、终端接口
+（@code{<termios.h>}）、设备控制（@code{ioctl}）、分散-聚集 I/O
+（@code{readv}、@code{writev}）以及用户数据库（@code{getpwuid}、
+@code{getpwnam}）。声明位于头文件 @file{include/sys/utsname.h}、
+@file{include/sys/resource.h}、@file{include/sys/ioctl.h}、
+@file{include/termios.h}、@file{include/sys/uio.h} 与 @file{include/pwd.h}；
+实现是 @file{libc/src/posix/extra/} 下的 C 文件。
+
+所有这些设施都是对 @file{libc/src/internal/syscall.h} 中列出的 Linux 系统调用
+的薄封装；每个封装都把失败的系统调用（@code{-errno} 结果）转换为返回
+@code{-1} 并设置 @code{errno}，与本库其余部分一致。
+
+@menu
+* System Identification:: @code{uname} 与 @code{struct utsname}。
+* Resource Limits:: @code{getrlimit} 与 @code{setrlimit}。
+* Resource Usage:: @code{getrusage}。
+* Device Control:: @code{ioctl} 与窗口大小。
+* Terminal Interface:: @code{<termios.h>}。
+* Scatter-Gather I/O:: @code{readv} 与 @code{writev}。
+* User Database:: @code{getpwuid} 与 @code{getpwnam}。
+@end menu
+
+@node System Identification
+@section 系统标识
+@cindex uname
+@cindex system name
+
+@file{include/sys/utsname.h} 声明 @code{struct utsname} 结构与 @code{uname} 函数：
+
+@example
+struct utsname @{
+    char sysname[65];     /* operating system name */
+    char nodename[65];    /* name within the network */
+    char release[65];     /* operating system release */
+    char version[65];     /* operating system version */
+    char machine[65];     /* hardware identifier */
+    char domainname[65];  /* NIS/YP domain name */
+@};
+
+int uname(struct utsname *buf);
+@end example
+
+六个 65 字节字段是内核 @code{struct new_utsname} 的布局，@code{uname}
+系统调用（SYS_uname, 63）一次性填充整个对象，因此该结构不得更改
+（@file{include/sys/utsname.h}）。在此目标上 @code{sysname} 为
+@code{"Linux"}，@code{machine} 为 @code{"x86_64"}；其余字段是内核提供的
+字符串。@code{uname} 成功时返回 0；空的 @var{buf} 以 @code{EFAULT} 失败。
+
+@node Resource Limits
+@section 资源限制
+@cindex resource limits
+@cindex getrlimit
+@cindex setrlimit
+@cindex RLIMIT_STACK
+
+@file{<sys/resource.h>} 声明限制结构以及读写它的两个函数：
+
+@example
+struct rlimit @{
+    rlim_t rlim_cur;   /* soft limit */
+    rlim_t rlim_max;   /* hard limit */
+@};
+
+int getrlimit(int resource, struct rlimit *rlp);
+int setrlimit(int resource, const struct rlimit *rlp);
+@end example
+
+@code{rlim_t} 是 @code{unsigned long}，即内核的 @code{__kernel_ulong_t}；
+@code{RLIM_INFINITY} 是 @code{((rlim_t)-1)}，即内核的“无限制”值。资源索引是
+Linux 的编号（@code{RLIMIT_CPU} 0 到 @code{RLIMIT_RTTIME} 15）；头文件定义了
+全部十六个，其中本目录要求 @code{RLIMIT_STACK}、@code{RLIMIT_NOFILE} 和
+@code{RLIMIT_CORE}（@file{include/sys/resource.h}）。
+
+@code{getrlimit} 把索引和输出指针传给 SYS_getrlimit (97)；@code{setrlimit}
+把结构副本传给 SYS_setrlimit (160)。两者成功时返回 0，失败时返回 @code{-1}
+并设置 @code{errno}：超出范围的 @var{resource} 或软限制高于硬限制时为
+@code{EINVAL}，无特权提升硬限制时为 @code{EPERM}。
+
+@node Resource Usage
+@section 资源用量
+@cindex getrusage
+@cindex RUSAGE_SELF
+
+@code{getrusage} 报告进程消耗的资源：
+
+@example
+int getrusage(int who, struct rusage *r_usage);
+@end example
+
+@code{who} 是 @code{RUSAGE_SELF} (0)、@code{RUSAGE_CHILDREN} (-1) 或
+@code{RUSAGE_THREAD} (1)。@code{struct rusage} 包含两个 @code{struct timeval}
+成员（@code{ru_utime}、@code{ru_stime}）和十四个 @code{long} 计数器
+（@code{ru_maxrss}、@code{ru_minflt}、@code{ru_majflt}、@code{ru_nvcsw}、
+@dots{}），这是由 SYS_getrusage (98) 填充的内核 ABI
+（@file{include/sys/resource.h}）。封装原样传递 @var{who}；无效的 @var{who}
+以 @code{EINVAL} 失败。
+
+@node Device Control
+@section 设备控制
+@cindex ioctl
+@cindex TIOCGWINSZ
+@cindex window size
+
+@code{<sys/ioctl.h>} 声明可变参数设备控制函数：
+
+@example
+int ioctl(int fd, int request, ...);
+@end example
+
+第三个参数原样转发给内核（SYS_ioctl, 16）；对于不带参数的请求，调用者像
+所有其他 C 库一样传入空指针（@file{libc/src/posix/extra/ioctl.c}）。头文件
+定义了终端窗口大小请求 @code{TIOCGWINSZ} (0x5413) 和 @code{TIOCSWINSZ}
+(0x5414) 及其 @code{struct winsize} 参数（四个 @code{unsigned short} 成员：
+@code{ws_row}、@code{ws_col}、@code{ws_xpixel}、@code{ws_ypixel}），以及通用
+请求 @code{FIONREAD} (0x541B，可读字节数) 和 @code{FIONBIO} (0x5421，非阻塞
+模式)。在非终端描述符上，窗口大小请求以 @code{ENOTTY} 失败；在未打开的
+描述符上，以 @code{EBADF} 失败。
+
+@node Terminal Interface
+@section 终端接口
+@cindex termios
+@cindex terminal
+@cindex tcgetattr
+@cindex tcsetattr
+
+@code{<termios.h>} 在内核的 @code{struct termios}（asm-generic 的
+@code{termbits.h}，头文件逐字节镜像它：四个模式字、线路规程字节、
+@code{NCCS} = 32 个控制字符以及两个速度字段）之上声明 POSIX 终端接口：
+
+@example
+typedef unsigned int tcflag_t;
+typedef unsigned char cc_t;
+typedef unsigned int speed_t;
+
+int tcgetattr(int fd, struct termios *termios_p);
+int tcsetattr(int fd, int optional_actions,
+              const struct termios *termios_p);
+void cfmakeraw(struct termios *termios_p);
+speed_t cfgetispeed(const struct termios *termios_p);
+speed_t cfgetospeed(const struct termios *termios_p);
+int cfsetispeed(struct termios *termios_p, speed_t speed);
+int cfsetospeed(struct termios *termios_p, speed_t speed);
+@end example
+
+@code{tcgetattr} 就是 @code{ioctl(fd, TCGETS, ...)}，@code{tcsetattr} 把
+@code{TCSANOW}、@code{TCSADRAIN} 和 @code{TCSAFLUSH} 分别映射到
+@code{TCSETS}、@code{TCSETSW} 和 @code{TCSETSF}
+（@file{libc/src/posix/extra/termios.c}）；可选动作 @var{optional_actions}
+无效时以 @code{EINVAL} 失败。@code{cfmakeraw} 清除原始流不应有的输入、输出和
+本地模式位，选择 8 位无校验帧格式，并设置 @code{VMIN} = 1、@code{VTIME} =
+0。速度辅助函数读写 @code{c_ispeed} 和 @code{c_ospeed} 成员，内核在
+@code{TCGETS} 时填充它们；@code{B0} 到 @code{B4000000} 常量是内核的波特率
+编码。
+
+@node Scatter-Gather I/O
+@section 分散-聚集 I/O
+@cindex readv
+@cindex writev
+@cindex iovec
+
+@code{<sys/uio.h>} 声明分散-聚集缓冲区以及使用它们的两个函数：
+
+@example
+struct iovec @{
+    void  *iov_base;   /* base address of the buffer */
+    size_t iov_len;    /* length of the buffer */
+@};
+
+ssize_t readv(int fd, const struct iovec *iov, int iovcnt);
+ssize_t writev(int fd, const struct iovec *iov, int iovcnt);
+@end example
+
+@code{struct iovec} 既是 POSIX 布局也是内核 ABI，因此数组原样传给
+SYS_readv (19) 和 SYS_writev (20)（@file{libc/src/posix/extra/uio.c}）。
+@code{readv} 把数据按数组顺序分散到各缓冲区，@code{writev} 从中聚集数据；
+两者都返回传输的字节数，可能少于请求的数量。内核以 @code{EINVAL} 拒绝负数或
+超过 @code{IOV_MAX} (1024) 的 @var{iovcnt}，以 @code{EBADF} 拒绝坏描述符，
+以 @code{EFAULT} 拒绝不可访问的缓冲区。
+
+@node User Database
+@section 用户数据库
+@cindex passwd
+@cindex getpwuid
+@cindex getpwnam
+@cindex /etc/passwd
+
+@code{<pwd.h>} 声明账户结构与两个查询函数：
+
+@example
+struct passwd @{
+    char *pw_name;     /* user name */
+    char *pw_passwd;   /* encrypted password (usually "x") */
+    uid_t pw_uid;      /* user id */
+    gid_t pw_gid;      /* group id */
+    char *pw_gecos;    /* real name / comment field */
+    char *pw_dir;      /* home directory */
+    char *pw_shell;    /* shell program */
+@};
+
+struct passwd *getpwuid(uid_t uid);
+struct passwd *getpwnam(const char *name);
+@end example
+
+用户数据库是 @file{/etc/passwd} 文件，每行一个账户，含七个冒号分隔的
+字段 @code{name:passwd:uid:gid:gecos:dir:shell}。每次调用都重新扫描文件
+（SYS_open、SYS_read、SYS_close）并返回第一个匹配的条目，解析到静态缓冲区
+中；结果在下一次 @code{getpwuid} 或 @code{getpwnam} 调用之前保持有效，这是
+POSIX 的不可重入约定（@file{libc/src/posix/extra/pwent.c}）。没有匹配条目
+或文件无法读取时返回空指针；空的 @var{name} 直接返回空指针而不触碰文件。

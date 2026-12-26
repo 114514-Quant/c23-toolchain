@@ -1,0 +1,274 @@
+@c doc/libc-time.texi 中文版 -- DOC-LIBC-TIME-ZH（译自 doc/libc-time.texi）
+@node Date and Time
+@section 日期与时间
+
+@cindex date and time
+@cindex time zone, single UTC scale
+@cindex calendar time
+
+头文件 @code{<time.h>}（@file{include/time.h}）声明了 C 库的时间计量设施：日历时间类型 @code{time_t}、处理器时间类型 @code{clock_t}、分解时间结构 @code{struct tm}、纳秒精度结构 @code{struct timespec}，以及在它们之间进行转换的函数。这些设施对应 C23 第 7.29 节。
+
+本库只有@emph{单一时间标度}：UTC（@file{docs/DESIGN.md}、@file{libc/src/time/tm.c}）。没有时区数据库，没有夏令时，也没有依赖区域设置的时间格式化，因此 @code{localtime} 的行为与 @code{gmtime} 完全相同，@code{mktime} 的行为与 @code{timegm} 完全相同，而 @code{struct tm} 的 @code{tm_isdst} 成员始终为 0。其他实现借助本地时区完成的时区转换在这里并不适用；参见 @ref{Broken-Down Time Conversions}。
+
+@menu
+* Time Base Constants::         @code{<time.h>} 的宏
+* Time Types and Structures::    @code{clock_t}、@code{time_t}、@code{struct tm}、@code{struct timespec}
+* Obtaining the Current Time::  @code{time}、@code{clock}、@code{timespec_get}、@code{timespec_getres}
+* Broken-Down Time Conversions::  @code{gmtime}、@code{localtime}、@code{mktime}、@code{timegm}、@code{difftime}
+* Formatting Calendar Time::    @code{asctime}、@code{ctime} 与 @code{strftime}
+* strftime Conversion Specifiers::  @code{strftime} 接受的转换说明符
+@end menu
+
+@node Time Base Constants
+@subsection 时间基准常量
+
+@cindex clock resolution constant
+@cindex clock bases for @code{timespec_get}
+
+@file{include/time.h} 定义了以下宏。
+
+@table @code
+@item CLOCKS_PER_SEC
+@opindex CLOCKS_PER_SEC
+每个 @code{clock_t} 值每秒的单位数；它展开为 @code{1000000L}（@file{include/time.h}）。将 @code{clock()} 的结果除以 @code{CLOCKS_PER_SEC} 即可得到处理器时间的秒数。
+
+@item TIME_UTC
+@opindex TIME_UTC
+展开为 @code{1}。为 @code{timespec_get} 和 @code{timespec_getres} 选择全系统实时（墙钟）时间基准（C23 7.29.1）。
+
+@item TIME_MONOTONIC
+@opindex TIME_MONOTONIC
+展开为 @code{2}。选择一个不会倒退、且不受墙钟调整影响的时钟。与 @code{TIME_UTC} 一样，@code{TIME_MONOTONIC} 是标准的 C23 宏（C23 7.29.1）。
+
+@item TIME_ACTIVE
+@opindex TIME_ACTIVE
+展开为 @code{3}。选择该进程消耗的 CPU 时间。此宏在 C23 中是可选的（C23 7.29.1：@code{TIME_UTC} 以外的时间基准是可选的）；本实现定义了它。
+
+@item TIME_THREAD_ACTIVE
+@opindex TIME_THREAD_ACTIVE
+展开为 @code{4}。选择调用线程消耗的 CPU 时间。此宏在 C23 中是可选的（C23 7.29.1）；本实现定义了它。
+@end table
+
+四个 @code{TIME_*} 基准与 Linux 内核时钟 id 一一对应：@code{CLOCK_REALTIME}（0）、@code{CLOCK_MONOTONIC}（1）、@code{CLOCK_PROCESS_CPUTIME_ID}（2）和 @code{CLOCK_THREAD_CPUTIME_ID}（3）；映射位于 @file{libc/src/time/time.c} 的 @code{clock_id} 中，内核 id 也定义在同一文件中，因为它们属于内核 ABI，而不属于任何已安装的头文件。
+
+@node Time Types and Structures
+@subsection 时间类型与结构
+
+@cindex time_t type
+@cindex clock_t type
+@cindex struct tm
+@cindex struct timespec
+
+@file{include/time.h} 定义了日期与时间函数使用的算术类型和结构。
+
+@table @code
+@item clock_t
+能够表示处理器时间的算术类型；在 x86-64 目标上它是 @code{long}，即有符号 64 位整数（@file{include/time.h}）。单位为 @code{CLOCKS_PER_SEC}。
+
+@item time_t
+能够表示日历时间的算术类型；在 x86-64 目标上它是 @code{long}，以秒计数，自纪元 1970-01-01 00:00:00 UTC 起（@file{include/time.h}）。整个有符号 64 位范围都可用，覆盖从纪元前约 2920 亿年到纪元后约 2920 亿年的时刻；转换为 @code{struct tm} 后仍能保留的限值见 @ref{Broken-Down Time Conversions}。
+
+@item struct tm
+保存分解为九个成员的日历时间（@file{include/time.h}）：@code{tm_sec}（分钟后的秒数，范围 [0, 60]）、@code{tm_min}（小时后的分钟数，[0, 59]）、@code{tm_hour}（午夜后的小时数，[0, 23]）、@code{tm_mday}（月内日期，[1, 31]）、@code{tm_mon}（自 1 月起的月数，[0, 11]）、@code{tm_year}（自 1900 年起的年数）、@code{tm_wday}（自星期日起的天数，[0, 6]）、@code{tm_yday}（自 1 月 1 日起的天数，[0, 365]）和 @code{tm_isdst}（夏令时标志）。由于本库没有夏令时，@code{tm_isdst} 始终为 0，并且在 @code{mktime} 和 @code{timegm} 的输入中被忽略。
+
+@item struct timespec
+保存以秒和纳秒表示的时间（@file{include/time.h}）：@code{tv_sec} 的类型为 @code{time_t}，@code{tv_nsec} 的类型为 @code{long}，范围 [0, 999999999]。
+@end table
+
+@node Obtaining the Current Time
+@subsection 获取当前时间
+
+@cindex wall-clock time
+@cindex processor time
+@cindex monotonic time
+
+本节中的函数读取当前时间。它们都实现在 @code{clock_gettime} 和 @code{clock_getres} 系统调用之上（@file{libc/src/time/time.c}）；原始系统调用接口以及把 @code{-@var{errno}} 内核结果转换为 @code{-1} 返回并设置 @code{errno} 的 @code{__syscall_ret} 辅助函数位于 @file{libc/src/internal/syscall.h}。
+
+@deftypefn {Library Function} time_t time (time_t *@var{timer})
+返回自纪元起以秒计的日历时间；若 @var{timer} 不是空指针，还会把同一值存入 @code{*@var{timer}}。它通过 @code{clock_gettime} 系统调用读取 @code{CLOCK_REALTIME} 时钟（@file{libc/src/time/time.c}）。系统调用失败时返回 @code{(time_t)-1} 并把 @code{errno} 设置为内核错误码。除非发生墙钟调整，连续调用绝不会返回更小的值。
+@end deftypefn
+
+@deftypefn {Library Function} clock_t clock (void)
+返回进程所用处理器时间的近似值，用 @code{CLOCK_PROCESS_CPUTIME_ID} 内核时钟测量并换算为 @code{CLOCKS_PER_SEC} 单位（@file{libc/src/time/time.c}）。该值是进程启动以来消耗的 CPU 时间，在进程的生命期内从不减少（@file{tests/c/libc/w5_time/t_clock_basic.c}）。除以 @code{CLOCKS_PER_SEC} 得到秒数。失败时返回 @code{(clock_t)-1} 并设置 @code{errno}。对于大约 292000 年的累计 CPU 时间，换算不会使 64 位 @code{clock_t} 上溢（@file{libc/src/time/time.c}）。
+@end deftypefn
+
+@deftypefn {Library Function} double difftime (time_t @var{t1}, time_t @var{t0})
+以 @code{double} 返回 @code{@var{t1} - @var{t0}}。差值用回绕无符号算术计算，因此只要数学差值在 @code{time_t} 中可表示，结果就是精确的（@file{libc/src/time/time.c}）。
+@end deftypefn
+
+@deftypefn {Library Function} int timespec_get (struct timespec *@var{ts}, int @var{base})
+把 @var{base} 所选时钟的当前时间存入 @code{*@var{ts}}，并返回
+@var{base}。支持的基准有 @code{TIME_UTC}、@code{TIME_MONOTONIC}、
+@code{TIME_ACTIVE} 和 @code{TIME_THREAD_ACTIVE}
+（@file{libc/src/time/time.c}）。如果 @var{base} 不是其中之一，或底层
+系统调用失败，函数返回 0；在不支持的基准情况下 @code{*@var{ts}} 保持
+不变。@code{timespec_get(&@var{ts}, TIME_UTC)} 与 @code{time} 在调用
+间隔内一致（@file{tests/c/libc/w5_time/t_ts_get_utc.c}）。
+@end deftypefn
+
+@deftypefn {Library Function} int timespec_getres (struct timespec *@var{ts}, int @var{base})
+把 @var{base} 所选时钟的分辨率存入 @code{*@var{ts}} 并返回
+@var{base}；它使用 @code{clock_getres} 系统调用
+（@file{libc/src/time/time.c}）。支持的四个基准与
+@code{timespec_get} 相同；不支持的基准返回 0。在本目标上，分辨率的
+@code{tv_sec} 为 0，@code{tv_nsec} 为正数
+（@file{tests/c/libc/w5_time/t_ts_getres.c}）。
+@end deftypefn
+
+@node Broken-Down Time Conversions
+@subsection 分解时间转换
+
+@cindex broken-down time
+@cindex UTC, only time zone
+@cindex tm_isdst, always zero
+
+这些函数在 @code{time_t} 秒计数与 @code{struct tm} 分解时间之间相互
+转换。所有历法运算都采用前推格里高利历，由内部辅助函数
+@code{__c23_days_from_civil} 和 @code{__c23_civil_from_days} 实现，位于
+@file{libc/src/time/tm.c}，声明在 @file{libc/src/time/tm_impl.h}；两个
+方向经过相同的辅助函数，因此编码与解码在整个可表示范围内互为精确的
+逆运算。
+
+@deftypefn {Library Function} {struct tm *} gmtime (const time_t *@var{timer})
+@deftypefnx {Library Function} {struct tm *} localtime (const time_t *@var{timer})
+把 @code{*@var{timer}} 分解为以 UTC 表示的 @code{struct tm} 并返回指向
+它的指针。本实现没有本地时区，因此 @code{localtime} 与 @code{gmtime}
+完全相同（@file{libc/src/time/tm.c}）；两者逐字段一致
+（@file{tests/c/libc/w5_time/t_localtime_utc.c}）。结果存放在两个函数
+的所有调用共享的静态缓冲区中，后续调用会覆盖它；如果结果需要保留，
+请使用 @code{gmtime_r} 或 @code{localtime_r}。如果分解时间的年份超出
+@code{int} 的表示范围（即 @code{tm_year} 会上溢），函数返回空指针且
+静态缓冲区保持不变
+（@file{tests/c/libc/w5_time/t_gmtime_overflow.c}）。
+@end deftypefn
+
+@deftypefn {Library Function} {struct tm *} gmtime_r (const time_t *@var{timer}, struct tm *@var{result})
+@deftypefnx {Library Function} {struct tm *} localtime_r (const time_t *@var{timer}, struct tm *@var{result})
+@code{gmtime} 和 @code{localtime} 的可重入版本：分解时间存入
+@code{*@var{result}} 并返回 @var{result}（@file{libc/src/time/tm.c}）。
+当年份超出 @code{int} 的表示范围时返回空指针，此时
+@code{*@var{result}} 保持不变。
+@end deftypefn
+
+@deftypefn {Library Function} time_t mktime (struct tm *@var{tm})
+@deftypefnx {Library Function} time_t timegm (struct tm *@var{tm})
+把 @code{*@var{tm}} 中的分解时间编码为 @code{time_t} 秒计数并返回。
+因为唯一的时间尺度是 UTC，@code{mktime} 与 @code{timegm} 是同一个函数
+（@file{libc/src/time/tm.c}）。结构体成员可以超出其正常范围：编码过程
+会将其规范化，把上溢进位到更高一级的成员，并通过内部解码器把规范化后
+的值写回，因此返回时全部九个成员（包括 @code{tm_wday} 和
+@code{tm_yday}）都描述编码后的时间
+（@file{tests/c/libc/w5_time/t_mktime_normalize.c}）。@code{tm_isdst}
+在输入时被忽略，输出时被置为 0。如果结果无法用 @code{time_t} 表示，
+函数返回 @code{(time_t)-1}；注意该值与合法时刻 1969-12-31 23:59:59
+UTC 无法区分。
+@end deftypefn
+
+当年份超出 @code{int} 的表示范围时，到 @code{struct tm} 的转换失败；
+当天数超过约 @t{±106751991167300} 天（超过该范围 @code{days * 86400}
+便无法用 @code{time_t} 表示）时，从 @code{struct tm} 的转换失败
+（@file{libc/src/time/tm.c}）。
+
+@node Formatting Calendar Time
+@subsection 格式化日历时间
+
+@cindex asctime format
+@cindex date formatting
+
+@deftypefn {Library Function} {char *} asctime (const struct tm *@var{tm})
+@deftypefnx {Library Function} {char *} asctime_r (const struct tm *@var{tm}, char *@var{buf})
+把分解时间格式化为如下固定的 25 字符字符串
+
+@smallexample
+"Www Mmm dd hh:mm:ss yyyy\n"
+@end smallexample
+
+@noindent
+例如 @t{"Thu Jan  1 00:00:00 1970"}（@file{libc/src/time/}）。日字段以
+空格填充到宽度 3，数值字段以零填充到宽度 2，年份不加填充地打印，负数
+年份带负号。字符串以换行符和空字符结尾，因此 @code{asctime_r} 的
+@var{buf} 必须至少能容纳 26 字节（@file{libc/src/time/tm.c}）。
+@code{asctime} 返回指向静态缓冲区的指针，后续调用会覆盖它；
+@code{asctime_r} 把结果存入调用者的数组并返回 @var{buf}。成员
+@code{tm_wday} 和 @code{tm_mon} 被直接用作星期名表和月份名表的索引，
+因此必须处于其正常范围内。
+@end deftypefn
+
+@deftypefn {Library Function} {char *} ctime (const time_t *@var{timer})
+@deftypefnx {Library Function} {char *} ctime_r (const time_t *@var{timer}, char *@var{buf})
+分别等价于 @code{asctime(localtime(@var{timer}))} 和
+@code{asctime_r(localtime_r(@var{timer}, &@var{tmp}), @var{buf})}
+（@file{libc/src/time/tm.c}）。与 @code{asctime} 相同的静态缓冲区和
+26 字节缓冲区规则同样适用。
+@end deftypefn
+
+@deftypefn {Library Function} size_t strftime (char *restrict @var{s}, size_t @var{max}, const char *restrict @var{format}, const struct tm *restrict @var{tm})
+根据 @var{format} 把分解时间 @code{*@var{tm}} 格式化到数组
+@code{@var{s}} 中，最多写入 @var{max} 字节（含结尾的空字符）。普通字符
+原样复制；转换说明以 @code{%} 开头。支持 C23 7.29.3.5 的全部转换；它们
+列在 @ref{strftime Conversion Specifiers} 中。函数返回存入数组的字符
+数，不计结尾的空字符。如果含空字符在内的输出放不下（或 @var{max} 为
+0），返回 0；此时上溢前已写入的字符仍留在数组中且没有结尾空字符，标准
+将其留作未定（@file{libc/src/time/strftime.c}）。@code{E} 和 @code{O}
+修饰符被接受，并选择与普通转换相同的渲染结果，因为 @code{"C"}
+区域设置的替代表示就是普通表示。
+@end deftypefn
+
+@node strftime Conversion Specifiers
+@subsection strftime 转换说明符
+
+@cindex strftime conversions
+@cindex conversion specifiers for dates
+
+@code{strftime}（@file{libc/src/time/strftime.c}）在 @code{"C"}
+区域设置下产生的替换结果如下。数值转换按所示宽度以零填充，但
+@code{%e} 以空格填充，@code{%Y} 和 @code{%G} 至少使用四位数字。
+
+@multitable @columnfractions .12 .60 .28
+@headitem 说明符 @tab 替换结果 @tab 示例
+@item @code{%a} @tab 缩写的星期名 @tab @t{Tue}
+@item @code{%A} @tab 完整的星期名 @tab @t{Tuesday}
+@item @code{%b}, @code{%h} @tab 缩写的月份名 @tab @t{Dec}
+@item @code{%B} @tab 完整的月份名 @tab @t{December}
+@item @code{%c} @tab @code{"%a %b %e %H:%M:%S %Y"} @tab @t{Tue Dec 15 12:34:56 2026}
+@item @code{%C} @tab 世纪，@code{year / 100}，两位数字 @tab @t{20}
+@item @code{%d} @tab 月内第几日，两位数字 @tab @t{15}
+@item @code{%D} @tab @code{"%m/%d/%y"} @tab @t{12/15/26}
+@item @code{%e} @tab 月内第几日，空格填充 @tab @t{" 15"}
+@item @code{%F} @tab @code{"%Y-%m-%d"} @tab @t{2026-12-15}
+@item @code{%g} @tab ISO 8601 基于周的年份，两位数字 @tab @t{26}
+@item @code{%G} @tab ISO 8601 基于周的年份，至少四位数字 @tab @t{2026}
+@item @code{%H} @tab 小时（24 小时制），两位数字 @tab @t{12}
+@item @code{%I} @tab 小时（12 小时制），[01, 12] @tab @t{12}
+@item @code{%j} @tab 年内第几日，[001, 366] @tab @t{349}
+@item @code{%m} @tab 月份，[01, 12] @tab @t{12}
+@item @code{%M} @tab 分钟 @tab @t{34}
+@item @code{%n} @tab 换行符 @tab
+@item @code{%p} @tab 小时小于 12 时为 @t{"AM"}，否则为 @t{"PM"} @tab @t{PM}
+@item @code{%r} @tab @code{"%I:%M:%S %p"} @tab @t{12:34:56 PM}
+@item @code{%R} @tab @code{"%H:%M"} @tab @t{12:34}
+@item @code{%S} @tab 秒，[00, 60] @tab @t{56}
+@item @code{%t} @tab 制表符 @tab
+@item @code{%T} @tab @code{"%H:%M:%S"} @tab @t{12:34:56}
+@item @code{%u} @tab ISO 星期编号，星期一 = 1，星期日 = 7 @tab @t{2}
+@item @code{%U} @tab 周数，以星期日为一周的第一天，[00, 53] @tab @t{50}
+@item @code{%V} @tab ISO 8601 周数，[01, 53] @tab @t{51}
+@item @code{%w} @tab 星期编号，星期日 = 0 @tab @t{2}
+@item @code{%W} @tab 周数，以星期一为一周的第一天，[00, 53] @tab @t{50}
+@item @code{%x} @tab @code{"%m/%d/%y"}（同 @code{%D}） @tab @t{12/15/26}
+@item @code{%X} @tab @code{"%H:%M:%S"}（同 @code{%T}） @tab @t{12:34:56}
+@item @code{%y} @tab 世纪内的年份，两位数字 @tab @t{26}
+@item @code{%Y} @tab 年份，至少四位数字 @tab @t{2026}
+@item @code{%z} @tab UTC 偏移量；此处总是 @t{"+0000"} @tab @t{+0000}
+@item @code{%Z} @tab 时区名；此处总是 @t{"UTC"} @tab @t{UTC}
+@item @code{%%} @tab 单个 @code{%} @tab @t{%}
+@end multitable
+
+ISO 8601 基于周的转换（@code{%g}、@code{%G}、@code{%V}）取同一
+以星期一为起始的周中星期四所在之年和周；第 1 周是包含其年份第一个
+星期四的那一周（@file{libc/src/time/strftime.c}，函数
+@code{iso_week}）。
+
+格式串末尾的 @code{%}，以及 @code{%} 后跟一个不是转换说明的字符，在
+C23 中是未定义行为；本实现将 @code{%} 和该字符原样输出
+（@file{libc/src/time/strftime.c}）。

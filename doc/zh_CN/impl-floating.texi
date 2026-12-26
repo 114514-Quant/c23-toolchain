@@ -1,0 +1,103 @@
+@c doc/impl-floating.texi -- DOC-IMPL-FLOAT
+@node Floating point implementation
+@section 浮点实现
+@cindex 浮点，实现定义行为
+@cindex 浮点精度
+@cindex 浮点格式
+@cindex IEEE 754
+@cindex IEC 60559
+
+工具链提供三种实浮点类型。@code{float} 是 IEEE binary32，@code{double} 是 IEEE binary64；两者都用 SSE2 标量指令计算。@code{long double} 是 x87 80 位扩展精度格式：占据 16 字节存储，其中使用 10 个有效字节，有效位（significand）为 64 位（@file{include/float.h}、@file{docs/DESIGN.md}）。@code{float} 和 @code{double} 是 IEC 60559（IEEE 754-2008）格式：@code{FLT_IS_IEC_60559} 和 @code{DBL_IS_IEC_60559} 为 @code{1}；@code{long double} 是 x87 扩展精度格式，不是 IEC 60559 交换格式，因此 @code{0}。@code{FLT_RADIX} 为 @code{2}。
+
+@code{float} 和 @code{double} 上的算术编译为单条 SSE2 标量指令（@code{addss}/@code{addsd}、@code{subss}/@code{subsd}、@code{mulss}/@code{mulsd}、@code{divss}/@code{divsd}）；@code{long double} 上的算术编译为 x87 指令，每个值保存在 16 字节栈槽中并经由在指令之间保持为空的 x87 栈移动（@file{C23/CG/ISelFloat.lean}）。优化器从不合拢、重结合或重排浮点算术：它只合拢整数运算（@file{C23/Opt/Fold.lean}），因此浮点表达式总是在运行时以其操作数的类型执行。
+
+不存在多余精度（excess precision）；提供复数算术（@pxref{Complex Arithmetic Header}）。除三种二进制浮点类型外，本实现还提供十进制浮点类型 @code{_Decimal32}、@code{_Decimal64} 和 @code{_Decimal128}（C23 6.2.5），按 IEEE 754-2008 的二进制整数十进制（BID）形式编码（@pxref{Decimal Floating Library}）。
+
+@itemize @bullet
+@item
+@cite{浮点运算以及 <math.h> 和 <complex.h> 中返回浮点结果的库函数的精度（5.2.5.3.3）。}
+
+三种浮点类型上的算术运算符都编译为在当前舍入模式下把每个结果向其自身格式正确地舍入一次的硬件指令：@code{float} 和 @code{double} 用 SSE2 标量指令，@code{long double} 用 x87 指令（@file{C23/CG/ISelFloat.lean}）。比较和转换遵循 IEEE 754 语义，包括 NaN 操作数的无序比较规则（@code{ucomiss}/@code{ucomisd} 加奇偶标志处理，x87 用 @code{fucomip}）。
+
+在 @code{<math.h>} 中，代数函数是 @file{libc/src/math/exact/} 下的精确整数软件实现：@code{sqrt} 是正确舍入的（@file{libc/src/math/exact/sqrt.c}），@code{fma} 只有单次舍入（@file{libc/src/math/exact/fma.c}），@code{fmod}、@code{remainder}、@code{remainderf}/@code{remainderl} 和 @code{remquo} 通过对有效位的精确整数归约计算（@file{libc/src/math/exact/fmod.c}），而舍入、操作、最小/最大和分类辅助函数都是精确的。超越函数（@code{exp}、@code{log} 和 @code{pow} 族、三角与双曲函数、@code{erf}、@code{tgamma} 和 @code{lgamma}）源自 FDLIBM/msun 算法（@file{libc/src/math/trans/} 下源码中的 FreeBSD 来源注释）；其 @code{double} 版本经测试套件（@file{tests/c/libc/w5_math1}、@file{tests/c/libc/w5_math2}）验证在正确舍入值的 1--2 ulp 之内，但不保证正确舍入。@code{float} 变体以 @code{double} 计算并一次性舍入到 @code{float}（@file{libc/src/math/trans/float_variants.c}）；@code{long double} 变体以 @code{double} 精度计算，因此只具有 binary64 精度（@file{libc/src/math/trans/longdouble_variants.c}）。
+
+@item
+@cite{<stdio.h>、<stdlib.h> 和 <wchar.h> 中库函数执行的浮点内部表示与字符串表示之间转换的精度（5.2.5.3.3）。}
+
+@code{strtod}、@code{strtof} 和 @code{strtold} 函数（以及 @code{atof}）是正确舍入的：十进制或十六进制输入被构造为两个任意精度整数的精确分数，并按 roundTiesToEven 一次性舍入到目标格式（@file{libc/src/conv/strtod.c}）。溢出（结果为无穷大）和不精确下溢（结果为次正规数或零）时它们把 @code{errno} 置为 @code{ERANGE}。宽字符转换 @code{wcstod}、@code{wcstof} 和 @code{wcstold} 把输入收窄为多字节字符串并调用同一代码（@file{libc/src/wchar/wconv.c}）。
+
+@code{printf} 族是精确的：@code{%f}、@code{%e} 和 @code{%g} 用任意精度算术把二进制值展开为完整的十进制数字串，并在请求的数位处做半向偶舍入，对包括次正规数、@code{1e300} 和 @code{long double} 在内的每个输入都与 glibc 一致；@code{%a} 和 @code{%A} 打印值的精确十六进制表示（@file{libc/src/printf/core.c}）。@code{strfromd}、@code{strfromf} 和 @code{strfroml} 以同样的方式做到精确且正确舍入（@file{libc/src/conv/strfrom.c}）。
+
+@code{scanf} 族直接解析浮点字段而不调用 @code{strtod}：它把字段累积到一个保留前 19 个十进制数位（16 个十六进制数位）并对其余部分带粘滞位的 64 位有效位中，然后在 @code{long double} 算术中缩放并一次性舍入到 @code{double}（@file{libc/src/scanf/scanf.c}）。有效数位多于累积器保留的值因此不保证正确舍入。
+
+@item
+@cite{FLT_ROUNDS 的非标准值所刻画的舍入行为（5.2.5.3.3）。}
+
+@code{FLT_ROUNDS} 展开为报告当前舍入模式的动态表达式（@file{include/float.h}）：程序启动后它是 @code{1}（roundTiesToEven），当 @code{fesetround} 选择相应模式时，它会变为 @code{2}（向无穷大）、@code{3}（向负无穷大）或 @code{0}（向零）。除这四个方向之外不存在非标准舍入行为。
+
+@item
+@cite{FLT_EVAL_METHOD 的非标准负值所刻画的求值方法（5.2.5.3.3）。}
+
+@code{FLT_EVAL_METHOD} 展开为常量 @code{0}（@file{include/float.h}）：每个浮点运算和常量都在其操作数的类型中求值，没有多余精度。@code{float_t} 是 @code{float}，@code{double_t} 是 @code{double}（@file{include/math.h}）。从不出现负的（非标准）值。
+
+@item
+@cite{DEC_EVAL_METHOD 的非标准负值所刻画的求值方法（5.2.5.3.4）。}
+
+@code{DEC_EVAL_METHOD} 定义为 @code{__DEC_EVAL_METHOD__} 并展开为 @code{0}：十进制算术以精确中间结果的软件方式执行，因此没有多余精度，也没有非标准的负求值方法。
+
+@item
+@cite{是否支持十进制浮点类型（6.2.5）。}
+
+支持。类型名 @code{_Decimal32}、@code{_Decimal64} 和 @code{_Decimal128} 以及字面量后缀 @code{df}、@code{dd} 和 @code{dl}（及其大写形式）为编译器所识别；这些类型具有 IEEE 754-2008 的特征（@code{DEC32_MANT_DIG} = 7、@code{DEC64_MANT_DIG} = 16、@code{DEC128_MANT_DIG} = 34）并使用 BID 编码，预定义宏 @code{__DECIMAL_BID_FORMAT__} 宣告了这一点。所有十进制算术都编译为对 @file{libc/src/dfp/} 中软件运行时的调用；十进制运算的舍入方向通过 @code{fe_dec_setround} 与二进制模式分开控制，并用 @code{fe_dec_getround} 查询（@pxref{Decimal Floating Library}）。
+
+@item
+@cite{整数被转换为不能精确表示原值的浮点数时的舍入方向（6.3.1.4）。}
+
+转换在当前舍入模式下舍入到最近的可表示值，平局向偶。到 @code{float} 或 @code{double} 的转换使用 SSE 转换指令 @code{cvtsi2ss}/@code{cvtsi2sd}，它们按当前 SSE 舍入模式舍入：程序启动时为 roundTiesToEven，或为最近一次 @code{fesetround} 调用选择的模式（@file{C23/CG/ISelFloat.lean}）。无符号 64 位值通过在 @code{2^63} 处的精确拆分加一次舍入加法来转换。到 @code{long double} 的转换使用 x87 @code{fild} 指令并且是精确的：x87 格式的 64 位有效位可表示每个 @code{uint64_t} 值。
+
+@item
+@cite{浮点数被转换为更窄浮点数时的舍入方向（6.3.1.5）。}
+
+从 @code{double} 到 @code{float} 的转换使用 @code{cvtsd2ss} 并按当前 SSE 舍入模式舍入（除非 @code{fesetround} 改变了它，否则为 roundTiesToEven）。从 @code{long double} 到 @code{double} 或 @code{float} 的转换通过 x87 存储指令（@code{fstp}）执行，它按 x87 控制字舍入；浮点环境函数使 x87 控制字与 SSE 舍入模式保持同步（@file{libc/src/fenv/fenv.c}），因此 @code{fesetround} 选择的模式同样适用于它们。
+
+@item
+@cite{某些浮点常量如何选择最近可表示值或紧邻最近可表示值的较大或较小可表示值（6.4.4.3）。}
+
+每个浮点常量，无论十进制还是十六进制，都在翻译时被解析为其精确值（一个任意精度有理数），并按 roundTiesToEven 一次性舍入到目标格式：@code{f} 后缀为 binary32，无后缀为 binary64，@code{l} 后缀为 x87 80 位扩展（@file{C23/Lex/Literal/Round.lean}）。其大小超出类型有限范围的常量成为适当符号的无穷大；其大小下溢的常量成为带该常量符号的零。舍入在翻译时固定，不依赖任何运行时舍入模式。
+
+@item
+@cite{浮点表达式在未被 FP_CONTRACT 杂注禁止时是否以及如何缩约（6.5.1）。}
+
+@code{FP_CONTRACT} 杂注被识别。@code{#pragma STDC FP_CONTRACT} 接受 @code{ON}、@code{OFF} 和 @code{DEFAULT}，等价的 @code{_Pragma("STDC FP_CONTRACT @dots{}")} 运算符也会被执行；无效实参是硬错误。有效默认状态是整个程序的标准默认 OFF。浮点表达式从不缩约：代码生成器没有融合乘加指令，@code{a * b + c} 被发射为单独的乘法和加法（@code{mulss}/@code{mulsd} 后跟 @code{addss}/@code{addsd}，或对 @code{long double} 用 x87 @code{fmulp} 后跟 @code{faddp}），各自舍入一次（@file{C23/CG/ISelFloat.lean}）。带单次舍入的融合乘加仅作为 @code{<math.h>} 函数 @code{fma} 提供（@file{libc/src/math/exact/fma.c}）。
+
+@item
+@cite{FENV_ACCESS 杂注的默认状态（7.6.1）。}
+
+@code{FENV_ACCESS} 杂注被识别。@code{#pragma STDC FENV_ACCESS} 接受 @code{ON}、@code{OFF} 和 @code{DEFAULT}，等价的 @code{_Pragma} 运算符也会被执行；无效实参是硬错误。有效默认状态是整个程序的标准默认 OFF。实现从不执行需要该状态为 ON 的变换：浮点表达式不被合拢、重结合或重排，因此浮点状态标志和舍入模式的行为与源代码中写的完全一致。
+
+@item
+@cite{额外的浮点异常、舍入模式、环境及其分类，以及它们的宏名（7.6、7.12）。}
+
+标准 IEC 60559 集合之外不提供其他内容。
+
+@itemize @minus
+@item
+异常：五个标准标志 @code{FE_INVALID}、@code{FE_DIVBYZERO}、@code{FE_OVERFLOW}、@code{FE_UNDERFLOW} 和 @code{FE_INEXACT}（值 @code{0x01}、@code{0x04}、@code{0x08}、@code{0x10} 和 @code{0x20}）；@code{FE_ALL_EXCEPT} 为 @code{0x3D}。x87 非正规操作数标志不暴露。标志状态是 SSE MXCSR 异常位、x87 状态字异常位与软件覆盖层的并集，精确软件数学例程通过 @code{__c23_fenv_raise}（@file{libc/src/fenv/fenv.c}）触发该覆盖层。@code{feraiseexcept(FE_OVERFLOW)} 和 @code{feraiseexcept(FE_UNDERFLOW)} 还会触发 @code{FE_INEXACT}，正如 IEC 60559 所要求的。
+
+@item
+舍入模式：四个标准方向 @code{FE_TONEAREST}、@code{FE_DOWNWARD}、@code{FE_UPWARD} 和 @code{FE_TOWARDZERO}。@code{fesetround} 和 @code{fegetround} 控制 @code{float} 和 @code{double} 使用的舍入（MXCSR 位 13--14），并且由于 x87 控制字保持同步，也控制 @code{long double} 算术的舍入（@file{libc/src/fenv/fenv.c}）。
+
+@item
+环境：除 @code{FE_DFL_ENV} 和 C23 @code{FE_DFL_MODE} 之外没有其他环境句柄。@code{fenv_t} 是 x87 控制字、x87 状态字和 MXCSR 的 48 字节映像（@file{include/fenv.h}）；@code{femode_t} 只携带舍入控制。
+
+@item
+浮点分类：标准 C23 宏 @code{fpclassify}、@code{iscanonical}、@code{iszero}、@code{issubnormal}、@code{isnormal}、@code{isfinite}、@code{isinf}、@code{isnan}、@code{issignaling}、@code{signbit}，以及 7.12.14 的比较宏和 @code{iseqsig}；没有额外的分类。
+@end itemize
+
+@code{math_errhandling} 为 @code{(MATH_ERRNO | MATH_ERREXCEPT)}（@file{include/math.h}）：超越函数在定义域错误时把 @code{errno} 置为 @code{EDOM}，在极点错误、溢出和下溢时置为 @code{ERANGE}，并触发相应标志；@file{libc/src/math/exact/} 下的精确软件例程触发标志但不设置 @code{errno}。
+
+@item
+@cite{FP_CONTRACT 杂注的默认状态（7.12.2）。}
+
+@code{FP_CONTRACT} 杂注被识别并校验（参见上文 @code{FP_CONTRACT} 项）。有效默认状态为 OFF：无论杂注状态如何，从不执行缩约。
+@end itemize

@@ -1,0 +1,8 @@
+pop a=67 b=40 u=93 x=14 d=53
+subset x<=a 1 d<=a 1 u>=a 1
+odd=100 after_clear=0
+primes 1229 ref 1229 agree 1
+p100 2 3 5 7 11 13 17 19 23 29 
+p_last 9973
+closure total=37 reach0=7 reach4=3
+0->6 1 6->0 0 5->3 0

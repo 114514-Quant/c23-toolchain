@@ -1,0 +1,309 @@
+@c doc/libc-fenv-signal.texi -- 浮点环境、信号与非局部跳转（中文版，译自 doc/libc-fenv-signal.texi）。
+@node Floating-Point Environment Signals and Nonlocal Jumps
+@section 浮点环境、信号与非局部跳转
+@cindex 浮点环境
+@cindex 非局部跳转
+@cindex 信号处理
+
+本节记录 C23 头文件 @code{<fenv.h>}、@code{<setjmp.h>} 和 @code{<signal.h>} 在面向 x86-64 Linux 的 lean-c23 C 库中的实现。这三个头文件是 @file{include/fenv.h}、@file{include/signal.h} 和 @file{include/setjmp.h} 中的规格头文件；这里描述的行为来自 @file{libc/src/fenv/fenv.c}、@file{libc/arch/x86_64/setjmp.s} 和 @file{libc/src/signal/signal.c} 中的实现，并由 @file{tests/c/libc/w5_fenv} 和 @file{tests/c/libc/misc} 下的测试验证。
+
+@menu
+* Floating-Point Environment Model::
+* Floating-Point Exception Functions::
+* Floating-Point Rounding Direction Functions::
+* Floating-Point Decimal Rounding Mode::
+* Floating-Point Environment State Functions::
+* Floating-Point Mode Functions::
+* Nonlocal Jumps with setjmp and longjmp::
+* POSIX Nonlocal Jumps::
+* Signal Handling Interface::
+@end menu
+
+@node Floating-Point Environment Model
+@subsection 浮点环境模型
+@cindex 浮点环境模型
+@cindex MXCSR
+@cindex 异常标志
+
+在 x86-64 Linux 上，浮点环境有两个硬件部分：SSE 控制/状态寄存器 @code{MXCSR}（所有 binary32 和 binary64 算术都使用它），以及 x87 状态字和控制字（@code{long double} 算术使用它们）。lean-c23 实现使两个部分保持同步：每个改变模式的 @code{<fenv.h>} 函数都同时写入 @code{MXCSR} 的舍入字段和 x87 控制字的舍入字段，而活跃的标志状态是 @code{MXCSR} 异常位、x87 状态字异常位与软件覆盖层的并集（@file{libc/src/fenv/fenv.c}）。
+
+@file{libc/arch/x86_64/fenv.s} 提供了 @file{libc/src/fenv/fenv.c} 调用的一小组 System V 汇编辅助函数，因为 c23cc 既不实现 @code{__builtin_ia32_stmxcsr} / @code{__builtin_ia32_ldmxcsr} 内建函数，也不实现 @code{stmxcsr}、@code{ldmxcsr}、@code{fnstsw} 和 @code{fnclex} 汇编助记符。两个 @code{MXCSR} 辅助函数是
+
+@smallexample
+unsigned int __c23_get_mxcsr(void);   /* stmxcsr -4(%rsp) */
+void __c23_set_mxcsr(unsigned int v); /* ldmxcsr -4(%rsp) */
+@end smallexample
+
+@noindent
+而 @file{libc/arch/x86_64/fenv.s} 还定义了 x87 辅助函数 @code{__c23_fnstsw}、@code{__c23_fnstcw}、@code{__c23_fldcw} 和 @code{__c23_fnclex}，@code{<fenv.h>} 的实现调用它们来读写 x87 字。由于辅助库的 @code{__c23_fnstsw} 编码了错误的操作码变体，@file{libc/src/fenv/fenv.c} 自带一个用文件级基本汇编发射的 @code{__c23_fenv_fnstsw}（见 @file{libc/src/fenv/fenv.c}）。
+
+异常标志位在 x87 状态字和 @code{MXCSR} 位 0--5 中使用相同的位编码：@code{FE_INVALID} 是位 0（@code{0x01}），@code{FE_DIVBYZERO} 是位 2（@code{0x04}），@code{FE_OVERFLOW} 是位 3（@code{0x08}），@code{FE_UNDERFLOW} 是位 4（@code{0x10}），@code{FE_INEXACT} 是位 5（@code{0x20}）。denormal 标志（位 1，@code{0x02}）不由 @code{<fenv.h>} 暴露，因此 @code{FE_ALL_EXCEPT} 是 @code{0x3D}（@file{include/fenv.h}）。
+
+@code{MXCSR} 的异常掩码字段是 @code{0x1F80}（位 7--12，包括未暴露的 denormal 标志的掩码位），位 13--14 保存舍入方向，编码为 0（就近）、1（向 @minus{}无穷大）、2（向 @math{+}无穷大）、3（向零）——与 x87 控制字位 10--11 的 0--3 编码相同，这就是为什么下面的 @code{FE_*} 舍入常量是 x87 控制字的位模式（@file{include/fenv.h}）。
+
+@table @code
+@cindex FE_INVALID
+@item FE_INVALID
+@code{0x01}。无效运算。
+
+@item FE_DIVBYZERO
+@cindex FE_DIVBYZERO
+@code{0x04}。有限的非零值除以零。
+
+@item FE_OVERFLOW
+@code{0x08}。结果对目标格式来说太大。
+
+@item FE_UNDERFLOW
+@code{0x10}。微小且不精确的结果。
+
+@item FE_INEXACT
+@code{0x20}。结果不能精确表示。
+
+@item FE_ALL_EXCEPT
+@code{0x3D}，上述五个标志的按位或。
+@end table
+
+@table @code
+@cindex FE_TONEAREST
+@item FE_TONEAREST
+@code{0x0000}。就近舍入，平局取偶。
+
+@item FE_DOWNWARD
+@code{0x0400}。向 @minus{}无穷大舍入。
+
+@item FE_UPWARD
+@code{0x0800}。向 @math{+}无穷大舍入。
+
+@item FE_TOWARDZERO
+@code{0x0C00}。向零舍入。
+@end table
+
+完整环境类型 @code{fenv_t}、标志保存类型 @code{fexcept_t} 和 C23 模式类型 @code{femode_t} 定义在 @file{include/fenv.h} 中：
+
+@smallexample
+typedef struct @{
+  unsigned short __control;   /* x87 control word (rounding + exception masks) */
+  unsigned short __pad1;
+  unsigned short __status;    /* x87 status word */
+  unsigned short __pad2;
+  unsigned short __pad3;      /* __pad3 .. __pad12: ten more padding shorts, */
+  unsigned short __pad4;      /* so that __mxcsr lands at offset 28 */
+  unsigned short __pad5;
+  unsigned short __pad6;
+  unsigned short __pad7;
+  unsigned short __pad8;
+  unsigned short __pad9;
+  unsigned short __pad10;
+  unsigned short __pad11;
+  unsigned short __pad12;
+  unsigned int   __mxcsr;     /* SSE2 control/status, at offset 28 */
+  unsigned char  __reserved[16];
+@} fenv_t;
+
+typedef struct @{
+  unsigned short __status;    /* exception flags, x87/MXCSR encoding */
+  unsigned short __pad;
+  unsigned int   __mxcsr;     /* exception flags, MXCSR encoding */
+@} fexcept_t;
+
+typedef struct @{
+  unsigned short __control;   /* x87 control word */
+  unsigned short __pad;
+  unsigned int   __mxcsr;     /* SSE2 control/status */
+@} femode_t;
+@end smallexample
+
+@code{fenv_t} 是 48 字节：偏移 0 处是 x87 控制字，偏移 4 处是 x87 状态字，偏移 28 处是 @code{MXCSR}，其后是保留空间。@code{__control} 和 @code{__status} 成员保存真实的 x87 字：@code{fegetenv} 把实际的 x87 控制字存入 @code{__control}，把 x87 状态标志与软件覆盖层的并集存入 @code{__status}，而 @code{fesetenv} 用 @code{fldcw} 恢复保存的控制字（@file{libc/src/fenv/fenv.c}）。
+
+@node Floating-Point Exception Functions
+@subsection 浮点异常函数
+@cindex 异常标志，相关函数
+
+异常函数管理五个 @code{FE_*} 标志。活跃的标志状态是 @code{MXCSR} 异常位（SSE 算术在运行时置位）、x87 状态字异常位（long double 算术在运行时置位）与软件覆盖层（精确整数 long double 和数学例程通过 @code{__c23_fenv_raise} 置位，见 @file{libc/src/math/exact/fenv_internal.h} 与 @file{libc/src/fenv/fenv.c}）的并集。三部分都使用 @code{<fenv.h>} 的编码，因此读取标志就是三部分的简单按位或。x87 状态字无法被选择性地写入：当清除一部分标志时，存留的 x87 位会被折叠进软件覆盖层，然后用 @code{fnclex} 清除整个状态字，因此并集得以保留。
+
+所有函数管理五个 @code{FE_*} 标志；成功时返回 @code{0}，失败时返回非零值；它们都不设置 @code{errno}。空的 @code{fexcept_t} 指针实参被报告为非零返回值。
+
+@table @asis
+@item feclearexcept (int excepts)
+清除选定的异常标志：@code{excepts & FE_ALL_EXCEPT} 的位在软件覆盖层、@code{MXCSR} 和 x87 状态字中都被清除（存留的 x87 标志在 @code{fnclex} 清除状态字之前被折叠进覆盖层）；其他标志不受影响。总是返回 @code{0}（@file{libc/src/fenv/fenv.c}、@file{tests/c/libc/w5_fenv/fe08_clear_except.c}）。
+
+@item feraiseexcept (int excepts)
+通过在软件覆盖层和 @code{MXCSR} 中置位来引发选定的标志。按照 IEC 60559，引发 @code{FE_OVERFLOW} 或 @code{FE_UNDERFLOW} 也会引发 @code{FE_INEXACT}；引发其他任何标志则恰好只引发该标志。总是返回 @code{0}（@file{tests/c/libc/w5_fenv/fe09_raise_each.c}、@file{tests/c/libc/w5_fenv/fe10_raise_overflow_inexact.c}）。
+
+@item fetestexcept (int excepts)
+返回当前已引发的标志（@code{MXCSR}、x87 状态字与覆盖层的并集）与 @code{excepts & FE_ALL_EXCEPT} 的按位与；返回值不包含查询集合之外的位（@file{tests/c/libc/w5_fenv/fe12_testexcept_multi.c}）。
+
+@item fesetexcept (int excepts)
+C23 函数：精确地设置选定的标志，没有 IEC 60559 的副作用——@code{fesetexcept(FE_UNDERFLOW)} 只设置 @code{FE_UNDERFLOW}。总是返回 @code{0}（@file{tests/c/libc/w5_fenv/fe16_setexcept.c}）。
+
+@item fegetexceptflag (fexcept_t *flagp, int excepts)
+把 @code{excepts & FE_ALL_EXCEPT} 中各标志的当前状态（已引发或已清除）存入 @code{*flagp}，同时写入 @code{__status} 和 @code{__mxcsr} 成员。返回 @code{0}；若 @code{flagp} 为空则返回非零值（@file{tests/c/libc/w5_fenv/fe13_getsetexceptflag.c}）。
+
+@item fesetexceptflag (const fexcept_t *flagp, int excepts)
+从 @code{flagp->__status} 恢复 @code{excepts & FE_ALL_EXCEPT} 中各标志的保存状态：保存为已引发的标志变为已引发，保存为已清除的标志变为已清除，而 @code{excepts} 中未点名的标志保持当前状态。返回 @code{0}；若 @code{flagp} 为空则返回非零。
+
+@item fetestexceptflag (const fexcept_t *flagp, int excepts)
+C23 函数：返回保存在 @code{fexcept_t} 对象 @code{*flagp}（其 @code{__status} 成员）中的标志状态，而不是活跃环境的状态（@file{tests/c/libc/w5_fenv/fe15_testexceptflag.c}）。
+@end table
+
+@node Floating-Point Rounding Direction Functions
+@subsection 浮点舍入方向函数
+@cindex 舍入方向
+
+@table @asis
+@item fegetround (void)
+通过一个 switch 把两位的 @code{MXCSR} 舍入字段（位 13--14）映射为 @code{FE_TONEAREST}、@code{FE_DOWNWARD}、@code{FE_UPWARD} 或 @code{FE_TOWARDZERO} 之一并返回（@file{libc/src/fenv/fenv.c}）。
+
+@item fesetround (int round)
+当 @code{round} 恰好是四个 @code{FE_*} 常量之一时确立舍入方向；任何其他值（例如 @code{3}、@code{0x2000} 或 @code{-1}）都被拒绝：函数返回非零且方向不变（@file{tests/c/libc/w5_fenv/fe03_setround_invalid.c}）。成功时它把方向同时写入 @code{MXCSR} 舍入字段（位 13--14）和 x87 控制字舍入字段（位 11--10），因此该模式同样支配 @code{float}、@code{double} 和 @code{long double} 算术（@file{libc/src/fenv/fenv.c}）。成功时返回 @code{0}。
+@end table
+
+SSE 算术在运行时遵循舍入模式：在 @code{fesetround(FE_DOWNWARD)} 下，平局值 @code{1.0 + 0x1p-53} 舍入为 @code{1.0}；在 @code{FE_UPWARD} 下舍入为 @code{0x1.0000000000001p0}；在 @code{FE_TOWARDZERO} 下舍入为 @code{1.0}（@file{tests/c/libc/w5_fenv/fe04_round_downward.c} 及其同类）。软件 long double 和数学例程通过 @code{__c23_fenv_getround} 遵循该模式，该函数返回原始的 @code{MXCSR} 编码 @code{0}--@code{3}（而不是 @code{FE_*} 常量，尽管 @file{libc/src/math/exact/fenv_internal.h} 中的注释如此声称；@file{libc/src/fenv/fenv.c} 中的代码及其在 @file{libc/src/math/exact/rounding.c} 中的调用者是权威的）。
+
+@node Floating-Point Decimal Rounding Mode
+@subsection 浮点十进制舍入模式
+@cindex 十进制舍入模式
+@cindex @code{fe_dec_setround}
+@cindex @code{fe_dec_getround}
+
+十进制浮点类型（@pxref{Decimal Floating Library}）有自己独立的舍入模式，独立于上面的二进制 @code{MXCSR} 模式。它由 @code{<math.h>} 中声明的两个函数控制（@file{libc/src/fenv/fenv.c}）：
+
+@table @asis
+@cindex fe_dec_getround
+@item fe_dec_getround (void)
+以下列常量之一返回当前十进制舍入模式：@code{FE_DEC_TONEAREST}（0）、@code{FE_DEC_DOWNWARD}（1）、@code{FE_DEC_UPWARD}（2）、@code{FE_DEC_TOWARDZERO}（3）或 @code{FE_DEC_TONEARESTFROMZERO}（4）。初始模式是 @code{FE_DEC_TONEAREST}。
+
+@item fe_dec_setround (int round)
+当 @code{round} 是五个 @code{FE_DEC_*} 常量之一时确立十进制舍入模式；任何其他值都被拒绝：函数返回 @minus{}1 且模式不变。成功时返回 @code{0}。
+@end table
+
+该模式按线程存储（在线程控制块中），因此每个线程独立地对十进制运算舍入。它影响每一个会舍入的十进制运算，包括算术运算符以及 @code{printf} 族对 @code{%H}、@code{%D} 和 @code{%DD} 转换执行的精度舍入（@pxref{printf Decimal Floating Type Conversions}）。
+
+@node Floating-Point Environment State Functions
+@subsection 浮点环境状态函数
+
+@table @asis
+@item fegetenv (fenv_t *envp)
+保存完整环境：@code{__mxcsr} 得到当前 @code{MXCSR}，@code{__control} 得到真实的 x87 控制字，@code{__status} 得到 x87 状态字异常标志与软件覆盖层的并集。返回 @code{0}；若 @code{envp} 为空则返回非零。
+
+@item fesetenv (const fenv_t *envp)
+安装一个环境。特殊句柄 @code{FE_DFL_ENV}（指针值 @code{-1}）清除所有标志并安装默认的 @code{MXCSR} @code{0x1F80} 和默认的 x87 控制字：所有异常被掩蔽、就近舍入、标志清零。否则覆盖层取自 @code{envp->__status & FE_ALL_EXCEPT}，从 @code{envp->__mxcsr} 加载 @code{MXCSR}，并用 @code{fldcw} 从 @code{envp->__control} 恢复保存的 x87 控制字；x87 状态标志被清除，因为保存的 x87 标志现在保存在 @code{__status} 中。返回 @code{0}；若 @code{envp} 为空则返回非零。
+
+@item feholdexcept (fenv_t *envp)
+用 @code{fegetenv} 保存当前环境，然后清除所有异常标志并安装不停止模式（在 @code{MXCSR} 和 x87 控制字中所有异常都被掩蔽）。返回 @code{0}；若 @code{envp} 为空则返回非零（@file{tests/c/libc/w5_fenv/fe19_holdexcept.c}）。
+
+@item feupdateenv (const fenv_t *envp)
+保存当前已引发的标志，像 @code{fesetenv} 一样安装 @code{envp}（接受 @code{FE_DFL_ENV}），然后重新引发保存的标志：结果是已安装环境的标志与调用前已引发标志的并集（@file{tests/c/libc/w5_fenv/fe20_updateenv.c}、@file{tests/c/libc/w5_fenv/fe21_updateenv_dfl.c}）。
+@end table
+
+@node Floating-Point Mode Functions
+@subsection 浮点模式函数
+@cindex 浮点模式
+
+C23 模式函数保存和恢复浮点@emph{模式}——这里是舍入方向——而不触碰异常标志。
+
+@table @code
+@item fegetmode (femode_t *modep)
+把当前 @code{MXCSR} 存入 @code{modep->__mxcsr}，把真实的 x87 控制字存入 @code{modep->__control}。返回 @code{0}；若 @code{modep} 为空则返回非零。
+
+@item fesetmode (const femode_t *modep)
+只恢复舍入方向。特殊句柄 @code{FE_DFL_MODE}（指针值 @code{-1}）在 @code{MXCSR} 和 x87 控制字中都选择就近舍入（异常掩码和标志不受影响）。对保存的模式，只恢复 @code{modep->__mxcsr} 的舍入字段和 @code{modep->__control} 的舍入字段（x87 位 10--11）；异常标志和掩码保持不变。返回 @code{0}；若 @code{modep} 为空则返回非零（@file{tests/c/libc/w5_fenv/fe22_getmode_setmode.c}、@file{tests/c/libc/w5_fenv/fe23_setmode_dfl.c}）。
+@end table
+
+@node Nonlocal Jumps with setjmp and longjmp
+@subsection 使用 setjmp 与 longjmp 的非局部跳转
+@cindex 非局部跳转，setjmp 与 longjmp
+@cindex jmp_buf
+
+@code{<setjmp.h>}（@file{include/setjmp.h}）声明 @code{jmp_buf}、@code{setjmp} 和 @code{longjmp}；实现完全在 @file{libc/arch/x86_64/setjmp.s} 中。
+
+@code{jmp_buf} 是 @code{long long[8]}，64 字节，每个保存的值占一个槽位。@code{setjmp} 保存被调用者保存的整数寄存器和返回地址：
+
+@multitable @columnfractions .12 .25 .63
+@headitem 槽位 @tab 寄存器 @tab 内容
+@item 0 @tab @code{rbx} @tab 被调用者保存的基址寄存器
+@item 1 @tab @code{rsp} @tab @code{setjmp} 调用完成@emph{之后}调用者的栈指针（入口 @code{rsp + 8}），使得 @code{longjmp} 之后调用者以与正常返回相同的 16 字节栈对齐恢复执行
+@item 2 @tab @code{rbp} @tab 帧指针
+@item 3--6 @tab @code{r12}--@code{r15} @tab 被调用者保存的寄存器
+@item 7 @tab @code{rip} @tab @code{setjmp} 调用的返回地址
+@end multitable
+
+@code{setjmp} 直接调用时返回 @code{0}。头文件还定义了恒等宏 @code{#define setjmp(env) setjmp(env)}，这是 C23 允许的。
+
+@code{longjmp} 是 @code{_Noreturn}：它从缓冲区恢复 @code{rbx}、@code{rbp}、@code{r12}--@code{r15} 和 @code{rsp}，加载保存的返回地址，并把 @code{eax} 设为 @code{val} 后跳转过去。@code{val} 为 @code{0} 时使 @code{setjmp} 返回 @code{1}，这是 C23 的要求；任何非零的 @code{val} 原样传递，包括 @code{256} 和 @code{-5} 这样的值（@file{tests/c/libc/misc/setjmp/j06_values.c}）。
+
+缓冲区不保存浮点状态：@code{MXCSR} 控制/状态字和 x87 字不由 @code{setjmp}/@code{longjmp} 保存或恢复。在 @code{longjmp} 跳回其活跃函数之后，非 @code{volatile} 的自动局部变量具有不确定的值，与标准 C 一致；@code{volatile} 局部变量保持其值（@file{tests/c/libc/misc/setjmp/j04_volatile.c}）。
+
+@node POSIX Nonlocal Jumps
+@subsection POSIX 非局部跳转
+@cindex @code{sigsetjmp}
+@cindex @code{siglongjmp}
+@cindex @code{_setjmp}
+@cindex @code{_longjmp}
+
+在 POSIX 可见性（@code{_XOPEN_SOURCE} 或兼容的特性测试宏）下，@file{include/bits/posix_setjmp.h} 用感知信号的变体扩展了非局部跳转接口：
+
+@table @code
+@item sigjmp_buf
+一种缓冲区类型，大到足以容纳寄存器状态、保存的信号掩码，以及记录是否保存了掩码的标志。
+
+@item sigsetjmp (sigjmp_buf env, int savemask)
+一个展开为 @code{__sigsetjmp} 的宏。它把寄存器状态保存到 @var{env} 中并直接返回 @code{0}；当 @var{savemask} 非零时，它还把当前信号掩码保存到 @var{env} 中。之后返回 @code{1}（或 @var{val}）时会恢复该掩码。
+
+@item siglongjmp (sigjmp_buf env, int val)
+恢复寄存器状态，并在跳转之前、当掩码已被保存时恢复信号掩码。
+
+@item _setjmp (jmp_buf env) 与 _longjmp (jmp_buf env, int val)
+从不触及信号掩码的原始变体；它们的行为类似于不带掩码处理的 @code{setjmp} 和 @code{longjmp}。
+@end table
+
+它们全部实现于 @file{libc/src/setjmp/setjmp.s}，构建在与 @code{setjmp}/@code{longjmp} 相同的寄存器保存核心之上。与 @code{longjmp} 一样，@code{val} 为 @code{0} 时使 @code{sigsetjmp} 返回 @code{1}。
+
+@node Signal Handling Interface
+@subsection 信号处理接口
+@cindex 信号处理，signal 与 raise
+@cindex sig_atomic_t
+
+@code{<signal.h>}（@file{include/signal.h}）声明类型 @code{sig_atomic_t}（即 @code{int}）、下文的信号编号宏、处置宏，以及两个函数 @code{signal} 和 @code{raise}。实现在 @file{libc/src/signal/signal.c} 和 @file{libc/arch/x86_64/sigrestorer.s} 中。
+
+信号编号遵循 Linux x86-64 内核 ABI，以便库可以把它们原样传给 @code{SYS_rt_sigaction} 和 @code{SYS_tgkill}：
+
+@multitable @columnfractions .30 .15 .30 .15
+@headitem 宏 @tab 值 @tab 宏 @tab 值
+@item @code{SIGHUP} @tab 1 @tab @code{SIGCHLD} @tab 17
+@item @code{SIGINT} @tab 2 @tab @code{SIGCONT} @tab 18
+@item @code{SIGQUIT} @tab 3 @tab @code{SIGSTOP} @tab 19
+@item @code{SIGILL} @tab 4 @tab @code{SIGTSTP} @tab 20
+@item @code{SIGTRAP} @tab 5 @tab @code{SIGTTIN} @tab 21
+@item @code{SIGABRT} @tab 6 @tab @code{SIGTTOU} @tab 22
+@item @code{SIGBUS} @tab 7 @tab @code{SIGURG} @tab 23
+@item @code{SIGFPE} @tab 8 @tab @code{SIGXCPU} @tab 24
+@item @code{SIGKILL} @tab 9 @tab @code{SIGXFSZ} @tab 25
+@item @code{SIGUSR1} @tab 10 @tab @code{SIGVTALRM} @tab 26
+@item @code{SIGSEGV} @tab 11 @tab @code{SIGPROF} @tab 27
+@item @code{SIGUSR2} @tab 12 @tab @code{SIGWINCH} @tab 28
+@item @code{SIGPIPE} @tab 13 @tab @code{SIGIO} @tab 29
+@item @code{SIGALRM} @tab 14 @tab @code{SIGSYS} @tab 31
+@item @code{SIGTERM} @tab 15 @tab @code{SIGIOT} @tab @code{= SIGABRT}
+@item @code{SIGPOLL} @tab @code{= SIGIO}
+@end multitable
+
+内核编号 16（@code{SIGSTKFLT}）和 30（@code{SIGPWR}）在本 libc 的 @code{<signal.h>} 中没有宏。
+
+@table @code
+@cindex SIG_DFL
+@item SIG_DFL
+@code{((__c23_sighandler) 0)}，默认处理。
+
+@item SIG_IGN
+@cindex SIG_IGN
+@code{((__c23_sighandler) 1)}，忽略该信号。
+
+@item SIG_ERR
+@cindex SIG_ERR
+@code{((__c23_sighandler) -1)}，@code{signal} 的错误返回值。
+@end table
+
+@code{signal} 实现在 @code{sigaction} 之上（@file{libc/src/signal/signal.c}）：它填充一个 @code{struct sigaction}，包含处理函数（可以是 @code{SIG_DFL}、@code{SIG_IGN} 或函数指针）、空的 @code{sa_mask} 和标志 @code{SA_RESTART}，然后调用 @code{sigaction}；后者以 @code{sigsetsize} 为 8 转发到内核的 @code{rt_sigaction} 系统调用，并加上 @code{SA_RESTORER} 标志和恢复器 @code{__c23_sigrestorer}。失败时它返回 @code{SIG_ERR} 并根据内核结果设置 @code{errno}；成功时返回先前的处置。
+
+内核标志字携带 @code{SA_RESTART}（@code{0x10000000}，定义在 @code{<bits/posix_signal.h>}）加上 @code{SA_RESTORER}（@code{0x04000000}，由 @code{sigaction} 自己添加，不作为宏暴露）：@code{SA_RESTART} 给出 BSD 语义，即被捕获信号中断的系统调用在可能时重新启动而不是以 @code{EINTR} 失败，而 @code{SA_RESETHAND} 未设置，因此处置在处理函数运行@emph{之前}不会重置为 @code{SIG_DFL}——处理函数在多次递送之间保持安装，这与 C23 允许的重置为默认行为不同（@file{tests/c/libc/misc/signal/s04_sigint.c}）。x86-64 内核要求 @code{SA_RESTORER}：内核构建的信号帧返回到 @code{__c23_sigrestorer}，后者加载 @code{__NR_rt_sigreturn}（15）并执行 @code{syscall}，使内核能够展开信号帧并恢复被中断的上下文（@file{libc/arch/x86_64/sigrestorer.s}）。@code{raise} 向调用线程发送 @code{sig}：它调用 @code{getpid} 和 @code{gettid}，然后调用 @code{tgkill(pid, tid, sig)}。成功时返回 @code{0}，失败时返回 @code{-1}。

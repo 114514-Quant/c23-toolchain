@@ -1,0 +1,385 @@
+@c doc/libc-ctype-locale.texi 中文版 -- DOC-LIBC-CTYPE（译自 doc/libc-ctype-locale.texi）
+@node Character Handling and Localization
+@section 字符处理与本地化
+
+@cindex character classification
+@cindex wide-character classification
+@cindex case mapping
+@cindex locale
+
+本节记录 C 库的字符处理与区域设置设施：头文件 @code{<ctype.h>} 声明窄
+字符分类与大小写映射函数，头文件 @code{<wctype.h>} 声明它们的宽字符对应
+版本，头文件 @code{<locale.h>} 声明区域设置设施。
+
+本库只支持一个区域设置 @samp{"C"}，其多字节编码为 UTF-8
+（@file{docs/DESIGN.md}）。在该区域设置中，恰好只有 7 位 ASCII 字符
+（基本拉丁字符集，码点 0x00 至 0x7F）属于各个字符类，大小写映射就是
+ASCII 的 @code{A-Z} / @code{a-z} 平移。基本拉丁之外的码点不属于任何
+类，并映射到其自身。本节的任何函数都不设置 @code{errno}；唯一的失败
+指示是 @code{setlocale} 返回空指针，以及下文所述 @code{wctype} 和
+@code{wctrans} 返回零。
+
+@menu
+* Narrow Character Classification Functions::
+* Narrow Character Case Mapping Functions::
+* Wide Character Classification Functions::
+* Wide Character Class Descriptors::
+* Wide Character Case Mapping Functions::
+* Locale Selection and Numeric Formatting::
+@end menu
+
+@node Narrow Character Classification Functions
+@subsection Narrow Character Classification Functions
+
+@cindex narrow character classification
+@cindex character class membership, narrow
+
+头文件 @code{<ctype.h>}（@file{include/ctype.h}）声明了十四个函数：
+下述十二个分类函数，外加 @code{tolower} 和 @code{toupper}
+（@pxref{Narrow Character Case Mapping Functions}）。它们都是在
+@file{libc/src/ctype/ctype.c} 中定义的真实函数；该头文件不声明任何宏和
+类型，也不定义 @code{EOF}。
+
+按照 C23 第 7.4 条，每个分类函数的实参必须是值可表示为
+@code{unsigned char}（0 至 255）或等于 @code{EOF} 的 @code{int}；其他
+值是未定义的。尽管如此，本实现能无故障地处理每一个 @code{int} 实参
+（@file{libc/src/ctype/ctype.c}）：该定义域之外的值不属于任何类，大小
+写映射函数将其原样返回。因此下文的类成员关系正是 0 至 255 上的成员
+关系。它由 @file{tests/c/libc/ctype} 和 @file{tests/c/libc/w5_ctype}
+中的测试验证，这些测试的 @code{.expected} 文件是经过校验的参考结果；
+每个函数旁引用的类大小由其中的 @code{t_cnt_*} 测试检查。
+
+@table @code
+@item int isalnum(int c)
+对 @code{isalpha} 或 @code{isdigit} 为真的 62 个字符为真：数字
+@code{0}--@code{9} 以及基本字母 @code{A}--@code{Z} 和
+@code{a}--@code{z}。
+
+@item int isalpha(int c)
+对 @code{islower} 或 @code{isupper} 为真的 52 个字符为真：基本字母
+@code{A}--@code{Z} 和 @code{a}--@code{z}。
+
+@item int isblank(int c)
+恰好对 2 个字符为真：空格字符 @code{0x20} 和水平制表符
+@code{0x09}。
+
+@item int iscntrl(int c)
+恰好对 33 个字符为真：控制字符 @code{0x00} 至 @code{0x1F} 以及
+@code{0x7F}（DEL）。
+
+@item int isdigit(int c)
+恰好对 10 个十进制数字 @code{0}--@code{9} 为真。
+
+@item int isgraph(int c)
+对 94 个可打印的非空格字符 @code{0x21} 至 @code{0x7E} 为真。
+
+@item int islower(int c)
+恰好对 26 个基本小写字母 @code{a}--@code{z} 为真。
+
+@item int isprint(int c)
+对 95 个可打印字符 @code{0x20}（空格）至 @code{0x7E} 为真。
+
+@item int ispunct(int c)
+对 @code{isgraph} 为真且 @code{isalnum} 为假的 32 个字符为真：既非
+字母也非数字的可打印字符。
+
+@item int isspace(int c)
+恰好对 6 个字符为真：空格 @code{0x20} 以及五个空白字符
+@code{0x09}--@code{0x0D}（水平制表符、换行符、垂直制表符、换页符、
+回车符）。
+
+@item int isupper(int c)
+恰好对 26 个基本大写字母 @code{A}--@code{Z} 为真。
+
+@item int isxdigit(int c)
+恰好对 22 个字符为真：十进制数字 @code{0}--@code{9} 以及十六进制
+字母 @code{A}--@code{F} 和 @code{a}--@code{f}。
+@end table
+
+各分类函数之间的相互定义与 C23 的规定完全一致：@code{isalnum} 为
+@code{isalpha(c) || isdigit(c)}，
+@code{isalpha} 为 @code{islower(c) || isupper(c)}，@code{ispunct} 为
+@code{isgraph(c) && !isalnum(c)}（@file{libc/src/ctype/ctype.c}）。在
+类的边界上，行为是：@code{0x00} 和 @code{0x1F} 只是控制字符，
+@code{0x20} 是空格、空白和可打印字符但不是图形字符，@code{0x7E} 是可
+打印和图形字符（标点）但不是控制字符，@code{0x7F} 仍只是控制字符。
+
+@node Narrow Character Case Mapping Functions
+@subsection Narrow Character Case Mapping Functions
+
+@cindex narrow character case mapping
+@cindex tolower
+@cindex toupper
+
+@table @code
+@item int tolower(int c)
+若 @code{isupper(c)}，返回 @code{c - 'A' + 'a'}；否则原样返回
+@code{c}。特别地，@code{tolower(EOF)} 为 @code{EOF}，0x80 至 0xFF 的
+每个值都映射到其自身。
+
+@item int toupper(int c)
+若 @code{islower(c)}，返回 @code{c - 'a' + 'A'}；否则原样返回
+@code{c}。同样的定义域之外行为也适用：0 至 255 之外的值（包括
+@code{EOF}）原样返回。
+@end table
+
+两个函数都定义在 @file{libc/src/ctype/ctype.c} 中，是真实函数而非
+宏。先做一次映射再做相反的映射，永远不会改变第一次映射的结果：对每个
+实参，@code{toupper(tolower(c))} 等于 @code{toupper(c)}，
+@code{tolower(toupper(c))} 等于 @code{tolower(c)}。在各自的大小写类
+之外，两个函数都是恒等映射：@code{tolower} 使每个非大写的值保持不变，
+@code{toupper} 使每个非小写的值保持不变（由 @file{tests/c/libc/w5_ctype}
+检查）。
+
+@node Wide Character Classification Functions
+@subsection Wide Character Classification Functions
+
+@cindex wide character classification
+@cindex wint_t
+@cindex WEOF
+@cindex wctype_t
+
+头文件 @code{<wctype.h>}（@file{include/wctype.h}）声明了下述类型和
+宏；@code{wint_t} 和 @code{WEOF} 也由 @code{<wchar.h>} 定义，两个头文件
+的拼写完全相同。@code{wchar_t} 是容纳 UTF-32 码点的有符号
+@code{int}，@code{wint_t} 是其无符号对应版本。
+
+@table @code
+@item wint_t
+能够容纳任何 UTF-32 码点的 @code{unsigned int}。
+
+@item WEOF
+宽字符文件结束值 @code{((wint_t)0xffffffffu)}。它不属于任何字符类。
+
+@item wctype_t
+标识一个字符类的 @code{unsigned long}；由 @code{wctype} 产生，由
+@code{iswctype} 消费。
+
+@item wctrans_t
+标识一个大小写映射的 @code{unsigned long}；由 @code{wctrans} 产生，
+由 @code{towctrans} 消费。
+@end table
+
+@code{<wctype.h>} 的十八个函数都是在 @file{libc/src/wctype/wctype.c}
+中定义的真实函数：下述十二个分类函数、@code{iswctype} 和
+@code{wctype}（@pxref{Wide Character Class Descriptors}），以及四个
+大小写映射函数 @code{towlower}、@code{towupper}、@code{towctrans} 和
+@code{wctrans}（@pxref{Wide Character Case Mapping Functions}）。
+
+在本实现中，0 至 127 之外的每个 @code{wint_t} --- 包括 @code{WEOF}
+和每个大于等于 @code{0x80} 的码点，例如 @code{0xE9} 或
+@code{0x1F600} --- 都不属于任何类，并映射到其自身
+(@file{libc/src/wctype/wctype.c}；由
+@file{tests/c/libc/w5_wctype/t28_high_codepoints.c} 和
+@file{tests/c/libc/ctype/w_weof.c} 测试)。  每个窄字符函数都有一个
+对应的宽字符函数，在 0 至 127 上具有相同的类成员资格；两者的一致性由
+@file{tests/c/libc/w5_wctype/t30_vs_narrow.c} 和
+@file{tests/c/libc/w5_wctype/t31_tow_vs_narrow.c} 检查。
+
+@table @code
+@item int iswalnum(wint_t wc)
+对 @code{iswalpha} 或 @code{iswdigit} 为真的 62 个码点为真。
+
+@item int iswalpha(wint_t wc)
+对 @code{iswlower} 或 @code{iswupper} 为真的 52 个码点为真。
+
+@item int iswblank(wint_t wc)
+对空格 @code{0x20} 和水平制表符 @code{0x09} 为真。
+
+@item int iswcntrl(wint_t wc)
+对低于 @code{0x20} 的码点以及 @code{0x7F} 为真。由于 @code{wint_t}
+是无符号的，不会出现负值；@code{WEOF} 不是控制字符。
+
+@item int iswdigit(wint_t wc)
+对十进制数字 @code{0}--@code{9} 为真。
+
+@item int iswgraph(wint_t wc)
+对可打印的非空格码点 @code{0x21} 至 @code{0x7E} 为真。
+
+@item int iswlower(wint_t wc)
+对基本小写字母 @code{a}--@code{z} 为真。
+
+@item int iswprint(wint_t wc)
+对可打印码点 @code{0x20} 至 @code{0x7E} 为真。
+
+@item int iswpunct(wint_t wc)
+对 @code{iswgraph} 为真且 @code{iswalnum} 为假的码点为真。
+
+@item int iswspace(wint_t wc)
+对空格 @code{0x20} 以及五个空白码点 @code{0x09}--@code{0x0D} 为真。
+
+@item int iswupper(wint_t wc)
+对基本大写字母 @code{A}--@code{Z} 为真。
+
+@item int iswxdigit(wint_t wc)
+对十进制数字以及十六进制字母 @code{A}--@code{F} 和
+@code{a}--@code{f} 为真。
+@end table
+
+@node Wide Character Class Descriptors
+@subsection Wide Character Class Descriptors
+
+@cindex wctype
+@cindex iswctype
+@cindex character class descriptor
+
+@table @code
+@item wctype_t wctype(const char *property)
+返回由 @var{property} 命名的字符类的 @code{wctype_t} 描述符；若该
+名称不被识别则返回零。  被识别的名称恰好是十二个字符串 @code{"alnum"}、@code{"alpha"}、
+@code{"blank"}、@code{"cntrl"}、@code{"digit"}、@code{"graph"}、
+@code{"lower"}、@code{"print"}、@code{"punct"}、@code{"space"}、
+@code{"upper"} 和 @code{"xdigit"}；匹配区分大小写且要求完全一致，
+因此 @code{"ALNUM"}、@code{"alnumx"} 和 @code{"alnum "} 都返回
+零，空字符串和空指针也是如此
+（@file{tests/c/libc/w5_wctype/t17_wctype_names.c} 和
+@file{tests/c/libc/w5_wctype/t18_wctype_invalid.c}）。
+
+@item int iswctype(wint_t wc, wctype_t desc)
+按 @var{desc} 所描述的类测试 @var{wc}，并返回与对应的
+@code{isw...} 函数相同的值。  @code{wctype} 返回的描述符是单比特码：@code{1 << 0} 对应
+@code{alnum}，@code{1 << 1} 对应 @code{alpha}，@code{1 << 2} 对应
+@code{upper}，@code{1 << 3} 对应 @code{lower}，@code{1 << 4} 对应
+@code{digit}，@code{1 << 5} 对应 @code{xdigit}，@code{1 << 6} 对应
+@code{blank}，@code{1 << 7} 对应 @code{cntrl}，@code{1 << 8} 对应
+@code{graph}，@code{1 << 9} 对应 @code{print}，@code{1 << 10} 对应
+@code{punct}，@code{1 << 11} 对应 @code{space}，因此这些码两两不同；
+这种表示是实现定义的，程序不得依赖它。  不是来自 @code{wctype} 的
+@var{desc} 值（包括零）在 C23 中是未定义的；本实现对其返回零
+(@file{libc/src/wctype/wctype.c})。
+@end table
+
+@node Wide Character Case Mapping Functions
+@subsection Wide Character Case Mapping Functions
+
+@cindex wide character case mapping
+@cindex towlower
+@cindex towupper
+@cindex wctrans
+@cindex towctrans
+
+@table @code
+@item wint_t towlower(wint_t wc)
+若 @code{iswupper(wc)} 成立，则返回 @code{wc + 'a' - 'A'}；否则原样
+返回 @code{wc}。  @code{WEOF} 以及每个大于等于 @code{0x80} 的码点都
+映射为它们自身。
+
+@item wint_t towupper(wint_t wc)
+若 @code{iswlower(wc)} 成立，则返回 @code{wc - 'a' + 'A'}；否则原样
+返回 @code{wc}。
+
+@item wctrans_t wctrans(const char *property)
+返回与 @var{property} 所命名的大小写映射对应的 @code{wctrans_t}
+描述符；若该名称不被识别，则返回零。  被识别的名称恰好是
+@code{"tolower"}（描述符 @code{1}）和 @code{"toupper"}（描述符
+@code{2}）；空字符串、空指针以及任何其他名称都返回零
+(@file{tests/c/libc/w5_wctype/t24_wctrans.c} 和
+@file{tests/c/libc/w5_wctype/t25_wctrans_invalid.c})。
+
+@item wint_t towctrans(wint_t wc, wctrans_t desc)
+应用 @var{desc} 所描述的映射：来自 @code{wctrans("tolower")} 的描述符
+的行为如同 @code{towlower}，而来自 @code{wctrans("toupper")} 的描述符
+的行为如同 @code{towupper}。  不是来自 @code{wctrans} 的 @var{desc}
+值在 C23 中是未定义的；本实现对其原样返回 @var{wc}
+(@file{libc/src/wctype/wctype.c})。
+@end table
+
+@node Locale Selection and Numeric Formatting
+@subsection Locale Selection and Numeric Formatting
+
+@cindex locale selection
+@cindex setlocale
+@cindex localeconv
+@cindex struct lconv
+
+头文件 @code{<locale.h>} (@file{include/locale.h}) 声明了区域设置类别
+宏、类型 @code{struct lconv} 以及函数 @code{setlocale} 和
+@code{localeconv}，它们实现于 @file{libc/src/locale/locale.c}。  本库
+恰好支持一个区域设置，即 @samp{"C"}；每个类别始终持有 @samp{"C"}，
+并且没有任何机制可以安装其他区域设置。
+
+类别宏为 @code{LC_ALL} 0、@code{LC_COLLATE} 1、@code{LC_CTYPE} 2、
+@code{LC_MONETARY} 3、@code{LC_NUMERIC} 4 和 @code{LC_TIME} 5。  用
+@code{"C"} 选择任何类别都会成功且没有其他可观察的效果：本库不提供
+会查询 @code{LC_COLLATE}、@code{LC_MONETARY} 或 @code{LC_TIME} 的
+排序、货币或时间格式化函数，而且 @code{<ctype.h>} 和
+@code{<wctype.h>} 的分类函数也不依赖于 @code{LC_CTYPE}。
+
+@code{char *setlocale(int category, const char *locale)} 为
+@var{category} 中的类别选择由 @var{locale} 所命名的区域设置部分。
+@var{locale} 可接受的值如下：
+
+@table @code
+@item "C"
+为 @var{category} 选择 @samp{"C"} 区域设置，并返回字符串
+@samp{"C"}。
+
+@item "POSIX"
+同样选择 @samp{"C"} 区域设置：POSIX 要求 @samp{"POSIX"} 是
+@samp{"C"} 的别名，glibc 对它同样回答 @samp{"C"}。  它返回
+@samp{"C"}。
+
+@item "C.UTF-8" 或 "C.utf8"
+同样选择 @samp{"C"} 区域设置：这里唯一的区域设置本来就使用 UTF-8
+多字节编码，因此这些名称（两种拼写都被接受，glibc 也接受它们）命名的
+是同一个区域设置。  它们返回 @samp{"C"}。
+
+@item ""
+同样选择 @samp{"C"} 区域设置：空字符串请求环境的默认区域设置，而这里
+它始终是 @samp{"C"}。  它返回 @samp{"C"}。
+
+@item NULL
+在不更改当前设置的情况下查询它，并返回 @samp{"C"}。
+
+@item 任何其他字符串
+返回空指针，并保持当前区域设置不变
+(@file{tests/c/libc/w5_locale/t008_invalid_locale.c} 和
+@file{tests/c/libc/w5_locale/t030_fail_keeps_locale.c})。
+@end table
+
+超出这六个宏的 @var{category} 值（例如 @code{-1} 或
+@code{1000000}）同样返回空指针；C23 将这种情况留作未定义，而测试要求
+返回空指针 (@file{tests/c/libc/w5_locale/t009_badcat_neg.c} 和
+@file{tests/c/libc/w5_locale/t010_badcat_big.c})。  @code{setlocale} 返回的字符串指向静态存储，程序不得修改它，并且对
+每个类别而言它都是同一个对象；把它作为 @var{locale} 实参传回即可恢复
+@samp{"C"} 区域设置。
+
+@code{struct lconv *localeconv(void)} 返回指向一个静态
+@code{struct lconv} 的指针，其中填入了 C23 第 7.11.2.1 条规定的
+@samp{"C"} 区域设置值：@code{decimal_point} 为 @code{"."}，其余每个
+字符串成员都是空字符串 @code{""}，每个 @code{char} 成员都是
+@code{<limits.h>} 中的 @code{CHAR_MAX}。  所有字符串成员都是有效的
+（非空）指针，该调用从不失败，并且被指向的对象及其引用的字符串都不得
+被修改 (@file{libc/src/locale/locale.c}；由
+@file{tests/c/libc/w5_locale/t011_conv_decimal.c} 至
+@file{tests/c/libc/w5_locale/t021_conv_stable.c} 行使)。
+
+@code{struct lconv} 的成员及其固定值如下：
+
+@multitable @columnfractions 0.45 0.55
+@headitem 成员 @tab @samp{"C"} 区域设置中的值
+@item @code{decimal_point} @tab @code{"."}
+@item @code{thousands_sep} @tab @code{""}
+@item @code{grouping} @tab @code{""}
+@item @code{int_curr_symbol} @tab @code{""}
+@item @code{currency_symbol} @tab @code{""}
+@item @code{mon_decimal_point} @tab @code{""}
+@item @code{mon_thousands_sep} @tab @code{""}
+@item @code{mon_grouping} @tab @code{""}
+@item @code{positive_sign} @tab @code{""}
+@item @code{negative_sign} @tab @code{""}
+@item @code{int_frac_digits} @tab @code{CHAR_MAX}
+@item @code{int_p_cs_precedes} @tab @code{CHAR_MAX}
+@item @code{int_p_sep_by_space} @tab @code{CHAR_MAX}
+@item @code{int_n_cs_precedes} @tab @code{CHAR_MAX}
+@item @code{int_n_sep_by_space} @tab @code{CHAR_MAX}
+@item @code{int_p_sign_posn} @tab @code{CHAR_MAX}
+@item @code{int_n_sign_posn} @tab @code{CHAR_MAX}
+@item @code{frac_digits} @tab @code{CHAR_MAX}
+@item @code{p_cs_precedes} @tab @code{CHAR_MAX}
+@item @code{n_cs_precedes} @tab @code{CHAR_MAX}
+@item @code{p_sep_by_space} @tab @code{CHAR_MAX}
+@item @code{n_sep_by_space} @tab @code{CHAR_MAX}
+@item @code{p_sign_posn} @tab @code{CHAR_MAX}
+@item @code{n_sign_posn} @tab @code{CHAR_MAX}
+@end multitable

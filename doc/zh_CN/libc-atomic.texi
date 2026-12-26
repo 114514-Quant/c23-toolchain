@@ -1,0 +1,198 @@
+@c doc/libc-atomic.texi -- 原子操作（中文版，译自 doc/libc-atomic.texi）。
+@node Atomic Operations
+@chapter 原子操作
+@cindex 原子操作
+@cindex @code{<stdatomic.h>}
+@cindex @code{_Atomic} 类型限定符
+
+C23 的 @code{<stdatomic.h>} 接口（C 标准第 7.17 节）把平台提供的原子操作以普通的 C 函数和类型的形式暴露出来。实现分为两半：编译器一侧识别 @code{_Atomic} 类型限定符和泛型原子函数，库一侧提供各个 typedef、@code{atomic_flag} 类型以及回退入口点。编译器一侧位于 @file{C23/Sema/Atomic.lean}（@code{__atomic_*}、@code{__c11_atomic_*} 和 @code{__sync_*} 内建函数的类型检查）、@file{C23/IR/LowerAtomic.lean}（把 @code{_Atomic} 左值和内建调用降级为原子 IR）和 @file{C23/CG/Atomic.lean}（x86-64 指令的代码选择）；库一侧位于 @file{include/stdatomic.h}、@file{libc/src/internal/atomic.h} 和 @file{libc/arch/x86_64/atomic.s}。
+
+@menu
+* Atomic Types::
+* Memory Order::
+* Lock-Free Property::
+* Atomic Initialization::
+* Generic Atomic Operations::
+* Atomic Limitations::
+@end menu
+
+@node Atomic Types
+@section 原子类型
+@cindex 原子类型
+@cindex @code{atomic_int}
+
+原子对象用 @code{_Atomic} 类型限定符（@code{_Atomic int}）或下述 typedef 之一声明，这些 typedef 是相应带 @code{_Atomic} 限定类型的别名。在后面几节中，@code{A} 表示适用于该操作的任意原子类型：1、2、4 或 8 字节的整数类型、指针类型，或 @code{atomic_bool}。浮点类型 @code{atomic_float} 和 @code{atomic_double} 也存在，但只支持对它们的加载和存储操作；交换、比较并交换和读-改-写操作会以诊断拒绝它们。
+
+@ftable @code
+@item atomic_flag
+最小的标志类型：一个一字节对象，可以被测试并置位和清零。它是唯一保证无需进一步初始化支持即可使用的原子类型。
+
+@item atomic_bool
+@itemx atomic_char
+@itemx atomic_schar
+@itemx atomic_uchar
+@itemx atomic_short
+@itemx atomic_ushort
+@itemx atomic_int
+@itemx atomic_uint
+@itemx atomic_long
+@itemx atomic_ulong
+@itemx atomic_llong
+@itemx atomic_ullong
+@itemx atomic_char8_t
+@itemx atomic_char16_t
+@itemx atomic_char32_t
+@itemx atomic_wchar_t
+基本字符宽度和整数宽度的整数类型。
+
+@item atomic_int_least8_t @r{至} atomic_int_fast64_t
+@itemx atomic_uint_least8_t @r{至} atomic_uint_fast64_t
+@code{<stdint.h>} 的 least 与 fast 两类整数宽度，有符号和无符号皆有。
+
+@item atomic_size_t
+@itemx atomic_ptrdiff_t
+@itemx atomic_intptr_t
+@itemx atomic_uintptr_t
+@itemx atomic_intmax_t
+@itemx atomic_uintmax_t
+与指针相邻的整数类型以及最宽的整数类型。
+
+@item atomic_float
+@itemx atomic_double
+浮点类型。对它们只支持 @code{atomic_load}、@code{atomic_store} 及其 @code{_explicit} 形式。
+@end ftable
+
+@node Memory Order
+@section 内存序
+@cindex 内存序
+@cindex @code{memory_order}
+@cindex 顺序一致性
+
+@deftp {数据类型} memory_order
+C 各个内存序的枚举：@code{memory_order_relaxed}、@code{memory_order_consume}、@code{memory_order_acquire}、@code{memory_order_release}、@code{memory_order_acq_rel} 和 @code{memory_order_seq_cst}。
+@end deftp
+
+本实现以顺序一致的方式执行每一个原子操作。较弱的内存序实参会被接受——它像普通函数实参一样被求值，因此副作用和诊断不会丢失——然后被忽略：操作按传入了 @code{memory_order_seq_cst} 的方式运行。这对 @code{_explicit} 形式、比较并交换操作的失败实参以及栅栏操作同样成立。依赖（比如说）@code{memory_order_relaxed} 的较弱排序来换取性能的程序，除了顺序一致之外得不到任何保证；这个实参的存在只是为了让符合标准的源代码无需修改即可编译。
+
+原因在于 x86-64 上只有一套固定的降级方案：宽松加载和顺序一致加载是同一条 @code{mov}，存储总是隐式加锁的 @code{xchg}，栅栏总是 @code{mfence}。区分各个内存序需要为每个操作再准备一套降级方案，在这个目标平台上却毫无收益——硬件内存模型（TSO）已经为加载提供了获取语义、为存储提供了释放语义。
+
+@node Lock-Free Property
+@section 无锁性质
+@cindex 无锁原子操作
+
+每个 1、2、4 或 8 字节的原子对象总是无锁的：操作编译为单条 x86-64 指令，不会取得任何隐藏的锁。特性宏全部展开为值 2（总是无锁）：
+
+@ftable @code
+@item ATOMIC_BOOL_LOCK_FREE
+@itemx ATOMIC_CHAR_LOCK_FREE
+@itemx ATOMIC_CHAR16_T_LOCK_FREE
+@itemx ATOMIC_CHAR32_T_LOCK_FREE
+@itemx ATOMIC_WCHAR_T_LOCK_FREE
+@itemx ATOMIC_SHORT_LOCK_FREE
+@itemx ATOMIC_INT_LOCK_FREE
+@itemx ATOMIC_LONG_LOCK_FREE
+@itemx ATOMIC_LLONG_LOCK_FREE
+@itemx ATOMIC_POINTER_LOCK_FREE
+对实现支持的每一种宽度都是 2。
+@end ftable
+
+@code{atomic_is_lock_free} 对每个受支持宽度的对象、对所有宽度的一次性询问以及对 @code{atomic_flag} 都返回真。
+
+@node Atomic Initialization
+@section 原子初始化
+@cindex 原子初始化
+@cindex atomic_init
+
+静态存储期的原子对象在全零字节初始化后即有效，与本实现中所有其他静态对象一样；@code{static atomic_int counter;} 不需要显式初始化器。自动存储期的原子对象用普通初始化器初始化：@code{atomic_int x = 5;}。C11 的写法 @code{ATOMIC_VAR_INIT(5)} 也可用：C23 已删除该宏，但本头文件在所有语言模式下仍把它定义为普通初始化器的兼容别名。还必须能针对 glibc 编译的代码应优先使用普通初始化器，因为 glibc 的 @code{stdatomic.h} 只在 C17 及更早的模式下定义 @code{ATOMIC_VAR_INIT}，在 C23 模式下 C11 写法在那里会链接失败。动态初始化使用 @code{atomic_init}。
+
+@deftypefun void atomic_init (volatile A *@var{object}, A @var{value})
+用 @var{value} 初始化 @var{object}。这不是原子操作：在调用返回之前，其他线程不得访问该对象。
+@end deftypefun
+
+@code{atomic_flag} 对象用 @code{ATOMIC_FLAG_INIT} 初始化，它展开为 @code{@{ 0 @}}，因此新标志总处于清零状态。
+
+@node Generic Atomic Operations
+@section 泛型原子操作
+@cindex 原子操作
+@cindex @code{atomic_load}
+@cindex @code{atomic_store}
+@cindex @code{atomic_exchange}
+@cindex @code{atomic_compare_exchange}
+@cindex @code{atomic_fetch_add}
+
+下面的泛型函数适用于每个原子类型 @code{A}。每个函数都有一个 @code{_explicit} 变体，把内存序作为最后一个实参；普通形式使用 @code{memory_order_seq_cst}。在本实现中所有操作都是顺序一致的，见 @ref{Memory Order}。
+
+@deftypefn {Generic Function} A atomic_load (volatile A *@var{object})
+@deftypefnx {Generic Function} A atomic_load_explicit (volatile A *@var{object}, memory_order @var{order})
+返回 *@var{object} 的值。
+@end deftypefn
+
+@deftypefn {Generic Function} void atomic_store (volatile A *@var{object}, A @var{value})
+@deftypefnx {Generic Function} void atomic_store_explicit (volatile A *@var{object}, A @var{value}, memory_order @var{order})
+把 @var{value} 存入 *@var{object}。
+@end deftypefn
+
+@deftypefn {Generic Function} A atomic_exchange (volatile A *@var{object}, A @var{value})
+@deftypefnx {Generic Function} A atomic_exchange_explicit (volatile A *@var{object}, A @var{value}, memory_order @var{order})
+存入 @var{value} 并返回 *@var{object} 的原值。
+@end deftypefn
+
+@deftypefn {Generic Function} _Bool atomic_compare_exchange_strong (volatile A *@var{object}, A *@var{expected}, A @var{desired})
+@deftypefnx {Generic Function} _Bool atomic_compare_exchange_strong_explicit (volatile A *@var{object}, A *@var{expected}, A @var{desired}, memory_order @var{success}, memory_order @var{failure})
+@deftypefnx {Generic Function} _Bool atomic_compare_exchange_weak (volatile A *@var{object}, A *@var{expected}, A @var{desired})
+@deftypefnx {Generic Function} _Bool atomic_compare_exchange_weak_explicit (volatile A *@var{object}, A *@var{expected}, A @var{desired}, memory_order @var{success}, memory_order @var{failure})
+把 *@var{object} 与 *@var{expected} 比较；若相等，存入 @var{desired} 并返回真，否则把观察到的值装入 *@var{expected} 并返回假。@code{_weak} 形式可能虚假失败，用于重试循环。
+@end deftypefn
+
+@deftypefn {Generic Function} A atomic_fetch_add (volatile A *@var{object}, A @var{value})
+@deftypefnx {Generic Function} A atomic_fetch_sub (volatile A *@var{object}, A @var{value})
+@deftypefnx {Generic Function} A atomic_fetch_and (volatile A *@var{object}, A @var{value})
+@deftypefnx {Generic Function} A atomic_fetch_or (volatile A *@var{object}, A @var{value})
+@deftypefnx {Generic Function} A atomic_fetch_xor (volatile A *@var{object}, A @var{value})
+@deftypefnx {Generic Function} A atomic_fetch_add_explicit (volatile A *@var{object}, A @var{value}, memory_order @var{order})
+@deftypefnx {Generic Function} A atomic_fetch_sub_explicit (volatile A *@var{object}, A @var{value}, memory_order @var{order})
+@deftypefnx {Generic Function} A atomic_fetch_and_explicit (volatile A *@var{object}, A @var{value}, memory_order @var{order})
+@deftypefnx {Generic Function} A atomic_fetch_or_explicit (volatile A *@var{object}, A @var{value}, memory_order @var{order})
+@deftypefnx {Generic Function} A atomic_fetch_xor_explicit (volatile A *@var{object}, A @var{value}, memory_order @var{order})
+对 *@var{object} 做读-改-写并返回原值。算术和按位运算适用于整数；对 @code{fetch_add} 和 @code{fetch_sub} 还适用于指针。对指针，步进是一个元素：对 @code{int *_Atomic} 执行 @code{atomic_fetch_add(&p, 1)} 会把指针前进 @code{sizeof(int)} 字节，与 C++ 的 @code{fetch_add} 和 clang 一致。而 GCC 的 @code{atomic_fetch_add} 把指针操作数当作 @code{uintptr_t}，直接加原始值而不按元素缩放；依赖按元素缩放语义的测试只针对 clang 验证（@code{// ORACLE: clang}）。
+@end deftypefn
+
+@deftypefn {Generic Function} _Bool atomic_flag_test_and_set (volatile atomic_flag *@var{object})
+@deftypefnx {Generic Function} _Bool atomic_flag_test_and_set_explicit (volatile atomic_flag *@var{object}, memory_order @var{order})
+置位标志并返回原状态。
+@end deftypefn
+
+@deftypefn {Generic Function} void atomic_flag_clear (volatile atomic_flag *@var{object})
+@deftypefnx {Generic Function} void atomic_flag_clear_explicit (volatile atomic_flag *@var{object}, memory_order @var{order})
+清除标志。
+@end deftypefn
+
+@deftypefn {Generic Function} void atomic_thread_fence (memory_order @var{order})
+@deftypefnx {Generic Function} void atomic_signal_fence (memory_order @var{order})
+栅栏。线程栅栏编译为 @code{mfence}；信号栅栏不编译出任何代码，见 @ref{Atomic Limitations}。
+@end deftypefn
+
+@deftypefn {Generic Function} T kill_dependency (T @var{expression})
+返回 @var{expression} 并打断由 @code{memory_order_consume} 加载开始的依赖链，允许编译器重排后续的依赖加载。
+@end deftypefn
+
+@node Atomic Limitations
+@section 原子操作的限制
+@cindex 原子操作，限制
+
+@itemize @bullet
+@item
+如上所述，无论内存序实参为何，每个操作都是顺序一致的；较弱的内存序被接受但不加区分。
+
+@item
+本实现只支持 1、2、4 或 8 字节的对象。@code{_Atomic} 限定符在更大或聚合类型上会被接受（因此 @code{sizeof} 和普通访问可用），但对它们的原子操作会以诊断拒绝。
+
+@item
+对浮点类型 @code{atomic_float} 和 @code{atomic_double} 只支持 @code{atomic_load} 和 @code{atomic_store}；@code{atomic_exchange}、比较并交换操作和 @code{atomic_fetch_*} 操作会以诊断拒绝浮点操作数。不提供 @code{atomic_long_double} typedef。
+
+@item
+@code{atomic_signal_fence} 不编译出任何代码：编译器只把它当作编译器屏障，因为在这个目标平台上信号处理函数与被中断的代码运行在同一线程上，硬件会保证访问的顺序。
+
+@item
+本实现接受 @code{__sync_*} 旧式内建函数，且它们是顺序一致的，与其规范相符；它们映射到与 C11 形式相同的操作。
+@end itemize

@@ -1,0 +1,194 @@
+@c doc/invoke-directory.texi
+@node Directory Options
+@section Directory Options
+@cindex directory options
+@cindex include search path
+@cindex header file search path
+@cindex library search path
+@cindex sysroot
+
+These options control where @command{c23cc} searches for header files named
+in @code{#include} and @code{#embed} directives, and where it searches for
+startup code and library archives when linking.  The driver parses the
+options in @file{C23/Driver/Options.lean} and combines them with the
+sysroot into the preprocessor search lists in @file{C23/Driver/Main.lean}.
+
+@table @code
+@item -I@var{dir}
+@itemx -I @var{dir}
+@opindex I
+Add the directory @var{dir} to the list of directories searched for both
+@code{#include "@var{file}"} and @code{#include <@var{file}>}, and for the
+corresponding @code{#embed} forms.  Both the connected form
+(@option{-I@var{dir}}) and the separate-argument form (@option{-I
+@var{dir}}) are accepted.  Directories are searched in command-line order;
+a directory given more than once is searched once per occurrence.
+@xref{Header Search}, for the complete search order.
+
+@item -isystem @var{dir}
+@opindex isystem
+Add the directory @var{dir} to the list of system directories.  System
+directories are searched for both header-name forms, after all
+@option{-I} directories and before the include directory of the sysroot.
+Only the separate-argument form is supported: the connected spelling
+@option{-isystem@var{dir}} is rejected as an unknown option.
+
+@item -iquote @var{dir}
+@opindex iquote
+Add the directory @var{dir} to the list of quote-only directories.  A
+quote-only directory is searched for @code{#include "@var{file}"} before
+the @option{-I} directories, but is never searched for
+@code{#include <@var{file}>}, nor for either form of @code{#embed}.  Only
+the separate-argument form is supported.
+
+@item -idirafter @var{dir}
+@opindex idirafter
+Add the directory @var{dir} to the list of directories searched after the
+system directories: it is searched for both header-name forms, but only
+after all @option{-I}, @option{-isystem} and sysroot directories have
+failed.  Only the separate-argument form is supported.
+
+@item -L@var{dir}
+@opindex L
+Add the directory @var{dir} to the library search path used when looking up
+@option{-l@var{name}} libraries at link time.  Only the connected form is
+supported: with @option{-L @var{dir}} the @option{-L} is parsed as a
+library directory with an empty name, and @var{dir} is treated as an input
+file, which normally fails with @samp{unsupported input file '@var{dir}'}.
+@xref{Link Options}, for how libraries are selected.
+
+@item --sysroot=@var{dir}
+@opindex sysroot
+Use @var{dir} as the root directory of the target system: the
+@file{include} subdirectory of @var{dir} is appended to the system
+directories (after all @option{-isystem} directories, unless
+@option{-nostdinc} is given), and the @file{lib} subdirectory of @var{dir}
+provides the startup code @file{crt1.o} and the default library archive
+@file{libc.a}.  Only the connected form @option{--sysroot=@var{dir}} is
+supported; the separate spelling @option{--sysroot @var{dir}} is rejected
+as an unknown option.  @xref{Library Organization}, for the layout of a
+complete sysroot.
+
+@item -nostdinc
+@opindex nostdinc
+Do not search the @file{include} directory of the sysroot for system
+headers.  The directories given by @option{-I} and @option{-isystem} are
+still searched, so @option{-nostdinc} together with explicit @option{-I}
+arguments gives full control over the header search.  Without a sysroot
+this option has no additional effect.
+@end table
+
+@menu
+* Include Search Order::
+* Sysroot Selection and Layout::
+@end menu
+
+@node Include Search Order
+@subsection Include Search Order
+@cindex include search order
+@cindex quoted include
+@cindex angle include
+
+For a directive in the quoted form, @code{#include "@var{file}"}, the
+directories are searched in this order (@file{C23/PP/Directive.lean}; the
+lists are built by the driver in @file{C23/Driver/Main.lean}):
+
+@enumerate
+@item
+the directory of the file containing the directive; for a directive inside
+a header, this is the directory in which that header was found;
+@item
+the directories given by @option{-iquote}, in command-line order;
+@item
+the directory of the main source file named on the command line (or the
+current directory when the name has no directory part);
+@item
+the directories given by @option{-I}, in command-line order;
+@item
+the directories given by @option{-isystem}, in command-line order;
+@item
+the @file{include} directory of the sysroot, unless @option{-nostdinc} is
+given or no sysroot was found;
+@item
+the directories given by @option{-idirafter}, in command-line order.
+@end enumerate
+
+For the angle form, @code{#include <@var{file}>}, the first entry, the
+@option{-iquote} directories and the directory of the main source file are
+all omitted: neither the directory of the file containing the directive,
+nor a quote-only directory, nor the main source file's directory is
+searched for angle includes.
+
+The @code{#embed} directive uses shorter chains.  The quoted form
+@code{#embed "@var{file}"} searches the directory of the file containing
+the directive, then the directory of the main source file, then the
+@option{-I} directories, then the system directories (@option{-isystem}
+and the sysroot); the angle form @code{#embed <@var{file}>} searches the
+same list without the including file's directory.  Neither form searches
+the @option{-iquote} or @option{-idirafter} directories.
+
+An include name that does not begin with @samp{/} is appended to each
+directory in turn; a name beginning with @samp{/} is used as is.  Relative
+directory names are interpreted relative to the working directory of the
+@command{c23cc} process.  The first directory that contains the file wins;
+if no directory contains it, the directive fails with
+@samp{'@var{name}' file not found}.
+
+The @code{__has_include} and @code{__has_embed} queries use the same
+directories in the same order as @code{#include}, except that the
+directory of the file containing the query is not searched for the quoted
+form (a query inside a header does not search that header's own directory;
+the directory of the main source file still is searched)
+(@pxref{Header Search}).
+
+@node Sysroot Selection and Layout
+@subsection Sysroot Selection and Layout
+@cindex sysroot
+
+The sysroot is determined as follows (@file{C23/Driver/Main.lean}, function
+@code{defaultSysroot}):
+
+@enumerate
+@item
+If @option{--sysroot=@var{dir}} was given, @var{dir} is used exactly as
+given; its existence is not checked.
+@item
+If the environment variable @env{C23_SYSROOT} is set, it is used
+exactly as given (@pxref{Environment Variables}).
+@item
+Otherwise the toolchain derives the path from the location of the
+@command{c23cc} executable: the directory that contains the executable,
+followed by three parent directories (that is,
+@file{@var{exe-dir}/../../..}), plus @file{build/sysroot}.  This candidate
+is used only if that directory exists.  With the standard build layout (an
+executable at @file{.lake/build/bin/c23cc}) this is the
+@file{build/sysroot} directory of the repository, which
+@command{scripts/build_libc.py} creates.
+@end enumerate
+
+If none of these steps yields a sysroot, the compilation proceeds without
+one: no system include directory is searched (standard headers such as
+@code{<stdio.h>} must then be found through @option{-I} or
+@option{-isystem}), the built-in startup code is used instead of
+@file{crt1.o}, and the default @file{libc.a} is not linked (an explicit
+@option{-l@var{name}} that cannot be found is still an error).
+Passing @option{-v} prints the chosen sysroot to standard error as
+@samp{c23cc: sysroot: @dots{}} (or @samp{c23cc: sysroot: <none>}).
+
+A sysroot has the following layout (@file{C23/Driver/Main.lean}):
+
+@table @file
+@item @var{sysroot}/include
+The system headers.  This directory is searched as a system directory,
+after the @option{-isystem} directories.
+
+@item @var{sysroot}/lib
+The startup object @file{crt1.o}, linked first unless @option{-nostartfiles}
+or @option{-nostdlib} is given, and the default library @file{libc.a},
+searched after the @option{-L} directories and linked last unless
+@option{-nostdlib} is given.
+@end table
+
+GCC's @option{-B}, @option{-iprefix}, @option{-isysroot} and
+@option{-imultilib} options are not supported; each of them is rejected with
+@samp{c23cc: error: unknown option '@dots{}'}.

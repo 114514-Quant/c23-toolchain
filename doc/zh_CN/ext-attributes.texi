@@ -1,0 +1,218 @@
+@c doc/ext-attributes.texi -- DOC-EXT-ATTR
+@node Ext Attributes
+@chapter 扩展属性
+@cindex 属性
+@cindex GNU 属性
+@cindex @code{__attribute__}
+@cindex 属性，C23
+
+@command{c23cc} 编译器接受 GNU 和 ISO C23 两种拼写的属性说明符，并给其中
+一个不断扩大的子集赋予真正的含义。属性由 @file{C23/Parse/Decl.lean} 解析为
+@code{AST.Attr} 节点，由 @file{C23/Sema/Attr.lean} 中的语义后处理
+@code{Sema.Attr.applyAttrs} 解释；该后处理在类型检查之后运行，把效果写到
+带类型的 AST（@code{TFunction}、@code{TGlobal}、@code{LocalVar}）和翻译
+单元列表 @code{weakRefs}、@code{formats}、@code{aliases} 上。代码生成把
+它们复制到汇编输出（@file{C23/CG/Main.lean}）。
+
+@menu
+* Attribute Syntax::
+* Attribute Meanings::
+* Attribute Diagnostics::
+@end menu
+
+@node Attribute Syntax
+@section 属性语法
+@cindex 属性语法
+
+GNU 属性说明符是
+
+@example
+__attribute__ (( @var{attribute-list} ))
+@end example
+
+@noindent
+另有替代拼写 @code{__attribute}（一对尾随下划线）和单括号形式
+@code{__attribute (@var{attribute-list} )}。每个属性是一个名字，后面可选地
+跟一个带括号的实参子句；名字可以带 GNU 的 @code{__} 装饰，会被剥掉
+（@code{__unused__} 和 @code{unused} 是同一个属性）。子句按原始的、配平的
+记号序列保存；语义后处理从中提取它需要的字符串、整数或逗号分隔的实参。
+
+标准的 ISO C23 拼写是标准属性说明符序列
+
+@example
+[[ @var{attribute-list} ]]
+@end example
+
+@noindent
+其中每个属性要么是普通名字（@code{[[noreturn]]}），要么是带命名空间的名字
+（@code{[[gnu::unused]]}）。用 @code{gnu} 命名空间写的 GNU 属性
+（@code{[[gnu::unused]]}）与用 @code{__attribute__} 写的同一名字的解释
+完全一致。
+
+属性说明符列表可以出现在 C23 允许的任何位置，特别是：
+
+@itemize @bullet
+
+@item
+声明说明符之中、类型关键字之后（@code{int __attribute__((unused)) x;}）；
+
+@item
+@code{struct}、@code{union} 或 @code{enum} 关键字之后，以及各个结构体成员
+和枚举符之上；
+
+@item
+声明符之后、初始化式或下一个声明符之前
+（@code{int x, y __attribute__((unused));}）；
+
+@item
+参数声明之上，以及 @code{typedef} 名字之上。
+@end itemize
+
+@noindent
+附属于一个声明的属性（前导、声明说明符和声明符尾随位置）按被声明的实体
+收集，因此在 @code{__attribute__((used)) int a, b;} 中 @code{a} 和
+@code{b} 都是 @code{used}。
+
+@node Attribute Meanings
+@section 属性含义
+@cindex 属性含义
+
+下面的属性由 @code{Sema.Attr.applyAttrs} 解释。一个属性可以给出多次；
+效果会合并（对 @code{aligned} 取对齐的最大值）。
+
+@table @code
+@item noreturn
+函数不返回。接受于函数上的 GNU 拼写
+（@code{__attribute__((noreturn))}、@code{__attribute__((__noreturn__))}）
+以及 C23 拼写 @code{[[noreturn]]} 和 @code{_Noreturn}。记录在
+@code{TFunction.noreturn} 中并带入 IR。
+
+@item weak
+实体具有弱绑定：汇编器发出 @code{.weak} 而不是 @code{.globl}
+（@code{TFunction.isWeak} / @code{TGlobal.isWeak}）。程序中没有定义的
+@code{weak} 声明被记录为弱引用（@code{TUnit.weakRefs}）；即使定义不存在
+程序也能链接，且这种对象缺席时其地址为 @code{0}。
+
+@item alias("@var{target}")
+被声明的符号是 @var{target} 的别名：汇编输出用 @code{.set} 定义它
+（@code{TUnit.aliases}）。对函数和对象都有效。
+
+@item section("@var{name}")
+函数或对象被放到指定名字的节中，而不是默认节（汇编输出中的
+@code{.section @var{name}}）。
+
+@item format(@var{archetype}, @var{fmt-index}, @var{first-arg})
+函数接受 printf 风格的可变参数。@var{archetype} 是 @code{printf}、
+@code{scanf}、@code{strftime} 或 @code{strfmon} 之一；两个下标按 GCC
+约定从 1 开始。声明被登记在 @code{TUnit.formats} 中，当 @option{-Wformat}
+（包含在 @option{-Wall} 中）生效时，每次调用的格式串都会像标准库函数一样
+对照实参检查（@file{C23/Sema/LintFormat.lean}）。
+
+@item format(@var{archetype}, @var{fmt-index})
+@itemx format(@var{archetype})
+实参更少的可接受拼写；缺少 @var{first-arg} 表示函数不接受可变实参，
+缺少 @var{fmt-index} 表示对该函数禁用检查。
+
+@item constructor
+@itemx destructor
+函数在 @code{main} 之前（constructor）或在其返回之后（destructor）运行。
+其地址被放入 @code{.init_array} / @code{.fini_array} 节，C 运行时启动代码
+按顺序遍历该节（constructor 正序，destructor 逆序）；链接器把所有输入
+对象中的数组收集起来，并定义启动代码遍历所用的边界符号
+（@pxref{Linker Constructor Arrays}）。GNU 拼写的可选优先级实参
+（@code{constructor(@var{n})}）会被采纳：编译器把地址放入优先级节
+@code{.init_array.@var{n}} / @code{.fini_array.@var{n}}，编号补足为五位
+（@code{constructor(101)} 对应 @code{.init_array.00101}），链接器按编号
+把优先级节排在普通条目之前，因此优先级越小越先运行（constructor）或
+越后运行（destructor）。0 到 100 的优先级保留给实现使用，会引发警告，
+与 GCC 一致。不带优先级的普通 @code{constructor} 属性仍然发出普通的
+@code{.init_array}/@code{.fini_array} 条目。
+
+@item used
+把实体标记为已使用：即使未被引用也保留（@code{TFunction.isUsed} /
+@code{TGlobal.isUsed}）；特别是标记为 @code{used} 的 @code{static} 函数
+不会被内联器的死代码步骤删除。
+
+@item unused
+实体可以未使用而不告警（@code{maybeUnused}）；接受于函数、对象、参数和
+枚举符。C23 拼写是 @code{[[maybe_unused]]}。
+
+@item always_inline
+@itemx noinline
+记录在 @code{TFunction.alwaysInline} / @code{TFunction.noinline} 中的
+内联提示。
+
+@item aligned(@var{n})
+函数、对象或局部变量的最小对齐 @var{n} 字节（@code{alignment} /
+@code{align}；汇编输出得到相应的 @code{.align}）。不带实参的裸
+@code{aligned} 被接受但在本实现中没有效果。
+
+@item packed
+@itemx aligned(@var{n})（用于 struct/union 类型）
+用于 @code{struct} 或 @code{union} 说明符的类型属性（任何位置：@code{struct}
+关键字之后、右花括号之后，或声明说明符之中）以及各个成员之上。
+@code{packed} 给每个成员对齐 1，记录本身对齐 1，并去掉尾部填充；
+@code{aligned(@var{n})} 把记录的对齐提高到 @var{n}（裸 @code{aligned}
+表示 16，x86-64 上 GCC 的 @code{BIGGEST_ALIGNMENT}）并把 @code{sizeof}
+向上取整到它的倍数。两者可以组合：@code{__attribute__((packed, aligned(8)))}
+打包成员但保持记录 8 字节对齐。@code{_Alignof} / @code{alignof} /
+@code{__alignof__} 报告按布局排好的记录的对齐。在 @code{enum} 类型上两个
+属性仍被报告为不支持。
+
+@item cleanup(@var{f})
+仅 GNU 拼写（@code{__attribute__((cleanup(@var{f})))}）。@var{f} 命名一个
+函数；当它附属的块作用域自动对象离开作用域时，插入调用 @code{f(&obj)}，
+其中 @code{&obj} 的类型是对象的 @code{T *}（@code{cleanup} 由
+@file{C23/Sema/Attr.lean} 中代码生成之前的一个专用 pass 展开）。调用在
+每次作用域退出时运行：块结束时、每个离开作用域的 @code{break}、
+@code{continue} 和 @code{goto} 处、循环每次迭代结束时，以及在
+@code{return} 离开作用域之前——但 @code{return} 表达式先求值，因此清理
+函数不能改变返回值。同一作用域中的多个对象按声明的逆序清理；跳过声明的
+@code{goto} 只清理执行已经越过的那些对象。GNU 语句表达式中声明的对象在
+语句表达式结束时清理。该属性在文件作用域或 @code{static} 对象上被忽略并
+给出 @option{-Wattributes} 警告（没有可挂钩的作用域退出），当实参不是
+函数或 @code{&obj} 不能转换为清理函数的参数类型时是错误
+（@option{-Wincompatible-pointer-types}，硬错误，除非给出
+@option{-fpermissive}，GCC 14 如此）。
+@end table
+
+另一组 GNU 属性被识别并接受但在本实现中没有效果，以便带有它们的头文件和
+代码能安静地编译：@code{const}、@code{pure}、@code{malloc}、@code{nonnull}、
+@code{returns_nonnull}、@code{warn_unused_result}、@code{cold}、@code{hot}、
+@code{leaf}、@code{nothrow}、@code{deprecated}、@code{fallthrough}、
+@code{visibility}、@code{may_alias}、@code{transparent_union}、
+@code{sentinel}、调用约定属性（@code{cdecl}、@code{stdcall}、
+@code{fastcall}、@code{thiscall}、@code{ms_abi}、@code{sysv_abi}）等等
+（完整列表是 @file{C23/Sema/Attr.lean} 中的 @code{gnuKind} 表）。C23 标准
+属性 @code{deprecated}、@code{nodiscard}、@code{fallthrough}、
+@code{unsequenced} 和 @code{reproducible} 同样被识别但没有效果。
+
+@node Attribute Diagnostics
+@section 属性诊断
+@cindex 属性警告
+
+@itemize @bullet
+@item
+未知的 GNU 属性（或没有命名空间的未知名字）在 @option{-Wattributes} 下
+报告为警告，该选项默认启用：
+
+@example
+warning: 'frobnicate' attribute directive ignored
+@end example
+
+@item
+未知命名空间中的属性（@code{[[foo::bar]]}）被静默忽略，如 C23 第
+6.7.13.4 节所要求。
+
+@item
+struct 和 union 类型上的属性被接受；@code{packed} 和 @code{aligned} 改变
+记录布局（见 @ref{Attribute Meanings}）。在 enum 类型上它们没有布局可改，
+被报告为@emph{尚不支持}：
+
+@example
+warning: 'packed' attribute on enum types is not supported yet
+@end example
+
+@noindent
+各个结构体成员和枚举器上的属性正常工作。
+@end itemize

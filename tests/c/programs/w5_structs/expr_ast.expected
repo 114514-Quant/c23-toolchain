@@ -1,0 +1,5 @@
+before: (((x=5 + 3) * (y=9 - 2)) + (-((4 * 0) + z=7)))
+  depth=5 nodes=14 eval=49
+after:  (((x=5 + 3) * (y=9 - 2)) + (-(0 + z=7)))
+  depth=4 nodes=12 eval=49
+folded: tag=N_NUM val=30

@@ -1,0 +1,326 @@
+@c doc/libc-conv.texi -- DOC-LIBC-CONV
+@node Numeric Conversion Functions
+@section Numeric Conversion Functions
+@cindex numeric conversion functions
+@cindex string conversion, numeric
+@cindex multibyte conversion
+
+This section documents the numeric string conversion functions and the basic
+multibyte/wide-character conversion functions declared in @code{<stdlib.h>}
+(@file{include/stdlib.h}).  They are implemented in @file{libc/src/conv/}:
+@file{libc/src/conv/strtol.c} (integer conversions), @file{libc/src/conv/strtod.c}
+(floating-point conversions), @file{libc/src/conv/strfrom.c} (floating-point
+formatting) and @file{libc/src/conv/mbyte.c} (multibyte conversions).  The
+floating-point conversions share the exact big-integer arithmetic of
+@file{libc/src/conv/bignum.c} and @file{libc/src/conv/bignum.h}.
+
+Only the @code{"C"} locale exists, and its multibyte encoding is UTF-8
+(@file{libc/src/conv/mbyte.c}); @code{MB_CUR_MAX} is @code{((size_t)4)}
+(@file{include/stdlib.h}).  All functions are reentrant: none of them uses
+hidden static state.
+
+@menu
+* Integer String Conversion Functions::
+* Floating Point String Conversion Functions::
+* Floating Point to String Conversion Functions::
+* Multibyte Conversion Functions::
+@end menu
+
+@node Integer String Conversion Functions
+@subsection Integer String Conversion Functions
+@cindex strtol
+@cindex strtoll
+@cindex strtoul
+@cindex strtoull
+@cindex integer conversion from string
+@cindex binary prefix, strtol
+
+@deftypefun long strtol (const char *restrict @var{nptr}, char **restrict @var{endptr}, int @var{base})
+@deftypefunx long long strtoll (const char *restrict @var{nptr}, char **restrict @var{endptr}, int @var{base})
+@deftypefunx unsigned long strtoul (const char *restrict @var{nptr}, char **restrict @var{endptr}, int @var{base})
+@deftypefunx unsigned long long strtoull (const char *restrict @var{nptr}, char **restrict @var{endptr}, int @var{base})
+Convert the initial part of the string @var{nptr} to a @code{long},
+@code{long long}, @code{unsigned long} or @code{unsigned long long}
+(@file{libc/src/conv/strtol.c}).  All four functions share one worker and
+follow C23 7.24.1.7:
+
+@itemize @bullet
+@item
+The subject sequence optionally begins with whitespace (the six characters
+space, tab, newline, vertical tab, form feed and carriage return) and an
+optional @code{+} or @code{-} sign.
+
+@item
+With @var{base} 16 a @code{0x} or @code{0X} prefix is accepted; with
+@var{base} 2 a @code{0b} or @code{0B} prefix is accepted (C23 binary
+constants, 6.4.4.1); with @var{base} 0 both prefixes are detected, and a
+leading @code{0} otherwise selects octal and anything else decimal.  A prefix
+is consumed only when a valid digit follows it, so @code{"0b"} converts as
+@code{0} with @var{endptr} pointing at the @code{b}, and @code{"0b1010"} is
+@code{0x0b1010} in base 16 because @code{b} is a hex digit.
+
+@item
+Digits are @code{0}--@code{9}, @code{a}--@code{z} and @code{A}--@code{Z} with
+value smaller than @var{base}; letters above @code{9} therefore work in bases
+11 through 36.
+
+@item
+On range overflow the digits are still all consumed, the result is clamped to
+the type's extreme value (@code{LONG_MAX}, @code{LONG_MIN}, @code{ULONG_MAX}
+or @code{ULLONG_MAX}) and @code{errno} is set to @code{ERANGE}.
+
+@item
+For the signed functions a minus sign negates the magnitude; for
+@code{strtoul} and @code{strtoull} the negation is done in unsigned
+arithmetic, so @code{"-1"} yields @code{ULONG_MAX} (C23 7.24.1.7).
+
+@item
+If no conversion was performed, @code{0} is returned and @code{*endptr} is
+set to @var{nptr}; otherwise @code{*endptr} points just past the last digit
+consumed.  @var{endptr} may be a null pointer.
+@end itemize
+
+Implementation-specific behavior: a @var{base} argument that is neither 0 nor
+in 2@dots{}36 sets @code{errno} to @code{EINVAL} and returns 0 with
+@code{*endptr} set to @var{nptr} (@file{libc/src/conv/strtol.c}); C23 leaves
+this undefined.  @code{errno} is never reset to 0 on success, so callers that
+distinguish overflow must clear it before the call.
+@end deftypefun
+
+@deftypefun int atoi (const char *@var{nptr})
+@deftypefunx long atol (const char *@var{nptr})
+@deftypefunx long long atoll (const char *@var{nptr})
+Convert the initial part of @var{nptr} to @code{int}, @code{long} or
+@code{long long} (@file{libc/src/conv/strtol.c}).  They are exactly
+@code{(int)strtol(@var{nptr}, (char **)0, 10)}, @code{strtol(@var{nptr},
+(char **)0, 10)} and @code{strtoll(@var{nptr}, (char **)0, 10)}: base 10, no
+@var{endptr}, and no error indication.  For @code{atoi} a value outside
+@code{int} range is undefined in C23; this implementation converts the
+@code{long} result to @code{int}, which truncates.
+@end deftypefun
+
+@node Floating Point String Conversion Functions
+@subsection Floating Point String Conversion Functions
+@cindex strtod
+@cindex correctly rounded conversion
+@cindex hexadecimal floating, strtod
+
+@deftypefun double strtod (const char *restrict @var{nptr}, char **restrict @var{endptr})
+@deftypefunx float strtof (const char *restrict @var{nptr}, char **restrict @var{endptr})
+@deftypefunx long double strtold (const char *restrict @var{nptr}, char **restrict @var{endptr})
+@deftypefunx double atof (const char *@var{nptr})
+Convert the initial part of @var{nptr} to @code{double}, @code{float},
+@code{long double} or @code{double} (@file{libc/src/conv/strtod.c}).
+@code{atof} is exactly @code{strtod(@var{nptr}, (char **)0)}.
+
+The conversion is @emph{correctly rounded} for all three formats.  The parsed
+value is built as an exact fraction of two big integers
+(@file{libc/src/conv/bignum.c}, 1280 32-bit limbs): a decimal input
+@code{@var{D}e@var{E}} becomes the fraction @code{@var{D} * 10^@var{E}}
+(@code{@var{D} * 5^@var{E} << @var{E}} over 1 for @var{E} @geq{} 0,
+@code{@var{D}} over @code{10^-@var{E}} otherwise), and a
+hexadecimal input @code{0x@var{M}p@var{P}} becomes @code{@var{M} *
+2^@var{P}}.  The quotient is then rounded exactly once to the target format, in the
+current floating-point rounding mode (see below); the exact remainder
+decides the rounding, so the result is always the correctly rounded
+value of the input.  The target
+formats are @code{double} (53-bit significand, exponents @minus{}1022 to 1023),
+@code{float} (24-bit, @minus{}126 to 127) and the x87 80-bit extended format
+for @code{long double} (64-bit significand, 15-bit biased exponent with bias
+16383, stored in 16 bytes).
+
+The subject sequence optionally begins with whitespace and a sign, and then
+one of:
+
+@itemize @bullet
+@item
+@code{inf} or @code{infinity}, case-insensitive, producing an infinity of the
+given sign;
+
+@item
+@code{nan} or @code{nan(@var{n-char-sequence})}, case-insensitive, producing
+a quiet NaN; the @var{n-char-sequence} is consumed but does not change the
+returned payload, and the sign is honored (@code{"-nan"} has the sign bit
+set);
+
+@item
+a decimal form: a nonempty digit sequence with an optional @code{.} and an
+optional @code{e} or @code{E} exponent;
+
+@item
+a hexadecimal form: @code{0x} or @code{0X}, a nonempty hex digit sequence
+with an optional @code{.} and an optional @code{p} or @code{P} binary
+exponent.
+@end itemize
+
+An exponent letter with no digits after it is not consumed: @code{"1e"}
+converts as @code{1.0} with @var{endptr} at the @code{e}, and @code{"0x1p"}
+as @code{1.0} with @var{endptr} at the @code{p}.  If no conversion was
+performed, @code{0.0} is returned and @code{*endptr} is set to @var{nptr};
+otherwise @code{*endptr} points just past the last character consumed, or is
+left untouched when it is a null pointer.
+
+Range handling (@code{errno} is never cleared, so clear it before the call):
+
+@itemize @bullet
+@item
+Overflow (magnitude beyond the format's largest finite, or a hexadecimal
+magnitude beyond the internal clamp) sets @code{errno} to @code{ERANGE}; the
+result follows the current rounding direction (C23 7.24.1.5p10, Annex F.5):
+an infinity with the sign of the exact value when the mode rounds the
+magnitude away from zero --- round-to-nearest always, round-upward for a
+positive overflow, round-downward for a negative one --- and the largest
+finite value with that sign otherwise (round-downward or round-toward-zero
+for a positive overflow, round-upward or round-toward-zero for a negative
+one).
+
+@item
+A nonzero value that underflows inexactly --- to a subnormal or to zero ---
+sets @code{errno} to @code{ERANGE} and returns the subnormal or zero result.
+
+@item
+An exact subnormal or zero result, and the literal @code{inf}/@code{nan}
+forms, do not touch @code{errno}.
+@end itemize
+
+The rounding direction is the current floating-point rounding mode, as
+set by @code{fesetround} (@file{libc/src/conv/strtod.c} reads it with
+@code{fegetround}): round-to-nearest, ties-to-even by default, and in
+the directed modes the magnitude rounds in the direction the mode
+prescribes for its sign (round-upward moves a positive result up and a
+negative result down, round-toward-zero always moves toward zero).
+C23 7.24.1.5 requires the hexadecimal form of the result to be
+correctly rounded, and for the decimal form recommends it; both hold
+under the default mode.
+Very long
+inputs are capped --- 5000 significant decimal digits, 500 hexadecimal
+digits, and magnitude clamps of |log10| @leq{} 6200 (decimal) and |log2|
+@leq{} 16500 (hexadecimal) --- beyond which the value is provably an infinity
+or zero for all three supported formats; digits beyond the cap contribute
+only a sticky rounding bit.
+@end deftypefun
+
+@node Floating Point to String Conversion Functions
+@subsection Floating Point to String Conversion Functions
+@cindex strfromd
+@cindex strfromf
+@cindex strfroml
+@cindex floating point to string
+
+@deftypefun int strfromd (char *restrict @var{s}, size_t @var{n}, const char *restrict @var{format}, double @var{fp})
+@deftypefunx int strfromf (char *restrict @var{s}, size_t @var{n}, const char *restrict @var{format}, float @var{fp})
+@deftypefunx int strfroml (char *restrict @var{s}, size_t @var{n}, const char *restrict @var{format}, long double @var{fp})
+Convert @var{fp} to a decimal string in @var{s} (@file{libc/src/conv/strfrom.c}),
+following @code{snprintf} truncation rules: at most @var{n}-1 characters plus
+a terminating null are written, and the return value is the length the string
+@emph{would} have had.  When @var{n} is 0 nothing is written, not even the
+terminator, and @var{s} is left untouched.
+
+@var{format} must be a single conversion specifier: an optional @code{#}
+flag, an optional precision (@code{.@var{P}}), and one of @code{%f}, @code{%e},
+@code{%E}, @code{%g}, @code{%G}, @code{%a}, @code{%A}.  Other flag characters
+(@code{0}, @code{-}, @code{+}, space) are accepted and ignored, and a width is
+skipped; the default precision is 6 for @code{%f}, @code{%e} and @code{%g}.
+An unparsable format is treated as @code{%f} (implementation-specific
+behavior).
+
+The value is converted exactly: a binary float @code{@var{m} *
+2^@var{e}} is either an integer times a power of two, or @code{@var{m}
+* 5^@var{k} * 10^-@var{k}} with @code{@var{k} = -@var{e}}, so
+its full decimal expansion is computed with the big-integer arithmetic of
+@file{libc/src/conv/bignum.c} and all rounding (round-half-even, as
+@code{printf} under the default rounding mode) happens on that exact digit
+string; @code{%f}, @code{%e} and @code{%g} output is therefore correctly
+rounded, and ties round to even (@code{"%.0f"} of 2.5 gives @code{"2"}).
+@code{%a} and @code{%A} are bit-level: the value is normalized to
+@code{0x1.@var{hhh}p@var{e}} with the integer part always 1, and with no
+precision the minimal number of fraction digits is emitted; with an
+explicit precision the fraction is rounded to that many nibbles,
+half-to-even, exactly as @code{printf %a} rounds (C23 7.24.1.3 defines
+the @code{strfrom} functions to be equivalent to
+@code{snprintf(@var{s}, @var{n}, @var{format}, @var{fp})}).
+
+An infinity or NaN formats as @code{inf} or @code{nan} (upper case
+@code{INF}/@code{NAN} for @code{%E}, @code{%G} and @code{%A}), with a minus
+sign for negative values including @code{-0.0}.
+@end deftypefun
+
+@deftypefun int strfromd32 (char *restrict @var{s}, size_t @var{n}, const char *restrict @var{format}, _Decimal32 @var{fp})
+@deftypefunx int strfromd64 (char *restrict @var{s}, size_t @var{n}, const char *restrict @var{format}, _Decimal64 @var{fp})
+@deftypefunx int strfromd128 (char *restrict @var{s}, size_t @var{n}, const char *restrict @var{format}, _Decimal128 @var{fp})
+Convert a decimal floating value to a string with the same truncation
+and return conventions as @code{strfromd}
+(@file{libc/src/dfp/stdio/strfrom_dfp.c}).  The C23 grammar for
+@var{format} is @code{%} followed by an optional precision and one of
+@code{%a}, @code{%A}, @code{%e}, @code{%E}, @code{%f}, @code{%F},
+@code{%g}, @code{%G}; flags and a width are parsed for compatibility
+but not applied, and an unparsable format is treated as @code{%g}.
+With no precision the @code{%f} conversion preserves the quantum of
+the value.
+@end deftypefun
+
+@node Multibyte Conversion Functions
+@subsection Multibyte Conversion Functions
+@cindex UTF-8, multibyte functions
+@cindex MB_CUR_MAX
+@cindex wchar_t
+
+@deftypefun int mblen (const char *@var{s}, size_t @var{n})
+@deftypefunx int mbtowc (wchar_t *restrict @var{pwc}, const char *restrict @var{s}, size_t @var{n})
+@deftypefunx int wctomb (char *@var{s}, wchar_t @var{wchar})
+Convert between multibyte (UTF-8) characters and wide characters
+(@file{libc/src/conv/mbyte.c}).  @code{wchar_t} is @code{int} and holds a
+UTF-32 code point; the only locale is @code{"C"} and the multibyte encoding
+is UTF-8, so @code{MB_CUR_MAX} is 4 (@file{include/stdlib.h}).  The encoding
+is stateless: called with a null @var{s} (or a null @var{pwcs} source for
+@code{wctomb}-style inquiries), all three functions return 0, meaning
+``not state-dependent''.
+
+@code{mblen} and @code{mbtowc} decode at most @var{n} bytes starting at
+@var{s}.  They return the number of bytes in the character (1 to 4), 0 when
+the character is the null character, and @minus{}1 when the sequence is
+invalid or incomplete (including @var{n} smaller than the character's length
+and @var{n} equal to 0).  Returning @minus{}1 when @var{n} is 0 conforms to
+C23: 7.24.7.2 limits the functions to examining at most @var{n} bytes, and
+zero bytes cannot form a complete valid multibyte character.
+@code{mbtowc} stores the decoded code point in
+@code{*@var{pwc}} when @var{pwc} is not a null pointer, and stores 0 for the
+null character.
+
+@code{wctomb} encodes @var{wchar} as UTF-8 into @var{s}, which must have room
+for @code{MB_CUR_MAX} bytes, and returns the number of bytes written (1 to
+4).  It returns @minus{}1 when @var{wchar} has no UTF-8 encoding, i.e. when
+it is a surrogate (@code{U+D800} through @code{U+DFFF}) or above
+@code{U+10FFFF}.  Encoding @code{L'\0'} stores a single null byte and returns
+1.
+
+UTF-8 validation is strict: overlong encodings, surrogate code points,
+code points above @code{U+10FFFF}, and byte sequences longer than four bytes
+are rejected, as are lead bytes @code{0xC0} and @code{0xC1} and bytes
+@code{0xF5} and above.
+@end deftypefun
+
+@deftypefun size_t mbstowcs (wchar_t *restrict @var{pwcs}, const char *restrict @var{s}, size_t @var{n})
+@deftypefunx size_t wcstombs (char *restrict @var{s}, const wchar_t *restrict @var{pwcs}, size_t @var{n})
+Convert a null-terminated multibyte string to a wide string and back
+(@file{libc/src/conv/mbyte.c}).
+
+@code{mbstowcs} converts at most @var{n} wide characters (the limit counts
+characters, not bytes; each character is decoded with up to 4 bytes
+available) and returns the number written, not counting the terminating null
+wide character, which is stored when room remains.  On an invalid or
+incomplete sequence it returns @minus{}1 cast to @code{size_t}; wide
+characters decoded before the invalid sequence may already have been stored.
+Calling it with a null source string @var{s} also returns @minus{}1 cast to
+@code{size_t}; C23 does not define that call.
+
+@code{wcstombs} encodes wide characters until the terminating null wide
+character and returns the number of bytes written, not counting the
+terminating null byte, which is stored when room remains.  When the next
+character would not fit in the remaining @var{n} bytes, conversion stops and
+the bytes written so far are returned without a partial character.  A wide
+character with no UTF-8 encoding (a surrogate or a value above
+@code{U+10FFFF}) makes it return @minus{}1 cast to @code{size_t}.
+
+None of the multibyte functions sets @code{errno}.
+@end deftypefun

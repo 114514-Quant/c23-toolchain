@@ -1,0 +1,97 @@
+@c doc/invoke-machine.texi
+@node Machine-Dependent Options
+@section Machine-Dependent Options
+@cindex machine-dependent options
+@cindex target, x86-64 only
+@cindex x86-64 target
+
+The only target of the toolchain is @samp{x86_64-pc-linux-gnu}: an AMD64
+processor running Linux, using the System V AMD64 ABI and the LP64 data
+model (@file{docs/DESIGN.md}).  The target cannot be changed at any level
+--- not the instruction set, not the ABI, not the object format, and not
+the linker layout.
+
+Most @option{-m} options are accepted for GCC compatibility but change
+nothing, because there is only one target to configure.  The exceptions are
+the options that would request a different target: those are errors, so
+that a build never silently produces code for a machine it was not built
+for (@file{C23/Driver/Options.lean}, @code{parseArgs}).
+
+@table @code
+@item -m64
+@opindex m64
+Accepted and ignored: @command{c23cc} always generates 64-bit x86-64 code.
+
+@item -march=x86-64
+@itemx -march=x86-64-v2
+@itemx -march=x86-64-v3
+@itemx -march=x86-64-v4
+@opindex march
+Accepted and ignored: these name the only target, or instruction-set
+supersets of it that the code generator never uses.  Any other
+@option{-march=} value, such as @option{-march=native}, is rejected with
+the diagnostic @samp{c23cc: error: unsupported target '@var{isa}' for
+'-march=' (only x86-64 is supported)}.
+
+@item -m32
+@itemx -m16
+@itemx -mx32
+@opindex m32
+@opindex m16
+@opindex mx32
+Rejected with the diagnostic @samp{c23cc: error: unsupported option
+'@var{option}' (only the 64-bit x86-64 target is supported)}.  There is no
+32-bit or x32 mode: the compiler always generates 64-bit x86-64 code, and
+objects and executables are always ELF64 with machine type
+@code{EM_X86_64} (@file{C23/Elf/Rel.lean}, @file{C23/Elf/Exec.lean}).
+
+@item -m@var{anything-else}
+Any other @option{-m} option --- for example @option{-mtune=@var{cpu}},
+@option{-msse2}, @option{-mno-sse2}, @option{-mavx},
+@option{-msoft-float}, @option{-mfpmath=@var{unit}},
+@option{-mred-zone}, @option{-mno-red-zone} or
+@option{-mcmodel=@var{model}} --- produces the warning
+@samp{c23cc: warning: unrecognized command-line option '@var{option}'}
+and is then ignored.  The compilation itself is unaffected, and the
+warning never changes the exit status.
+@end table
+
+The machine-dependent behavior that results is fixed as well:
+
+@itemize @bullet
+@item
+Instruction selection is fixed: scalar integer code on the
+general-purpose registers, scalar SSE2 for @code{float} and @code{double}
+(@code{movss}/@code{movsd}, @code{addss}/@code{addsd},
+@code{ucomiss}/@code{ucomisd} and friends), and x87 for @code{long
+double} (@code{fld}/@code{fstp} and friends); no packed (vector)
+instructions and no ISA extensions are ever used, and there is no
+soft-float fallback (@file{C23/CG/ISel.lean},
+@file{C23/CG/ISelFloat.lean}).  @code{float} and @code{double} values
+always live in the vector registers (@code{%xmm}); @code{long double}
+values always live in 16-byte frame slots shuttled through the x87
+register stack, which is kept empty between instructions.
+
+@item
+The generated code never relies on the 128-byte red zone below
+@code{%rsp}: the prologue reserves the whole frame with an explicit
+@code{subq}, and every stack slot is addressed relative to @code{%rbp}
+(@file{C23/CG/Frame.lean}), so signal and interrupt handlers can use the
+red zone freely.
+
+@item
+Code and data are always placed for the small code model of a static,
+non-PIE executable: the linker lays out the text segment at a fixed load
+address (@file{C23/Link/Layout.lean}) and the executable is written as
+@code{ET_EXEC} with no interpreter and no dynamic section
+(@file{C23/Elf/Exec.lean}).
+
+@item
+Calls follow the System V AMD64 psABI, with integer and pointer arguments
+in the six general-purpose registers and floating-point arguments in the
+vector registers, classified eightbyte by eightbyte
+(@file{C23/CG/ABI.lean}).
+@end itemize
+
+@xref{Calling Conventions}, for the details, and @ref{Data Model and Type
+Layout}, for the sizes and alignments of the scalar types.

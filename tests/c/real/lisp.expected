@@ -1,0 +1,22 @@
+arith        ok  6
+nested       ok  28
+div-mod      ok  (3 . 2)
+neg          ok  -7
+cmp          ok  (t nil . t)
+quote        ok  (a b c)
+list-ops     ok  (1 2 3)
+preds        ok  (t t . t)
+if           ok  42
+fact         ok  3628800
+fib          ok  610
+map          ok  (1 4 9 16 25)
+reverse      ok  (5 4 3 2 1)
+length       ok  6
+merge        ok  (1 2 3 5 7 9)
+let          ok  13
+shadow       ok  (6 . 10)
+closure      ok  (7 . 14)
+primes       ok  129
+sum-to       ok  500500
+iota-sum     ok  5050
+lisp: 0 failures

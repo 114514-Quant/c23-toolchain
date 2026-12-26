@@ -1,0 +1,36 @@
+@c doc/invoke-assembler.texi -- DOC-INV-LINK
+@node Assembler Options
+@section Assembler Options
+@cindex assembler options
+@cindex assembly input files
+@cindex built-in assembler
+
+@command{c23cc} contains its own assembler and never starts an external
+assembler program: an input file named @var{file}.s is parsed and assembled
+inside the same process that compiles and links (@pxref{The Assembler}).
+Because the assembler is built in and has no user-visible configuration,
+@emph{there are no assembler options}: the complete set of options the driver
+recognizes is fixed in @file{C23/Driver/Options.lean}, and none of them
+controls assembly.
+
+The option family GCC reserves for passing options to the assembler,
+@option{-Wa,@var{option}}, is accepted but not implemented: the driver
+reports @samp{c23cc: warning: pass-through option '-Wa,@var{option}' is not
+supported and was ignored} and continues (@pxref{Unrecognized Diagnostic
+Options}).  The ignored text is not validated, so a typo in an assembler
+option goes unnoticed beyond the warning itself.
+
+An assembly input is processed the same way in every mode that reaches the
+assembler: in the default link mode the assembled object goes straight to the
+internal linker, and with @option{-c} a relocatable @code{.o} file is written.
+With @option{-S}, an assembly input is not assembled at all; the file is
+copied through to the output unchanged.
+
+@cindex @code{.S} files
+@cindex preprocessed assembly
+Preprocessed assembly is not supported: @code{.S} (uppercase) files are not
+recognized.  The driver dispatches on the exact suffixes @code{.c}, @code{.s},
+@code{.o} and @code{.a} (@file{C23/Driver/Main.lean}) and rejects every other
+input with @samp{c23cc: error: unsupported input file '@var{file}'}, so there
+is no pipeline that runs the C preprocessor over an assembly source; assembly
+must be written as plain @code{.s} input.

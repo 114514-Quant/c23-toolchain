@@ -1,0 +1,15 @@
+PASS inf*0.0 is NaN at this opt level
+PASS (-0)*0 keeps -0
+PASS 0/0 is NaN
+PASS inf*0.0 raises FE_INVALID at runtime
+PASS (-0)+0 = +0 (round nearest)
+PASS (2^-53+1)-1 == 0 (ties-even, not folded)
+PASS if (NaN < 1) else-branch taken
+PASS loop-body 1/0 flags survive
+PASS static 1/3 == runtime 1/3 (same rounding)
+static 1/3 = 0x1.5555555555555p-2 runtime 1/3 = 0x1.5555555555555p-2
+PASS static 1e-320 subnormal
+NOTE automatic 0.0/0.0: raised FE_INVALID = 1
+PASS automatic 0/0 is NaN
+PASS static float 1/3 == runtime float 1/3
+F.9 opt probe done: 0 failures

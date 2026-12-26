@@ -1,0 +1,264 @@
+[
+ {
+  "id": "impl-arch-sizeof-alignof",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <math.h>\nint main(void){\n  printf(\"%zu %zu %zu %zu\\n\", sizeof(char), sizeof(short), sizeof(int), sizeof(long));\n  printf(\"%zu %zu %zu %zu\\n\", sizeof(float), sizeof(double), sizeof(long double), sizeof(void*));\n  printf(\"%zu %zu %zu %zu\\n\", sizeof(_BitInt(8)), sizeof(_BitInt(16)), sizeof(_BitInt(32)), sizeof(_BitInt(64)));\n  printf(\"%zu %zu %zu\\n\", sizeof(_BitInt(65)), sizeof(_BitInt(100)), sizeof(_BitInt(128)));\n  printf(\"%zu %zu\\n\", _Alignof(_BitInt(100)), _Alignof(long double));\n  printf(\"%zu %zu\\n\", sizeof(float_t), sizeof(double_t));\n  return 0;\n}\n"
+  },
+  "expect": "1\\ 2\\ 4\\ 8\\\n4\\ 8\\ 16\\ 8\\\n1\\ 2\\ 4\\ 8\\\n16\\ 16\\ 16\\\n8\\ 16\\\n4\\ 8",
+  "docs": [
+   {
+    "files": [
+     "doc/impl-architecture.texi",
+     "doc/zh_CN/impl-architecture.texi"
+    ],
+    "require": [
+     "long double 16 16",
+     "_BitInt\\(N\\)[,\uff0c] ?33 <= N <= 64 8 8"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "impl-arch-bitint-maxwidth",
+  "probe": {
+   "src": "typedef _BitInt(65536) T;\nint main(void){return 0;}\n",
+   "run": false,
+   "expect_fail": true
+  },
+  "expect": ".*BITINT_MAXWIDTH.*",
+  "docs": [
+   {
+    "files": [
+     "doc/impl-architecture.texi"
+    ],
+    "require": [
+     "BITINT_MAXWIDTH 65535"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "impl-pp-include-nesting",
+  "probe": {
+   "src": "#include \"probe.c\"\nint probe_ok;\n",
+   "run": false,
+   "expect_fail": true
+  },
+  "expect": ".*nested too deeply.*",
+  "docs": [
+   {
+    "files": [
+     "doc/impl-preprocessing.texi",
+     "doc/zh_CN/impl-preprocessing.texi"
+    ],
+    "require": [
+     "nested too deeply"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "impl-pp-date-time-fixed",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){ printf(\"[%s][%s]\\n\", __DATE__, __TIME__); return 0; }\n"
+  },
+  "expect": "\\[Jan\\ \\ 1\\ 2025\\]\\[00:00:00\\]",
+  "docs": [
+   {
+    "files": [
+     "doc/impl-preprocessing.texi",
+     "doc/zh_CN/impl-preprocessing.texi"
+    ],
+    "require": [
+     "\"Jan@ @ 1 2025\"",
+     "\"00:00:00\""
+    ]
+   }
+  ]
+ },
+ {
+  "id": "impl-locale-setlocale",
+  "probe": {
+   "src": "#include <locale.h>\n#include <stdio.h>\nint main(void){\n  printf(\"[%s]\", setlocale(LC_ALL, \"C\"));\n  printf(\" [%s]\", setlocale(LC_ALL, \"\"));\n  printf(\" [%s]\", setlocale(LC_ALL, \"C.UTF-8\"));\n  printf(\" [%s]\", setlocale(LC_ALL, \"C.utf8\"));\n  printf(\" [%s]\", setlocale(LC_ALL, \"no-such-locale\"));\n  return 0;\n}\n"
+  },
+  "expect": "\\[C\\]\\ \\[C\\]\\ \\[C\\]\\ \\[C\\]\\ \\[\\(null\\)\\]",
+  "docs": [
+   {
+    "files": [
+     "doc/impl-locale.texi",
+     "doc/zh_CN/impl-locale.texi"
+    ],
+    "require": [
+     "C\\.UTF-8",
+     "C\\.utf8"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "impl-locale-strerror",
+  "probe": {
+   "src": "#include <string.h>\n#include <stdio.h>\n#include <errno.h>\nint main(void){ printf(\"[%s]\\n\", strerror(EILSEQ)); printf(\"[%s]\\n\", strerror(EDOM)); return 0; }\n"
+  },
+  "expect": "\\[Invalid\\ or\\ incomplete\\ multibyte\\ or\\ wide\\ character\\]\\\n\\[Numerical\\ argument\\ out\\ of\\ domain\\]",
+  "docs": [
+   {
+    "files": [
+     "doc/impl-locale.texi"
+    ],
+    "require": [
+     "Invalid\\ or\\ incomplete\\ multibyte\\ or\\ wide\\ character"
+    ],
+    "forbid": [
+     "Illegal byte sequence"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "impl-util-zero-size",
+  "probe": {
+   "src": "#include <stdlib.h>\n#include <stdio.h>\nint main(void){\n  void *a = malloc(0), *b = malloc(0);\n  printf(\"m0 %d %d\\n\", a != NULL, a != b);\n  void *c = realloc(a, 0);\n  printf(\"r0 %d\\n\", c == NULL);\n  void *d = aligned_alloc(64, 0);\n  printf(\"a0 %d\\n\", d != NULL);\n  return 0;\n}\n"
+  },
+  "expect": "m0\\ 1\\ 1\\\nr0\\ 1\\\na0\\ 1",
+  "docs": [
+   {
+    "files": [
+     "doc/impl-library-util.texi"
+    ],
+    "require": [
+     "size of 0 as one byte",
+     "reallocat\\w* to size 0"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "impl-util-dfp-nan",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <stdlib.h>\n#include <math.h>\nint main(void){\n  _Decimal64 d = strtod64(\"nan(0x2a)\", NULL);\n  printf(\"payload %Dg\\n\", getpayloadd64(&d));\n  printf(\"eh %d\\n\", (int)math_errhandling);\n  return 0;\n}\n"
+  },
+  "expect": "payload\\ 0\\\neh\\ 3",
+  "docs": [
+   {
+    "files": [
+     "doc/impl-library-util.texi"
+    ],
+    "require": [
+     "getpayloadd64\\(strtod64\\(\"nan\\(0x2a\\)\", NULL\\)\\) is 0"
+    ]
+   },
+   {
+    "files": [
+     "doc/impl-library.texi",
+     "doc/impl-floating.texi"
+    ],
+    "require": [
+     "MATH_ERRNO \\| MATH_ERREXCEPT"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "impl-float-fenv",
+  "probe": {
+   "src": "#include <fenv.h>\n#include <stdio.h>\nint main(void){\n  printf(\"%x %x %x %x %x %x\\n\", FE_INVALID, FE_DIVBYZERO, FE_OVERFLOW, FE_UNDERFLOW, FE_INEXACT, FE_ALL_EXCEPT);\n  feclearexcept(FE_ALL_EXCEPT);\n  feraiseexcept(FE_OVERFLOW);\n  printf(\"ovf->inexact %d\\n\", fetestexcept(FE_INEXACT) != 0);\n  feclearexcept(FE_ALL_EXCEPT);\n  feraiseexcept(FE_DIVBYZERO);\n  printf(\"dvz->inexact %d\\n\", fetestexcept(FE_ALL_EXCEPT) != 0);\n  return 0;\n}\n"
+  },
+  "expect": "1\\ 4\\ 8\\ 10\\ 20\\ 3d\\\novf\\->inexact\\ 1\\\ndvz\\->inexact\\ 1",
+  "docs": [
+   {
+    "files": [
+     "doc/impl-floating.texi"
+    ],
+    "require": [
+     "FE_ALL_EXCEPT is 0x3D",
+     "also raise FE_INEXACT"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "impl-lib-remquo",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <math.h>\nint main(void){\n  int q; double r = remquo(1000.0, 7.0, &q);\n  printf(\"remquo %d %d\\n\", q, (int)(r*7.0));\n  return 0;\n}\n"
+  },
+  "expect": "remquo\\ 15\\ \\-7",
+  "docs": [
+   {
+    "files": [
+     "doc/impl-library.texi"
+    ],
+    "require": [
+     "modulus is 128"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "impl-lib-assert",
+  "probe": {
+   "src": "#include <assert.h>\n#include <stdio.h>\nint main(void){ assert(1 == 2); return 0; }\n",
+   "stderr": true
+  },
+  "expect": ".*assertion `1 == 2' failed",
+  "docs": [
+   {
+    "files": [
+     "doc/impl-library.texi"
+    ],
+    "require": [
+     "assertion `expression' failed"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "impl-stdio-null-p",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){\n  void *p = NULL;\n  int x = 42; int *q = &x;\n  printf(\"%p %p\\n\", p, (void*)q);\n  return 0;\n}\n"
+  },
+  "expect": "\\(nil\\) 0x[0-9a-f]+",
+  "docs": [
+   {
+    "files": [
+     "doc/impl-library-stdio.texi",
+     "doc/zh_CN/impl-library-stdio.texi"
+    ],
+    "require": [
+     "\\(nil\\)"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "impl-arrays-ptrdiff",
+  "docs": [
+   {
+    "files": [
+     "doc/impl-arrays.texi",
+     "doc/zh_CN/impl-arrays.texi"
+    ],
+    "require": [
+     "PTRDIFF_MAX.{0,20}INT64_MAX"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "impl-lib-endian",
+  "probe": {
+   "src": "#include <stdbit.h>\n#include <stdio.h>\nint main(void){ printf(\"%d %d %d\\n\", __STDC_ENDIAN_NATIVE__, __STDC_ENDIAN_LITTLE__, __STDC_ENDIAN_BIG__); return 0; }\n"
+  },
+  "expect": "1 1 2",
+  "docs": [
+   {
+    "files": [
+     "doc/impl-library.texi"
+    ],
+    "require": [
+     "__STDC_ENDIAN_NATIVE__ expands to 1"
+    ]
+   }
+  ]
+ }
+]

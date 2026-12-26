@@ -1,0 +1,454 @@
+@c doc/zh_CN/libc-scanf.texi -- ZH-LIBC1（译自 doc/libc-scanf.texi）
+@node Formatted Input
+@section Formatted Input (@code{scanf})
+
+@cindex formatted input
+@cindex @code{scanf} family
+@cindex input, formatted
+@code{scanf} 系列从流或字符串读取文本，在格式串的控制下进行转换，并把结
+果通过格式之后的指针参数存入。本节的六个窄函数声明于 @code{<stdio.h>}
+（@file{include/stdio.h}），实现于 @file{libc/src/scanf/scanf.c}，后者还
+包含共享的扫描核心以及宽字符串对 @code{swscanf} 与 @code{vswscanf}；其余
+宽入口位于 @file{libc/src/wchar/wscanf.c}（@pxref{Scanf Wide Forms}）。
+
+每个函数都通过 @file{libc/src/internal/stdio_impl.h} 的内部契约逐字节读
+取输入：@code{get} 回调给出下一个输入字节或 @code{EOF}，@code{unget} 回
+调把一个字节推回。扫描器在该契约之上维护自己的小型暂存栈，因此转换永远
+不必读取超出其接受的最长前缀太多。本库只有 @samp{C} 区域设置；所有输入
+都按字节处理，宽转换解码 UTF-8（@pxref{Scanf Wide Forms}）。
+
+六个函数全部实现，没有一个是桩。它们的行为由 @file{tests/c/libc/scanf}
+与 @file{tests/c/libc/w5_scanf} 中的测试程序检验，其期望输出已对照宿主 C
+库验证。
+
+@menu
+* Formatted Input Functions::            六个入口。
+* Scanf Format String::                  空白、字面字符、转换。
+* Scanf Conversion Specifiers::                         转换说明符与长度修饰符的完整列表。
+* Scanf Integer Conversions::            @code{%d} @code{%i} @code{%u} @code{%o} @code{%x} @code{%b}。
+* Scanf Floating Conversions::           @code{%f} @code{%e} @code{%g} @code{%a} 及其同类。
+* Scanf String and Character Conversions::             @code{%s} 与 @code{%c}。
+* Scanf Scanning Sets::                  @code{%[} 转换。
+* Scanf Pointer and Count Conversions::  @code{%p} 与 @code{%n}。
+* Scanf Field Width and Suppression::    字段宽度与 @code{*}。
+* Scanf Whitespace Handling::            什么跳过空白、什么不跳。
+* Scanf Return Values::                  计数、匹配失败与输入失败。
+* Scanf Input Pushback::                 可以留下多少未读输入。
+* Scanf Wide Forms::                     @code{swscanf} 与宽形式。
+@end menu
+
+@node Formatted Input Functions
+@subsection Formatted Input Functions
+
+@cindex @code{fscanf}
+@cindex @code{scanf}
+@cindex @code{sscanf}
+@cindex @code{vfscanf}
+@cindex @code{vscanf}
+@cindex @code{vsscanf}
+三个普通函数从流或字符串读取；三个 @code{v}-函数取 @code{va_list}，是其
+他函数包装的底层原语。六个函数都定义于 @file{libc/src/scanf/scanf.c}：
+
+@smallexample
+int fscanf(FILE *restrict stream, const char *restrict format, ...);
+int scanf(const char *restrict format, ...);
+int sscanf(const char *restrict s, const char *restrict format, ...);
+int vfscanf(FILE *restrict stream, const char *restrict format, va_list arg);
+int vscanf(const char *restrict format, va_list arg);
+int vsscanf(const char *restrict s, const char *restrict format, va_list arg);
+@end smallexample
+
+@table @code
+@item fscanf (@var{stream}, @var{format}, @dots{})
+经由流自身的缓冲区从输入流 @var{stream} 读取（@pxref{Streams and Files}）。
+
+@item scanf (@var{format}, @dots{})
+从标准输入读取；它以 @code{stdin} 调用 @code{vfscanf}
+（@file{libc/src/scanf/scanf.c}）。
+
+@item sscanf (@var{s}, @var{format}, @dots{})
+从以空字符结尾的字符串 @var{s} 读取。字符串的终止空字节充当文件结尾：扫
+描器的字符串源到达它时报告 @code{EOF}，因此输入永远不会被读到字符串之外。
+
+@item vfscanf (@var{stream}, @var{format}, @var{ap})
+@itemx vsscanf (@var{s}, @var{format}, @var{ap})
+@code{fscanf} 与 @code{sscanf} 的 @code{va_list} 形式。
+
+@item vscanf (@var{format}, @var{ap})
+以 @code{va_list} 参数指针从标准输入读取。
+@end table
+
+每个转换按其在 @var{format} 中出现的顺序从列表消费一个指针参数；该参数
+必须是指向该转换及其长度修饰符所指类型的指针
+（@pxref{Scanf Conversion Specifiers}）。所有转换都返回成功赋值的次数，
+或在第一次赋值之前发生输入失败时返回 @code{EOF}
+（@pxref{Scanf Return Values}）。
+
+@cindex @code{EOF}
+@cindex @code{stdin}
+@cindex @code{FILE}
+@cindex @code{va_list}
+声明使用 @code{<stdio.h>} 与 @code{<stdarg.h>} 中的以下类型和宏：
+
+@table @code
+@item FILE
+不透明的流类型（@file{include/stdio.h}）。
+
+@item @code{stdin}
+标准输入流，声明为 @code{extern FILE *stdin}。
+
+@item @code{EOF}
+文件结尾值 @code{(-1)}（@file{include/stdio.h}）；它也是报告输入失败的返
+回值。
+
+@item @code{va_list}
+@code{<stdarg.h>} 的参数列表类型，@code{v}-函数使用它。
+@end table
+
+@node Scanf Format String
+@subsection Scanf Format String
+
+@cindex @code{scanf} format string
+@cindex format string, @code{scanf}
+格式串是三类@dfn{指令}的序列：
+
+@itemize @bullet
+@item
+格式中的空白匹配输入中任意数量的空白，包括零个
+（@pxref{Scanf Whitespace Handling}）。
+
+@item
+其他普通字符（包括写成 @code{%%} 的 @code{%}）必须与下一个输入字节完全
+匹配。不匹配是匹配失败，并使出错的输入字节保持未读；此时到达文件结尾是
+输入失败（@pxref{Scanf Return Values}）。
+
+@item
+转换以 @code{%} 开始，后跟可选的赋值抑制标志 @code{*}、可选的十进制字段
+宽度、可选的长度修饰符和转换说明符
+（@pxref{Scanf Conversion Specifiers}）。
+@end itemize
+
+格式从左到右处理，在其终止空字节处停止。扫描也会在扫描器不认识的转换处
+无诊断地停止：返回值是到目前为止的赋值次数，格式的其余部分被忽略。例如
+C23 的 @code{w@var{N}} 与 @code{wf@var{N}} 长度修饰符不受支持，就会发生
+这种情况（@pxref{Scanf Conversion Specifiers}）。
+
+@node Scanf Conversion Specifiers
+@subsection Scanf Conversion Specifiers
+
+@cindex @code{scanf} conversion specifiers
+@cindex conversion specifiers, @code{scanf}
+转换说明符决定输入项的形式与接收参数的类型。@file{libc/src/scanf/scanf.c}
+实现的完整集合是：
+
+@multitable @columnfractions 0.14 0.36 0.50
+@headitem 说明符 @tab 输入项 @tab 接收参数
+@item @code{%d} @tab 十进制整数，可带符号 @tab @code{int *}（按长度修饰符）
+@item @code{%i} @tab 带 @code{0x}、@code{0b} 与 @code{0} 基前缀的整数 @tab @code{int *}
+@item @code{%u} @tab 十进制整数，可带符号 @tab @code{unsigned int *}
+@item @code{%o} @tab 八进制整数 @tab @code{unsigned int *}
+@item @code{%x}, @code{%X} @tab 十六进制整数，允许 @code{0x} 前缀 @tab @code{unsigned int *}
+@item @code{%b}, @code{%B} @tab 二进制整数（C23），允许 @code{0b} 前缀 @tab @code{unsigned int *}
+@item @code{%f} @code{%e} @code{%g} @code{%a} 及大写形式 @tab 浮点数 @tab @code{float *}
+@item @code{%s} @tab 非空白字符 @tab @code{char []}
+@item @code{%[}@var{set}@code{]} @tab 扫描集合中的字符 @tab @code{char []}
+@item @code{%c} @tab 字符，包括空白 @tab @code{char []}
+@item @code{%p} @tab 指针值 @tab @code{void **}
+@item @code{%n} @tab 无；存入到目前为止读取的字节数 @tab @code{int *}
+@end multitable
+
+浮点转换的大写与小写形式完全等价，@code{%x} 与 @code{%X} 亦然；实现把它们
+当作同一个转换（@file{libc/src/scanf/scanf.c}）。@code{%b} 与 @code{%B}
+是 C23 的二进制转换，行为相同。
+
+长度修饰符选择接收类型：
+
+@multitable @columnfractions 0.12 0.44 0.44
+@headitem 修饰符 @tab 整数转换 @tab 浮点转换
+@item @code{hh} @tab @code{signed char *} / @code{unsigned char *} @tab（按 @code{float *} 处理）
+@item @code{h} @tab @code{short *} / @code{unsigned short *} @tab（按 @code{float *} 处理）
+@item 无 @tab @code{int *} / @code{unsigned int *} @tab @code{float *}
+@item @code{l} @tab @code{long *} / @code{unsigned long *} @tab @code{double *}
+@item @code{ll} @tab @code{long long *} / @code{unsigned long long *} @tab（按 @code{long long} 处理）
+@item @code{j} @tab @code{intmax_t *} / @code{uintmax_t *} @tab（按 @code{long long} 处理）
+@item @code{z} @tab 无符号转换为 @code{size_t *} @tab（按 @code{long long} 处理）
+@item @code{t} @tab 有符号转换为 @code{ptrdiff_t *} @tab（按 @code{long long} 处理）
+@item @code{L} @tab 按 @code{long long} 处理 @tab @code{long double *}
+@item @code{H} @tab（按 @code{float *} 处理） @tab @code{_Decimal32 *}
+@item @code{D} @tab（按 @code{float *} 处理） @tab @code{_Decimal64 *}
+@item @code{DD} @tab（按 @code{float *} 处理） @tab @code{_Decimal128 *}
+@end multitable
+
+对 @code{%s}、@code{%c} 与 @code{%[}，@code{l} 修饰符选择宽形式
+@code{%ls}、@code{%lc} 与 @code{%l[}，它们取 @code{wchar_t *} 参数
+（@pxref{Scanf Wide Forms}）。对转换无意义的长度修饰符会被接受并忽略；
+对浮点转换，除 @code{l} 与 @code{L} 之外的任何修饰符都把参数类型留在
+@code{float *}（@file{libc/src/scanf/scanf.c}）。
+
+十进制长度修饰符 @code{H}、@code{D} 与 @code{DD} 为浮点转换选择十进制浮
+点类型：@code{%Hf} 取 @code{_Decimal32 *}，@code{%Df} 取
+@code{_Decimal64 *}，@code{%DDf} 取 @code{_Decimal128 *}
+（@pxref{Decimal Floating Library}）。转换值保留输入数字所隐含的
+quantum，因此 @code{sscanf("1.50", "%Df", &x)} 存入的值打印为
+@samp{1.50}。
+
+@node Scanf Integer Conversions
+@subsection Scanf Integer Conversions
+
+@cindex integer conversions, @code{scanf}
+@cindex @code{%d}
+@cindex @code{%i}
+@cindex @code{%b}
+整数转换 @code{%d}、@code{%i}、@code{%u}、@code{%o}、@code{%b}、
+@code{%B}、@code{%x} 与 @code{%X} 跳过前导空白，然后接受可选的 @code{+}
+或 @code{-} 符号，然后是该转换基数下的一或多个数字：
+
+@multitable @columnfractions 0.14 0.86
+@headitem 转换 @tab 基数
+@item @code{%d}, @code{%u} @tab 10
+@item @code{%o} @tab 8
+@item @code{%x}, @code{%X} @tab 16；接受 @code{0x} 或 @code{0X} 前缀
+@item @code{%b}, @code{%B} @tab 2；接受 @code{0b} 或 @code{0B} 前缀
+@item @code{%i} @tab 由前缀决定：@code{0x}/@code{0X} 十六进制，@code{0b}/@code{0B} 二进制（C23），前导 @code{0} 后跟八进制数字为八进制，否则十进制
+@end multitable
+
+若存在字段宽度，它限制消费的字符数（@pxref{Scanf Field Width and Suppression}）；符号与被消费的
+@code{0x}/@code{0b} 前缀计入。只有当后面跟着有效数字时前缀才会被消费，因
+此单独的输入 @code{0x} 按值 0 处理并留下 @code{x} 未读
+（@file{tests/c/libc/w5_scanf/t03_i_bases.c}、
+@file{tests/c/libc/w5_scanf/t07_uox.c}）。后面没有数字的符号是匹配失败；
+符号本身会被消费。
+
+值在 @code{unsigned long long} 中累加。若数字序列溢出该累加器，值会像
+@code{strtoul} 那样饱和到 @code{ULLONG_MAX}；随后值被转换为接收类型，接收
+类型无法表示的值按 @math{2^N} 取模回绕（例如对输入 @code{300}，
+@code{%hhu} 存入 @code{44}）。没有 @code{ERANGE} 指示：所有 @code{scanf}
+函数都不设置 @code{errno}（@file{libc/src/scanf/scanf.c}）。
+@file{tests/c/libc/w5_scanf/t08_len_mods.c} 与
+@file{tests/c/libc/w5_scanf/t25_int_edge.c} 固定了这些转换。
+
+@node Scanf Floating Conversions
+@subsection Scanf Floating Conversions
+
+@cindex floating conversions, @code{scanf}
+@cindex @code{%f}
+@cindex @code{%a}
+浮点转换 @code{%a}、@code{%A}、@code{%e}、@code{%E}、@code{%f}、
+@code{%F}、@code{%g} 与 @code{%G} 由同一段代码实现并接受相同的输入：
+@code{strtod} 的输入序列文法（@pxref{Numeric Conversion Functions}）。在
+可选的空白与符号之后，输入项是以下之一：
+
+@itemize @bullet
+@item
+@code{inf} 或 @code{infinity}，大小写不敏感；最短形式 @code{inf} 就足够
+了，@code{infinity} 之后不延长它的任何字符保持未读。
+
+@item
+@code{nan}，大小写不敏感，可选地后跟 @code{(@var{n-char-sequence})}，括
+号之间的字符是字母、数字或下划线，至多 24 个。若括号部分未闭合，它保持
+未读。存入的值是安静 NaN；前导 @code{-} 将其取负。
+
+@item
+十进制字面量：数字加可选的小数点，以及可选的指数 @code{e} 或 @code{E}
+加可选的符号与数字。
+
+@item
+十六进制字面量：@code{0x} 或 @code{0X}，十六进制数字加可选的小数点，以
+及可选的二进制指数 @code{p} 或 @code{P} 加可选的符号与数字。二进制指数
+是可选的；@code{0x1} 按 1.0 转换。
+@end itemize
+
+字段的最长有效前缀被转换；收集进字段但最终解析未使用的字符
+——例如输入 @code{1e} 在文件结尾处的尾随 @code{e}——被丢弃而不是保持
+未读（@file{libc/src/scanf/scanf.c}）。若完全没有数字，该转换是匹配失
+败，整个字段连同符号一起被推回。
+
+值在 @code{long double}（x87 80 位）中计算：十进制尾数在 64 位整数中精
+确保存至多 19 位，更多位以粘性位折入，十的幂缩放以至多 27 位为一步进行，
+因此短的十进制字面量在通往 @code{double} 的路上至多舍入一次。十六进制字
+面量对至多 16 个十六进制数字是精确的 2 的幂缩放。更长的字段与正确舍入转
+换可能相差很小；实现不调用 @code{strtod} 而是自行解析字段
+（@file{libc/src/scanf/scanf.c}）。超出范围的结果变成 @code{inf} 或零，
+没有 @code{ERANGE} 指示。
+
+@node Scanf String and Character Conversions
+@subsection Scanf String and Character Conversions
+
+@cindex string conversions, @code{scanf}
+@cindex @code{%s}
+@cindex @code{%c}
+@table @code
+@item %s
+跳过前导空白，然后读取字符直到空白、文件结尾或字段宽度。会追加一个终止
+空字节。没有字段宽度时字段无界，因此接收缓冲区必须足够大，与 C 中的一般
+情况一样。
+
+@item %c
+读取字段宽度给出的恰好那么多个字符（默认一个），不跳过空白，也不追加空
+字节。空白与其他字符一视同仁。若在读到任何字符之前到达文件结尾，该转换
+是输入失败；若在至少读到一个字符之后到达，部分字段被存入且该转换@emph{成
+功}，而 C23 要求恰好 @var{width} 个字符。
+@end table
+
+两个转换都取 @code{char *} 参数；带 @code{l} 修饰符时它们变成宽形式
+@code{%ls} 与 @code{%lc}（@pxref{Scanf Wide Forms}）。被抑制的转换仍会
+从输入消费字段（@pxref{Scanf Field Width and Suppression}）。
+
+@node Scanf Scanning Sets
+@subsection Scanf Scanning Sets
+
+@cindex scanning sets, @code{scanf}
+@cindex @code{%[}
+@code{%[} 转换匹配出现在写在 @code{[} 与 @code{]} 之间的@dfn{扫描集合}
+中的字符的最长序列，并连同终止空字节一起存入。集合逐字节解释：
+
+@itemize @bullet
+@item
+紧跟 @code{[} 之后的 @code{^} 对集合取反：转换匹配@emph{不在}集合中的字
+符，并且同样在文件结尾处停止。
+
+@item
+紧跟 @code{[}（或 @code{[^}）之后的 @code{]} 是集合的成员而不是其结束；
+@code{%[]]} 匹配 @code{]}。
+
+@item
+@var{lo}@code{-}@var{hi}（@code{@var{lo} <= @var{hi}}）两个字符之间的
+@code{-} 加入整个字节范围。作为集合第一个或最后一个字符的 @code{-}，或
+不构成递增范围（如 @code{z-a}）的 @code{-}，是字面成员。
+
+@item
+不是第一个字符的 @code{^} 是字面成员。
+@end itemize
+
+转换在集合之外的第一个字符（取反集合则为集合之内的第一个字符）、文件结
+尾或 @var{width} 个字符之后停止。若一个字符都没匹配到，文件结尾使该转换
+成为输入失败，其他情况为匹配失败。集合是字节集合：对宽形式 @code{%l[}，
+宽字符只有在其标量值低于 256 且其字节在集合中时才是成员
+（@file{libc/src/scanf/scanf.c}）。测试 @file{tests/c/libc/scanf/sscan_bracket.c}
+与 @file{tests/c/libc/w5_scanf/t19_bracket_basic.c} 到
+@file{t21_bracket_edge.c} 覆盖了集合语法。
+
+@node Scanf Pointer and Count Conversions
+@subsection Scanf Pointer and Count Conversions
+
+@cindex pointer conversion
+@cindex count of characters read
+@table @asis
+@item @code{%p}
+匹配两种形式之一的指针值：精确文本 @code{(nil)}，存入空指针；或十六进制
+整数，先转换为 @code{unsigned long long} 再转换为 @code{void *}。十六进
+制形式可以带符号和 @code{0x} 或 @code{0X} 前缀，其前的前导空白会被跳过；
+@code{(nil)} 形式必须从当前输入位置开始。接受的形式恰好是本实现
+@code{printf} 为 @code{%p} 写出的那些——空指针为 @code{(nil)}，其他为
+@code{0x}@var{digits}（@file{libc/src/printf/core.c}）——因此 @code{%p}
+输出可以经 @code{%p} 输入往返，测试 @file{tests/c/libc/scanf/sscan_ptr.c}
+与 @file{tests/c/libc/w5_scanf/t26_ptr.c} 检查的正是这一点。
+
+@item %n
+把到目前为止从输入读取的字节数按 @code{int}（按长度修饰符）存入参数。
+不从输入消费任何东西，该赋值也不计入返回值。计数包括本次调用从输入取得
+的每个字节——无论它被转换、空白指令还是字面字符匹配——减去被推回的字
+节。@code{%n} 指令之后格式处理即停止：其后的指令不再处理，调用返回它之
+前完成的赋值次数（@file{libc/src/scanf/scanf.c}）。测试
+@file{tests/c/libc/scanf/sscan_n.c} 与
+@file{tests/c/libc/w5_scanf/t15_n_conv.c} 记录了精确的计数。
+@end table
+
+@node Scanf Field Width and Suppression
+@subsection Scanf Field Width and Suppression
+
+@cindex field width, @code{scanf}
+@cindex assignment suppression
+@code{%} 与长度修饰符之间的可选十进制字段宽度限制转换从输入消费的字符
+数。转换之前跳过的空白不计入宽度；转换本身消费的字符——包括符号和
+@code{0x} 或 @code{0b} 前缀——计入。宽度为零按没有宽度处理。
+
+@code{%} 与宽度之间的标志 @code{*} 抑制赋值：字段照常转换并消费，但不
+从参数列表取参数，该转换也不计入返回值。被抑制的转换在匹配失败时仍会使
+扫描失败，在输入失败时仍会使扫描停止（@file{libc/src/scanf/scanf.c}）。
+
+@node Scanf Whitespace Handling
+@subsection Scanf Whitespace Handling
+
+@cindex white space, @code{scanf}
+@cindex whitespace directive
+格式中的空白——空格、制表符、换行、垂直制表、换页与回车——匹配输入中
+任意数量的空白，包括零个，并且从不失败。因此尾随的空白指令不会等待一个
+能证明输入已结束的字符。
+
+除指令本身之外，转换 @code{%d}、@code{%i}、@code{%u}、@code{%o}、
+@code{%x}、@code{%X}、@code{%b}、@code{%B}、浮点转换以及 @code{%p} 的十六进制形式
+跳过前导空白；字段宽度不计入被跳过的空白
+（@pxref{Scanf Field Width and Suppression}）。@code{%c}、@code{%[} 与
+@code{%p} 的 @code{(nil)} 形式@emph{不}跳过空白，而 @code{%n} 什么都不
+消费。
+
+@node Scanf Return Values
+@subsection Scanf Return Values
+
+@cindex return value, @code{scanf}
+@cindex matching failure
+@cindex input failure
+这些函数返回：
+
+@itemize @bullet
+@item
+当格式处理到末尾、或被未知转换或 @code{%n} 停止时，返回完成的赋值次数
+——被抑制的转换与 @code{%n} 不计入；
+
+@item
+当在第一次赋值之前发生输入失败时返回 @code{EOF}：在需要输入之处遇到文
+件结尾（或读错误），包括输入仅由某个会跳过空白的转换之前的空白组成；
+
+@item
+匹配失败使扫描停止并返回到目前为止的赋值次数，若第一个转换就失败则为
+@code{0}。第一个出错的输入字符保持未读，因此后续调用可以从它之后继续
+（@file{tests/c/libc/scanf/fscanf_failures.c}）。
+@end itemize
+
+一个偏差在格式中间可见：当在匹配字面字符或 @code{%%} 时到达文件结尾，
+即使赋值已经完成，调用也返回 @code{EOF}；此时赋值不反映在返回值中
+（@file{libc/src/scanf/scanf.c}）。
+
+@node Scanf Input Pushback
+@subsection Scanf Input Pushback
+
+@cindex pushback, @code{scanf}
+@cindex unread input
+扫描器从不消费它无法使用的字符：终止转换的字节、字面不匹配的字节，以及
+——匹配失败时——整个被放弃的字段都被推回并保留在输入中。内部暂存栈至
+多容纳 32 字节（@code{MAXBACK}，@file{libc/src/scanf/scanf.c}）；调用结束时，
+仍被持有的所有内容都归还给输入。对 @code{sscanf} 与 @code{vsscanf} 这是
+一次指针移动，没有限制；对流函数它经由 @code{ungetc}，其推回缓冲区容纳
+8 字节（@file{libc/src/internal/stdio_impl.h}），因此放弃超过这个长度的字段
+的匹配失败会丢失最后八字节之后的字符。
+
+@node Scanf Wide Forms
+@subsection Scanf Wide Forms
+
+@cindex @code{swscanf}
+@cindex @code{vswscanf}
+@cindex wide scanf
+@cindex UTF-8 decoding, @code{scanf}
+宽字符串函数 @code{swscanf} 与 @code{vswscanf} 扫描 @code{wchar_t *}
+字符串。它们定义于 @file{libc/src/scanf/scanf.c} 本身；其余宽入口
+@code{fwscanf}、@code{vfwscanf}、@code{wscanf} 与 @code{vwscanf} 定义在
+@file{libc/src/wchar/wscanf.c}，它把宽格式翻译为窄格式并喂给同一个核心
+（@file{libc/src/wchar/wfmt.h}）。它们都共享本章的扫描核心，只在输入源与输
+入编码上不同：
+
+@itemize @bullet
+@item
+输入从 UTF-8 逐字符解码；无效的 UTF-8 序列解码为其第一个字节的值（作为
+宽字符），扫描在其后继续。空白与集合成员资格按宽字符判定。
+
+@item
+窄函数中的 @code{%ls}、@code{%lc} 与 @code{%l[} 以同样的方式从字节输入
+读取宽字符并取 @code{wchar_t *} 参数。@code{%ls} 与 @code{%l[} 至多存入
+511 个宽字符加一个终止空字符；@code{%lc} 读取恰好 @var{width} 个宽字符
+（默认一个），不追加空字符。
+
+@item
+宽函数通过与窄函数相同的长度修饰符存入结果；@code{%ls}/@code{%lc}/
+@code{%l[} 中的 @code{l} 选择宽参数类型而不是更宽的整数。
+@end itemize

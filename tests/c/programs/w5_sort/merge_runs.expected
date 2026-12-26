@@ -1,0 +1,12 @@
+merged: sorted=1 perm=1
+member   10: 1
+member  129: 1
+member  227: 1
+member  348: 1
+member  487: 1
+member   -1: 0
+member  500: 0
+member  501: 0
+member 1234: 0
+member  250: 0
+binary agrees with linear: 1

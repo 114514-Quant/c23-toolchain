@@ -1,0 +1,53 @@
+phase 1 (threshold DEBUG)
+== ring ==
+  2 DEBUG net   listen on 0.0.0.0:8080
+  3 INFO  disk  wal rotated after 4096 writes
+  4 WARN  auth  token for uid 1042 expires in 14 min
+  5 ERROR sched job gc-mark failed after 812 ms
+counts: DEBUG=1 INFO=1 WARN=1 ERROR=1 dropped=0 stored=4
+phase 2 (threshold INFO, wrapped)
+== ring ==
+  2 INFO  net   conn 100 accepted
+  3 INFO  net   conn 101 accepted
+  4 INFO  net   conn 102 accepted
+  5 INFO  net   conn 103 accepted
+  6 INFO  net   conn 104 accepted
+  7 INFO  net   conn 105 accepted
+  9 ERROR net   read failed at sector 31
+counts: DEBUG=0 INFO=6 WARN=0 ERROR=1 dropped=1 stored=7
+phase 3 (truncation)
+== ring ==
+  2 WARN  sched slow query 'select id, name, payload from events where kind = 'tick'' took 4321 ms
+counts: DEBUG=0 INFO=0 WARN=1 ERROR=0 dropped=1 stored=1
+phase 4 (formatting)
+== ring ==
+  2 INFO  disk  100% of 128 blocks synced
+  3 INFO  auth  
+  4 WARN  net   retry 2 of 5
+  5 ERROR net   gave up after 5 attempts
+counts: DEBUG=0 INFO=2 WARN=1 ERROR=1 dropped=0 stored=4
+phase 4 (wrap-around, stored=8)
+== ring ==
+  5 INFO  sched tick 04
+  6 INFO  sched tick 05
+  7 INFO  sched tick 06
+  8 INFO  sched tick 07
+  9 INFO  sched tick 08
+ 10 INFO  sched tick 09
+ 11 INFO  sched tick 10
+ 12 INFO  sched tick 11
+counts: DEBUG=0 INFO=11 WARN=0 ERROR=0 dropped=0 stored=8
+bounds: get(-1)=0 get(8)=0 get(0)=1 seq=5
+phase 5 (per component)
+-- net: 0
+-- disk: 0
+-- auth: 0
+-- sched: 8
+  5 INFO  sched tick 04
+  6 INFO  sched tick 05
+  7 INFO  sched tick 06
+  8 INFO  sched tick 07
+  9 INFO  sched tick 08
+ 10 INFO  sched tick 09
+ 11 INFO  sched tick 10
+ 12 INFO  sched tick 11

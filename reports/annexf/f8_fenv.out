@@ -1,0 +1,41 @@
+PASS startup rounding = FE_TONEAREST
+PASS startup flags all clear
+PASS FLT_ROUNDS == 1 at startup
+FE_ALL_EXCEPT=0x3d DOWN=1024 UP=2048 ZERO=3072 NEAREST=0
+1/3: nearest=0x1.5555555555555p-2 down=0x1.5555555555555p-2 up=0x1.5555555555556p-2
+PASS 1/3 downward
+PASS 1/3 upward
+PASS 1/3 nearest
+PASS down/up are adjacent doubles
+(float)(1+2^-23): nearest=0x1p+0 down=0x1p+0 up=0x1.000002p+0
+PASS (float) conversion downward
+PASS (float) conversion upward
+PASS (float) conversion nearest (ties even)
+FLT_ROUNDS after fesetround(FE_UPWARD) = 2 (want 2)
+FLT_ROUNDS after fesetround(FE_TONEAREST) = 1 (want 1)
+NOTE FLT_ROUNDS tracks dynamic mode
+PASS fegetenv
+PASS fesetenv restores
+PASS restored flag visible
+PASS restored rounding mode
+PASS feholdexcept
+PASS flags cleared after feholdexcept
+PASS fesetenv back
+PASS held flags restored
+PASS feupdateenv
+PASS feupdateenv keeps old env flags
+PASS feupdateenv ORs in current flags
+PASS fesetenv(FE_DFL_ENV)
+PASS default env: flags clear
+PASS default env: nearest
+PASS fegetmode
+PASS fesetmode restores mode only
+PASS mode restored to nearest
+PASS flags untouched by fesetmode
+PASS feraiseexcept raises all requested flags
+PASS feraiseexcept(OVERFLOW) also sets INEXACT
+PASS feraiseexcept(UNDERFLOW) also sets INEXACT
+PASS flag set by division
+PASS flag sticky until cleared
+PASS feclearexcept clears
+F.8 fenv probe done: 0 failures

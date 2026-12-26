@@ -1,0 +1,13 @@
+f nan,1      0I
+f 1,nan      0I
+f 1,1        1-
+d nan,nan    0I
+d 1,nan      0I
+d 1,1        1-
+d 1,2        0-
+d 0,-0       1-
+d inf,inf    1-
+d inf,-inf   0-
+l nan,1      0I
+l 0,-0       1-
+l 1,1        1-

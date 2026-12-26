@@ -1,0 +1,257 @@
+[
+ {
+  "id": "libc1-threads-atomics-provided",
+  "probe": {
+   "src": "#include <threads.h>\n#include <stdatomic.h>\n#include <stdio.h>\nstatic int f(void *p){*(int *)p = 1; return 0;}\nint main(void){\n  int r = 0; thrd_t t; thrd_create(&t, f, &r); thrd_join(t, 0);\n  atomic_int a; atomic_store(&a, 40); atomic_fetch_add(&a, 2);\n  mtx_t m; mtx_init(&m, mtx_plain); mtx_lock(&m); mtx_unlock(&m);\n  printf(\"ok %d %d\\n\", r, (int)atomic_load(&a)); return 0;}\n"
+  },
+  "expect": "^ok 1 42$",
+  "docs": [
+   {
+    "files": [
+     "doc/libc.texi"
+    ],
+    "require": [
+     "Threads",
+     "Atomic Operations",
+     "__STDC_NO_THREADS__",
+     "__STDC_NO_ATOMICS__"
+    ],
+    "forbid": [
+     "are not provided",
+     "refusal stubs"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "libc1-no-refusal-macros",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){\n#if defined(__STDC_NO_THREADS__) || defined(__STDC_NO_ATOMICS__)\n  printf(\"defined\\n\");\n#else\n  printf(\"ok\\n\");\n#endif\n  return 0;}\n"
+  },
+  "expect": "^ok$",
+  "docs": [
+   {
+    "files": [
+     "doc/libc.texi",
+     "doc/libc-misc.texi",
+     "doc/zh_CN/libc-misc.texi"
+    ],
+    "require": [
+     "__STDC_NO_THREADS__",
+     "__STDC_NO_ATOMICS__"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "libc1-rand-lcg",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <stdlib.h>\nint main(void){srand(42); printf(\"%d %d %d\\n\", rand(), rand(), rand()); return 0;}\n"
+  },
+  "expect": "^293047021 968358053 1773127077$",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-stdlib.texi"
+    ],
+    "require": [
+     "state is initialized to 1",
+     "6364136223846793005",
+     "1442695040888963407"
+    ],
+    "forbid": [
+     "state 0",
+     "deviation from C23"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "libc1-bitint-maxwidth",
+  "probe": {
+   "src": "#include <limits.h>\n#include <stdio.h>\nint main(void){_BitInt(BITINT_MAXWIDTH) x = 1; x <<= BITINT_MAXWIDTH - 1; printf(\"%d\\n\", (int)BITINT_MAXWIDTH); return 0;}\n"
+  },
+  "expect": "^65535$",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-basic.texi"
+    ],
+    "require": [
+     "BITINT_MAXWIDTH",
+     "65535"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "libc1-ceil-overflow",
+  "probe": {
+   "src": "#include <stdbit.h>\n#include <stdio.h>\nint main(void){printf(\"%u\\n\", (unsigned)stdc_bit_ceil(0x80000001u)); return 0;}\n"
+  },
+  "expect": "^0$",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-misc.texi",
+     "doc/zh_CN/libc-misc.texi"
+    ],
+    "require": [
+     "stdc_bit_ceil"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "libc1-wctype-bits",
+  "probe": {
+   "src": "#include <wctype.h>\n#include <stdio.h>\nint main(void){printf(\"%d %d %d\\n\", (int)wctype(\"alnum\"), (int)wctype(\"space\"), iswctype('a', wctype(\"alpha\"))); return 0;}\n"
+  },
+  "expect": "^1 2048 1$",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-ctype-locale.texi"
+    ],
+    "require": [
+     "1 << 11",
+     "1 << 0"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "libc1-lconv",
+  "probe": {
+   "src": "#include <locale.h>\n#include <limits.h>\n#include <stdio.h>\nint main(void){struct lconv *l = localeconv(); printf(\"%s %d\\n\", l->decimal_point, (int)l->int_frac_digits); return 0;}\n"
+  },
+  "expect": "^\\. 127$",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-ctype-locale.texi"
+    ],
+    "require": [
+     "CHAR_MAX",
+     "decimal_point"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "libc1-locale-alias",
+  "probe": {
+   "src": "#include <locale.h>\n#include <stdio.h>\nint main(void){const char *a = setlocale(LC_ALL, \"POSIX\"); const char *b = setlocale(LC_ALL, \"nope\"); printf(\"%s %d\\n\", a, b == NULL); return 0;}\n"
+  },
+  "expect": "^C 1$",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-ctype-locale.texi"
+    ],
+    "require": [
+     "POSIX"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "libc1-ungetc-eight-slots",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <stdlib.h>\nint main(void){FILE *f = fopen(\"/dev/null\", \"r\"); int bad = 0; for (int i = 0; i < 8; i++) if (ungetc('a' + i, f) == EOF) bad = 1; if (ungetc('z', f) != EOF) bad = 2; printf(\"%d %d\\n\", bad, fgetc(f)); return 0;}\n"
+  },
+  "expect": "^0 104$",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-stdio.texi"
+    ],
+    "require": [
+     "pushed-back"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "libc1-scanf-hhu-wraparound",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){unsigned char v = 0; int r = sscanf(\"300\", \"%hhu\", &v); printf(\"%d %u\\n\", r, (unsigned)v); return 0;}\n"
+  },
+  "expect": "^1 44$",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-scanf.texi"
+    ],
+    "require": [
+     "%hhu"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "libc1-snprintf-truncation-return",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){char b[8]; int r = snprintf(b, 3, \"%s\", \"abcdef\"); printf(\"%d %s\\n\", r, b); return 0;}\n"
+  },
+  "expect": "^6 ab$",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-printf.texi"
+    ],
+    "require": [
+     "would have had without truncation"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "libc1-strerror-unknown",
+  "probe": {
+   "src": "#include <string.h>\n#include <stdio.h>\nint main(void){printf(\"%s\\n\", strerror(9999)); printf(\"%s\\n\", strerror(-5)); return 0;}\n"
+  },
+  "expect": "^Unknown error 9999\nUnknown error -5$",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-string.texi",
+     "doc/zh_CN/libc-string.texi"
+    ],
+    "require": [
+     "Unknown error"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "libc1-timegm-normalize-roundtrip",
+  "probe": {
+   "src": "#include <time.h>\n#include <stdio.h>\nint main(void){struct tm m = {0}; m.tm_year = 126; m.tm_mon = 12; m.tm_mday = 1; m.tm_hour = 25; time_t e = timegm(&m); struct tm *g = gmtime(&e); time_t back = mktime(g); printf(\"%lld %d\\n\", (long long)back, g->tm_year + 1900); return 0;}\n"
+  },
+  "expect": "^1798851600 2027$",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-time.texi"
+    ],
+    "require": [
+     "timegm"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "libc1-header-count",
+  "docs": [
+   {
+    "files": [
+     "doc/libc.texi"
+    ],
+    "require": [
+     "42 files in"
+    ]
+   }
+  ]
+ }
+]

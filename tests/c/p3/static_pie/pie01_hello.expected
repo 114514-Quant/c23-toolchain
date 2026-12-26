@@ -1,0 +1,5 @@
+hello
+ptr=1 42 11
+str=static-string fn=40
+aux=5
+file=file-line

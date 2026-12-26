@@ -1,0 +1,174 @@
+@c doc/impl-characters.texi -- DOC-IMPL-CHAR
+@node Characters implementation
+@section Characters implementation
+
+@cindex characters, implementation-defined behavior
+@cindex implementation-defined behavior, characters
+@cindex execution character set
+
+This section documents the implementation-defined behavior listed in
+C23 Annex J.3.5 for characters, character constants, and string
+literals.  The compiler and the library share one design: the source
+and execution character sets are 7-bit ASCII, @code{char} is a signed
+8-bit type, and wide and Unicode literals use the UTF-16 and UTF-32
+encodings (@file{docs/DESIGN.md}).
+
+@itemize @bullet
+@item
+@cite{The number of bits in a byte (3.7).}
+
+A byte has 8 bits: @code{CHAR_BIT} is 8 (@file{include/limits.h}).
+@code{sizeof(char)}, @code{sizeof(signed char)}, and
+@code{sizeof(unsigned char)} are all 1.
+
+@item
+@cite{The values of the members of the execution character set (5.2.1).}
+
+The execution character set is the 7-bit ASCII repertoire, and each
+member's value is its ASCII code, 0 through 127
+(@file{docs/DESIGN.md}; @file{C23/Lex/Literal.lean} maps each source
+character to its ASCII value when parsing character constants and
+string literals).  Characters outside ASCII can enter a literal only
+through numeric escapes or universal character names.
+
+@item
+@cite{The unique value of the member of the execution character set produced for each of the standard alphabetic escape sequences (5.2.3).}
+
+The alphabetic escape sequences produce their ASCII values
+(@code{parseEscape} in @file{C23/Lex/Literal.lean}):
+
+@table @code
+@item \a
+7 (alert)
+@item \b
+8 (backspace)
+@item \t
+9 (horizontal tab)
+@item \n
+10 (newline)
+@item \v
+11 (vertical tab)
+@item \f
+12 (form feed)
+@item \r
+13 (carriage return)
+@item \'
+39 (single quote)
+@item \"
+34 (double quote)
+@item \?
+63 (question mark)
+@item \\
+92 (backslash)
+@end table
+
+@item
+@cite{The value of a char object into which has been stored any character other than a member of the basic execution character set (6.2.5).}
+
+@code{char} is a signed 8-bit type.  A value outside the basic
+execution character set can be stored only through a numeric escape
+(@code{\x} or octal); the object holds the 8-bit pattern, and because
+@code{char} is signed, values 128 through 255 read back as
+@minus{}128 through @minus{}1.  For example, the constant
+@code{'\xff'} has value @minus{}1 (@code{charValue} in
+@file{C23/Lex/Literal.lean}).
+
+@item
+@cite{Which of signed char or unsigned char has the same range, representation, and behavior as "plain" char (6.2.5, 6.3.1.1).}
+
+@code{signed char} has the same range, representation, and behavior as
+@code{char}: @code{CHAR_MIN} equals @code{SCHAR_MIN} (@minus{}128) and
+@code{CHAR_MAX} equals @code{SCHAR_MAX} (127)
+(@file{include/limits.h}).
+
+@item
+@cite{The literal encoding, which maps of the characters of the execution character set to the values in a character constant or string literal (6.2.9, 6.4.4.5).}
+
+Plain and @code{u8} character constants and string literals use the
+UTF-8 encoding for universal character names and other non-ASCII
+scalar values (@code{utf8Encode} in @file{C23/Lex/Literal.lean}); each
+member of the execution character set maps to its single ASCII value.
+A numeric escape contributes its value as one code unit, which must be
+representable in one byte (at most 255; @code{encMaxRaw} in
+@file{C23/Lex/Literal.lean}).
+
+@item
+@cite{The wide literal encoding, of the characters of the execution character set to the values in a wchar_t character constant or wchar_t string literal (6.2.9, 6.4.4.5).}
+
+The wide encoding is UTF-32: @code{wchar_t} is a 32-bit @code{int}
+(@file{include/wchar.h}), and @code{L} character constants and string
+literals store one 32-bit code unit per Unicode scalar value.
+@code{u} string literals use UTF-16, and @code{U} string literals use
+UTF-32.  The macros @code{__STDC_UTF_16__} and @code{__STDC_UTF_32__}
+are predefined as 1 (@file{C23/PP/Types.lean};
+@file{include/uchar.h}).
+
+@item
+@cite{The mapping of members of the source character set (in character constants and string literals) to members of the execution character set (6.4.4.5, 5.1.1.2).}
+
+The source character set is the same 7-bit ASCII repertoire as the
+execution character set, and each member maps to itself (its ASCII
+value) in character constants and string literals
+(@file{C23/Lex/Literal.lean}).
+
+@item
+@cite{The value of an integer character constant containing more than one character or containing a character or escape sequence that does not map to a single-byte execution character (6.4.4.5).}
+
+A plain character constant with more than one element is packed as a
+big-endian integer: the value is the concatenation of the element
+values modulo 256, taken modulo @math{2^32} and sign-extended to
+32-bit @code{int}, following the GCC convention.  For example,
+@code{'ab'} has value 0x6162 (24930).  An escape sequence whose value
+does not fit in one byte (greater than 255) is rejected with the
+diagnostic @samp{invalid character constant} (@code{charValue} and
+@code{encMaxRaw} in @file{C23/Lex/Literal.lean}).
+
+@item
+@cite{The value of a wide character constant containing more than one multibyte character or a single multibyte character that maps to multiple members of the extended execution character set, or containing a multibyte character or escape sequence not represented in the extended execution character set (6.4.4.5).}
+
+A wide character constant (@code{L}, @code{u}, @code{U}, or @code{u8}
+prefix) must contain exactly one element; a constant with more than
+one element is rejected with @samp{invalid character constant}.  A
+single element must fit the encoding: at most 255 for @code{u8},
+below 65536 for @code{u}, and at most 0x10FFFF for @code{U} and
+@code{L}; otherwise the constant is rejected (@code{charValue} in
+@file{C23/Lex/Literal.lean}).
+
+@item
+@cite{The current locale used to convert a wide character constant consisting of a single multibyte character that maps to a member of the extended execution character set into a corresponding wide character code (6.4.4.5).}
+
+There is no locale dependence: universal character names and numeric
+escapes are converted by fixed rules in the compiler
+(@file{C23/Lex/Literal.lean}), not by a locale.  The library supports
+only the @samp{C} locale (@file{libc/src/locale/locale.c}), so the
+locale used for any such conversion is always @samp{C}.
+
+@item
+@cite{The current locale used to convert a wide string literal into corresponding wide character codes (6.4.5).}
+
+Same as above: wide string literals are converted by fixed compiler
+rules (@code{encodeUnits} in @file{C23/Lex/Literal.lean}), not by a
+locale; the only locale the library provides is @samp{C}
+(@file{libc/src/locale/locale.c}).
+
+@item
+@cite{The value of a string literal containing a multibyte character or escape sequence not represented in the execution character set (6.4.5).}
+
+A string literal element that is not representable in the execution
+encoding is rejected at translation time: an escape value greater than
+the encoding's limit (255 for plain and @code{u8}, 65535 for
+@code{u}, 4294967295 for @code{U} and @code{L}) produces the
+diagnostic @samp{invalid string literal} (@code{encodeUnits} in
+@file{C23/Lex/Literal.lean}).  Universal character names are always
+representable: plain and @code{u8} literals encode them as UTF-8,
+@code{u} as UTF-16, and @code{U}/@code{L} as UTF-32.
+
+@item
+@cite{The encoding of wchar_t where the macro __STDC_ISO_10646__ is not defined (6.10.10.3).}
+
+@code{__STDC_ISO_10646__} is not predefined (@file{C23/PP/Types.lean}
+defines the predefined macro set, which contains no
+@code{__STDC_ISO_10646__}).  @code{wchar_t} is a 32-bit @code{int}
+(@file{include/wchar.h}) and the wide encoding is UTF-32, so
+@code{wchar_t} values are Unicode scalar values.
+@end itemize

@@ -1,0 +1,154 @@
+@c doc/impl-preprocessing.texi -- DOC-IMPL-PP
+@node Preprocessing directives implementation
+@section Preprocessing Directives
+
+@cindex implementation-defined behavior, preprocessing directives
+@cindex preprocessing directives, implementation-defined behavior
+@cindex implementation-defined behavior of @code{#pragma}
+@cindex pragma once
+@cindex include nesting limit
+@cindex header name, mapping to a file name
+@cindex @code{__DATE__} and @code{__TIME__}, fixed values
+
+The C standard leaves several aspects of preprocessing implementation-defined
+(C23 Annex J.3.12).  This section records what @command{c23cc} does in each of
+them.  The directives themselves are described in @ref{Preprocessing
+Directives}.  @xref{Header Search}, for the places that are searched and how
+the search path is specified.
+
+@itemize @bullet
+@item
+@cite{The locations within #pragma directives where header name preprocessing tokens are recognized (6.4, 6.4.7).}
+
+Nowhere.  A @code{#pragma} line is decomposed into ordinary preprocessing
+tokens like any other line (@file{C23/Lex/PPTok.lean}); the lexer never
+produces a header-name token, and the directive handler for @code{#pragma}
+inspects the directive name and only the first operand token, to test whether
+that operand is the identifier @code{once} (@file{C23/PP/Directive.lean}).
+No @code{<...>} or @code{"..."} sequence inside a pragma is ever treated as a
+header name, and the operand of a @code{_Pragma} operator is not parsed at
+all: the whole @code{_Pragma ("@var{string}")} sequence is removed from the
+token stream.
+
+@item
+@cite{How sequences in both forms of header names are mapped to headers or external source file names (6.4.7).}
+
+A header name is used verbatim as a file name: the characters between the
+@code{"..."} or @code{<...>} delimiters are the file name, no suffix is added
+or removed, and no other mapping is applied.  The name is joined to each
+search directory in turn (@code{joinDir} in @file{C23/PP/Directive.lean}): a
+name that begins with @code{/} is used as an absolute path unchanged;
+otherwise the directory and the name are joined with a single @code{/} (a
+search directory that is empty or @code{.} contributes nothing).  The first
+directory whose joined path names a readable file wins.  Path spellings are
+not normalized, so @code{sub/x.h} and @code{./sub/x.h} denote the same file
+to the operating system but are distinct names to @code{#pragma once}.
+
+@item
+@cite{Whether the value of a character constant in a constant expression that controls conditional inclusion matches the value of the same character constant in the execution character set (6.10.2).}
+
+Yes.  The execution character set is UTF-8, the same as the source character
+set (@file{C23/Lex/Literal.lean}), and plain @code{char} is signed.  In a
+controlling expression a character constant is decoded with the same escape
+sequences as at execution: @code{\n \t \v \b \r \f \a \? \' \" \\}, octal
+escapes, hexadecimal escapes and universal character names
+(@file{C23/PP/IfExpr.lean}).  A single-character constant has the value of the
+character's Unicode scalar value, sign-extended to a negative value when the
+value lies in 128--255, exactly as at execution.  Two divergences remain: the
+GNU escape @code{\e} (value 27) is accepted in @code{#if} but rejected in an
+execution character constant, and a multi-character constant folds its
+elements left to right base 256 in both places, but the preprocessor uses each
+element's full scalar value while execution reduces each element modulo 256
+and the result modulo 2^32.
+
+@item
+@cite{Whether the value of a single-character character constant in a constant expression that controls conditional inclusion may have a negative value (6.10.2).}
+
+It may.  A plain (unprefixed) single-character constant has the value of a
+signed @code{char}: a character whose scalar value lies in 128--255 is
+negative, so @code{#if '\xff' < 0} holds.  Prefixed constants (@code{u8},
+@code{u}, @code{U}, @code{L}) are never negative.
+
+@item
+@cite{The places that are searched for an included < > delimited header, and how the places are specified or the header is identified (6.10.3).}
+
+For @code{<@var{file}>}, the search list is, in order: the directories given
+with @option{-I} (in command-line order); the directories given with
+@option{-isystem} (in command-line order); the @code{include/} directory of
+the sysroot; and the directories given with @option{-idirafter} (in
+command-line order) (@file{C23/Driver/Main.lean}, @file{C23/PP/Directive.lean}).
+The angle form does @emph{not} search the directory of the source file named
+on the @command{c23cc} command line, nor the directory of the file containing
+the directive (@pxref{Header Search}).  The sysroot is selected with
+@option{--sysroot=@var{dir}}, else from the environment variable
+@env{C23_SYSROOT}, else the compiler's default sysroot, and its
+@code{include/} directory is selected unless @option{-nostdinc} is given.  The
+first directory whose joined path names a readable file is used; if none is,
+the diagnostic @samp{'@var{file}' file not found} is issued.
+
+@item
+@cite{How the named source file is searched for in an included " " delimited header (6.10.3).}
+
+For @code{"@var{file}"}, the directory of the file containing the directive is
+searched first, then the @option{-iquote} directories (in command-line order),
+then the directory of the source file named on the command line, then the same
+system list as for the angle form above: the @option{-I} directories, the
+@option{-isystem} directories, the sysroot @code{include/} directory, and the
+@option{-idirafter} directories (@file{C23/PP/Directive.lean}).
+
+@item
+@cite{The method by which preprocessing tokens (possibly resulting from macro expansion) in a #include directive are combined into a header name (6.10.3).}
+
+If the first token after @code{#include} is a @code{"..."} string literal, that
+one token is the header name (the quoted form).  Otherwise, if it is
+@code{<}, the spellings of all tokens up to the first @code{>} are concatenated
+with no white space between them to form the name (the angle form), so
+@code{< stdio . h >} names @code{stdio.h}.  If the directive operand does not
+begin with either delimiter, the tokens after @code{#include} are
+macro-expanded and the same test is applied to the expansion, so computed
+includes work (@file{C23/PP/Directive.lean}); a name that still does not take
+either form is the error @samp{#include expects "FILENAME" or <FILENAME>}.
+Any tokens after the header name are ignored.
+
+@item
+@cite{The nesting limit for #include processing (6.10.3).}
+
+Two hundred.  The main source file is at depth 0 and each @code{#include}
+opens the named file one level deeper; a file would be opened at depth 201,
+so at most 200 nested @code{#include}s are processed, and deeper nesting is
+the error @samp{include nested too deeply} (@file{C23/PP/Directive.lean}).
+
+@item
+@cite{Whether the # operator inserts a \ character before the \ character that begins a universal character name in a character constant or string literal (6.10.5.2).}
+
+It does---before every backslash.  Stringizing escapes each @code{\} and
+@code{"} of a character-constant or string-literal argument token, so a
+universal character name is doubled like any other backslash sequence
+(@code{stringize} in @file{C23/PP/Macro.lean}): with @code{#define S(x) #x},
+@code{S("x")} produces @code{"\"x\""}.
+
+@item
+@cite{The behavior on each recognized non-STDC #pragma directive (6.10.8).}
+
+The only non-STDC pragma that @command{c23cc} recognizes is @code{#pragma
+once}: it marks the file in which it appears, so that later @code{#include}s
+of the same file are skipped for the rest of the translation unit
+(@file{C23/PP/Directive.lean}).  Every other pragma---@code{#pragma STDC
+...}, @code{#pragma GCC ...}, unknown pragmas, and a bare @code{#pragma} with
+no operand at all---is silently ignored: the directive is consumed, no
+diagnostic is issued, and no effect remains.  The @code{_Pragma
+("@var{string}")} operator is treated the same way, so macros that wrap it
+(the classic @code{DO_PRAGMA} idiom) expand cleanly but have no effect.
+Pragmas inside a skipped conditional group are not processed.
+
+@item
+@cite{The definitions for __DATE__ and __TIME__ when respectively, the date and time of translation are not available (6.10.10.2).}
+
+The date and time of translation are never taken from the host: the driver
+always passes fixed values to the preprocessor (@file{C23/PP/Types.lean}), so
+@code{__DATE__} expands to the string literal @code{"Jan@ @ 1 2025"} and
+@code{__TIME__} to @code{"00:00:00"} in every translation.  Both spellings
+have the standard formats (@code{"Mmm dd yyyy"} with the day space-padded, 11
+characters, and @code{"hh:mm:ss"}, 8 characters), so they can be parsed as
+usual; they are simply constant, which makes translation reproducible.
+@end itemize

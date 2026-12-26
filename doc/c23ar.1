@@ -1,0 +1,338 @@
+.\" doc/c23ar.1 -- man page for c23ar (lean-c23 user manual, task DOC-C23AR).
+.TH C23AR 1 "2026-12-25" "lean-c23" "lean-c23"
+.SH NAME
+c23ar \- create and modify static archives for the lean-c23 C23 toolchain
+.SH SYNOPSIS
+.B c23ar
+.RB [\-]
+.IB operation [ modifiers ]
+.I archive
+.RI [ member ...]
+.SH DESCRIPTION
+.B c23ar
+creates and modifies static archives:
+.I .a
+files that bundle relocatable objects for later linking.  It follows the
+interface of GNU
+.BR ar (1):
+the first argument names an
+.I operation
+letter with optional
+.I modifier
+letters, and the remaining arguments are the archive and the member files.
+The compiler driver
+.BR c23cc (1)
+reads such archives directly when linking;
+.B c23ar
+itself never links.
+.SH OPERATIONS
+The operation is a single letter, optionally preceded by
+.B \-
+(so
+.B r
+and
+.B \-r
+are the same), optionally followed by modifier letters.
+.TP
+.B r
+Replace or add members.  Each named
+.I member
+file that already exists in the archive replaces the same-named member
+in place; every other member file is appended at the end of the archive.
+When
+.I archive
+does not exist it is created, with a
+.B \(dq c23ar:\ creating\ archive \(dq
+notice on standard error unless
+.B c
+is given.  The members must be ELF64 relocatable objects with a symbol
+table, because their exported symbols feed the archive's symbol index.
+With the
+.B u
+modifier only members newer than the same-named archive member replace it.
+.TP
+.B q
+Append members without checking for same-named members: every named
+.I member
+file is added at the end of the archive, even if a member of that name is
+already present.  As with
+.BR r ,
+a missing archive is created and the members must be ELF64 relocatable
+objects.
+.TP
+.B d
+Delete the named members.  Every
+.I member
+argument must name a member of the archive; deleting a name that is not
+present is an error.
+.TP
+.B t
+List the name of every member, one per line and in file order, on standard
+output.  The symbol index and the long-name table are not listed.
+.TP
+.B x
+Extract members: write their contents into files named after the members,
+in the current directory, overwriting existing files.  With
+.I member
+arguments only the named members are extracted; without them every member
+is extracted.  A member is always written under its base name in the
+current directory, whatever directory components the stored name carries.
+.TP
+.B s
+Rebuild the symbol index:
+.B s
+rewrites the archive with a freshly built GNU-style index from the current
+members, like a separate
+.BR ranlib (1)
+run.
+.B s
+may also be given as a modifier to
+.B r
+or
+.BR q ,
+which rebuilds the index in the same pass.
+.SH MODIFIERS
+.TP
+.B c
+Create
+.I archive
+quietly: suppress the
+.B \(dq creating \(dq
+notice printed when the archive does not exist.
+.TP
+.B v
+Be verbose: report every member action on standard output, one line per
+member, as
+.BI a " \-" " name"
+where
+.I a
+is
+.B r
+for a replaced member,
+.B a
+for an appended one,
+.B d
+for a deleted one and
+.B x
+for an extracted one.
+.TP
+.B u
+With
+.BR r ,
+replace a member only when the named file is newer than the member already
+in the archive.
+.TP
+.B D
+Write the archive in deterministic form: every member's timestamp field is
+written as
+.BR 0 .
+Without
+.BR D ,
+each member keeps the modification time the file had when it was added.
+.SH ARCHIVE FORMAT
+An archive begins with the magic
+.B !<arch>\en
+followed by one member per stored file.  Each member has a 60-byte ASCII
+header:
+.TP
+.B name
+16 bytes: member name, space-padded on the right.
+.TP
+.B mtime
+12 bytes: the member file's modification time in seconds since the epoch,
+or
+.B 0
+with
+.BR D .
+.TP
+.B uid
+6 bytes: always
+.BR 0 .
+.TP
+.B gid
+6 bytes: always
+.BR 0 .
+.TP
+.B mode
+8 bytes: always
+.BR 0 .
+.TP
+.B size
+10 bytes: member size in bytes, space-padded decimal.
+.TP
+.B fmag
+2 bytes: the two characters
+.BR `\en .
+.PP
+Every field is ASCII, space-padded on the right.  The owner and mode fields
+are always written as
+.BR 0 .
+The timestamp field carries the member file's modification time unless
+.B D
+is given, so an archive is deterministic only in that case, like the
+deterministic mode
+.RB ( \-D )
+of GNU
+.BR ar (1).
+Member data is padded to an even length with a single newline byte when the
+size is odd, so every member occupies an even number of bytes.
+.PP
+Member names are stored under their base name: when a member file is added,
+any directory components are stripped, so
+.B sub/t1.o
+is archived as
+.BR t1.o .
+Names are not truncated.  Names of up to 15 characters are
+stored GNU-style, as
+.BI name /
+in the 16-byte field.  Longer names are stored in a special member named
+.BR // ,
+the long-name table, whose contents are entries of the form
+.BI name /\en ;
+a member whose name field is
+.BI / n
+uses the name at byte offset
+.I n
+of that table.  The third special member,
+.BR / ,
+is the symbol index; it is written first, before
+.B //
+and the regular members, and both special members are omitted when they
+would be empty.  A reader must skip them;
+.B c23ar
+never lists or extracts them.
+.PP
+The reader ignores the timestamp, owner and mode fields (it accepts any
+decimal values there) and accepts member names without the trailing
+.BR / .
+It rejects a file whose first eight bytes are not the magic, a member
+header or member data that runs past the end of the file, a member whose
+last two header bytes are not
+.BR `\en ,
+a size field that is not decimal, and a long-name offset beyond the
+long-name table.  The format is the GNU/System V archive format, so
+archives written by
+.B c23ar
+are read by GNU
+.BR ar (1)
+and
+.BR nm (1),
+and
+.B c23ar
+reads archives written by GNU
+.BR ar (1),
+including their symbol index and long-name table members.
+.SH OPTIONS
+.TP
+.B \-\-help
+Print a usage summary (the operations and modifiers and the
+bug-reporting address) to standard output and exit with status 0, before
+any operation is examined.
+.TP
+.B \-\-version
+Print the version line
+.BR \(dq c23ar\ (lean-c23)\ 0.1 \(dq
+followed by the warranty disclaimer to standard output, and exit with
+status 0, in the same format as the version output of
+.BR c23cc (1).
+.SH EXIT STATUS
+.TP
+.B 0
+The requested operation succeeded.
+.TP
+.B 1
+An error occurred: a usage error, an unknown operation, an illegal
+modifier, an unreadable archive or member, a member that is not a usable
+ELF64 relocatable object, a named member that is not in the archive, or a
+malformed archive.
+.SH DIAGNOSTICS
+Diagnostics are written to standard error, one line each, in one of these
+forms:
+.TP
+.BI usage:\ c23ar\ [\-] <operation>[<modifiers>]\ <archive>\ [<member>\ ...]
+Printed when
+.B c23ar
+is invoked with fewer than two arguments, followed by a second line with
+the bug-reporting address,
+.BR \(dq Report\ bugs\ to:\ <address> \(dq .
+.TP
+.BI "c23ar: unknown operation " op
+The first character of the first argument is not an operation letter
+.RB ( r ", " q ", " d ", " t ", " x " or " s ).
+.TP
+.BI "c23ar: illegal option \-\- " c
+A modifier letter after the operation is not one of
+.BR c ", " s ", " u ", " v " or " D .
+.TP
+.B c23ar: U modifier not supported (c23ar archives are always deterministic)
+The
+.B U
+modifier was given;
+.B c23ar
+has no non-deterministic mode.
+.TP
+.B c23ar: <file>: No such file or directory
+The archive (for
+.BR d ", " t ", " x " or " s )
+or a member file (for
+.B r
+or
+.BR q )
+could not be opened.
+.TP
+.BI "c23ar: " member ": " diag
+.RB ( r ", " q )
+A member file is not a usable ELF64 relocatable object.  The message is one of
+.BR "not an ELF object" ", " "not a 64-bit ELF" ", " "not a relocatable object" ", " "no symbol table" ", " "corrupt section headers" ", " "corrupt symbol string-table link" " or " "corrupt symbol table" ,
+each prefixed with the member name.
+.TP
+.BI "c23ar: " name " not in archive"
+.RB ( d ", " x )
+A named member is not present in the archive.
+.TP
+.BI "c23ar: " diag
+The archive could not be read.  The message is one of
+.BR "archive: bad magic" ", " "archive: truncated member header" ", " "archive: bad member magic" ", " "archive: bad member size" ", " "archive: truncated member data" " or " "archive: long-name offset out of range" .
+.PP
+.I diag
+is a diagnostic in the compiler's standard form
+\fIfile:line:column: error: message\fP; because
+.B c23ar
+errors carry no source location, the location renders as
+.BR :0:0: .
+For example:
+.RS
+.PP
+c23ar: bad.o: :0:0: error: bad.o: not an ELF object
+.br
+c23ar: :0:0: error: archive: bad magic
+.RE
+.SH LIMITATIONS
+Compared with GNU
+.BR ar (1),
+.B c23ar
+implements the operations and modifiers above and omits the rest: no move
+.RB ( m )
+and no print
+.RB ( p );
+no positioning modifiers
+.RB ( a ", " b ", " i );
+no
+.B o
+(preserve timestamps on extraction), no
+.B T
+(thin archives), no
+.B l
+and no
+.BR z ;
+and
+.B U
+is rejected with a diagnostic, since
+.B c23ar
+has no non-deterministic mode to force.  No archive content is ever read
+from standard input, and member arguments are always file names, never
+search paths.
+.SH SEE ALSO
+.BR c23cc (1),
+.BR ar (1),
+.BR ranlib (1)

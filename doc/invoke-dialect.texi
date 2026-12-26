@@ -1,0 +1,149 @@
+@c doc/invoke-dialect.texi
+@node C Dialect Options
+@section C Dialect Options
+@cindex C dialect
+@cindex dialect options
+@cindex language standard
+
+@command{c23cc} implements C23 (ISO/IEC 9899:2024), which is the
+default, and the earlier revisions C17 (ISO/IEC 9899:2018) and C11
+(ISO/IEC 9899:2011), each in an ISO and a GNU flavor.  The dialect
+options select the revision, how strictly it is applied, and which
+predefined macros the preprocessor installs; @ref{Standards} summarizes
+how the revisions differ.  The implementation-defined properties of the
+dialects are collected in @ref{C Implementation-Defined Behavior}.
+
+@table @code
+@item -std=@var{standard}
+@opindex std
+Select the language standard.  The ISO spellings (@option{-std=c@var{nn}}) are @option{-std=c11}
+(@option{-std=c1x}, @option{-std=iso9899:2011}), @option{-std=c17}
+(@option{-std=c18}, @option{-std=iso9899:2017}, @option{-std=iso9899:2018})
+and @option{-std=c23} (@option{-std=c2x}, @option{-std=iso9899:2024}); the
+GNU spellings are @option{-std=gnu11} (@option{-std=gnu1x}),
+@option{-std=gnu17} (@option{-std=gnu18}) and @option{-std=gnu23}
+(@option{-std=gnu2x}) (@file{C23/Driver/Options.lean}, @code{stdOf?}).
+
+The default is @option{-std=gnu23}.  The predefined macro
+@code{__STDC_VERSION__} is @code{201112L} for the C11 spellings,
+@code{201710L} for the C17 spellings and @code{202311L} for the C23
+spellings (@file{C23/Core/LangOpts.lean}, @code{CStd.stdcVersion}).
+
+The revision also selects the language rules where C23 differs from its
+predecessors, as with GCC: in C11 and C17 mode a declaration
+@code{int f();} has no prototype and old-style function definitions are
+accepted, @code{bool}, @code{true}, @code{false}, @code{nullptr},
+@code{constexpr}, @code{static_assert}, @code{alignas}, @code{alignof}
+and @code{thread_local} are not keywords, and digit separators,
+@code{u8} character constants and @code{auto} type inference are not
+available.  C23 constructs that GCC accepts in older modes as extensions
+(binary constants, @code{[[@dots{}]]} attributes, @code{typeof},
+@code{_BitInt}) are accepted too and reported by @option{-pedantic}.
+@xref{Standards}, for the full list.
+
+The ISO spellings (@option{-std=c@var{nn}}) additionally define
+@code{__STRICT_ANSI__} (@file{C23/PP/Types.lean},
+@code{predefinedMacrosFor}), which hides the POSIX and BSD declarations
+of the library headers unless a feature test macro such as
+@code{_DEFAULT_SOURCE} is defined; they also do not recognize the plain
+keyword @code{asm} (@code{__asm__} works in every mode).  The GNU
+spellings and the default have neither restriction.
+
+Any other value is rejected with an error and exit status 1; the error
+lists every accepted spelling:
+
+@smallexample
+c23cc: error: unsupported -std value 'c99' (supported: c11, c1x, @dots{})
+@end smallexample
+
+@noindent
+In particular @option{-std=c89}, @option{-std=c90}, @option{-std=c99},
+@option{-std=c99x} and the @option{-std=gnu9@var{x}} spellings are
+rejected: there is no pre-C11 mode.
+
+@item -ansi
+@opindex ansi
+Not supported.  @option{-ansi} would select the C90 dialect, which this
+implementation does not have; it is rejected with an error that lists the
+accepted @option{-std=} spellings, like an unsupported @option{-std=}
+value.
+
+@item -fno-builtin
+@opindex fno-builtin
+Disable implicit recognition of standard library functions as builtins.
+Accepted with a warning and ignored: @command{c23cc} never treats a call
+to a standard library function specially.  The only builtins are the ones
+spelled with an explicit @code{__builtin_} prefix (@file{C23/Sema/Expr.lean},
+@file{docs/DESIGN.md}), so there is nothing for this option to disable.
+
+@item -funsigned-char
+@itemx -fsigned-char
+@opindex funsigned-char
+@opindex fsigned-char
+Choose the signedness of the plain @code{char} type.  Accepted with a
+warning and ignored: plain @code{char} is always signed and 8 bits wide
+(@file{C23/Core/Types.lean}, @file{docs/DESIGN.md}).  @xref{Characters
+implementation}, for the consequences.
+
+@item -ffreestanding
+@opindex ffreestanding
+Assert that the program runs in a freestanding environment.  Accepted
+with a warning and ignored.  The implementation always defines
+@code{__STDC_HOSTED__} to @code{1} (@file{C23/PP/Types.lean}) and always
+links the startup code and the C library unless you say
+@option{-nostdlib} or @option{-nostartfiles} (@pxref{Link Options}); no
+option turns the builtins off or changes this.
+
+@item -fhosted
+@opindex fhosted
+Assert a hosted environment.  Accepted with a warning and ignored; it is
+the default and only behavior (see @option{-ffreestanding} above).
+
+@item -pedantic
+@itemx -Wpedantic
+@opindex pedantic
+@opindex Wpedantic
+Issue ISO-conformance warnings for constructs that are not part of
+standard C (@file{C23/Core/LangOpts.lean}, @code{WarnOpts.pedantic}).
+The diagnostics use the warning flag @code{pedantic}; they are warnings
+with @option{-pedantic} and errors with @option{-pedantic-errors}
+(@pxref{Warning Options}).
+
+@item -pedantic-errors
+@opindex pedantic-errors
+Like @option{-pedantic}, but the ISO-conformance diagnostics are errors
+(@file{C23/Core/LangOpts.lean}, @code{WarnOpts.pedanticErrors}).
+
+@item -traditional
+Not recognized and rejected as an unknown option, like every option that
+is not listed in this manual.
+
+@item -trigraphs
+@opindex trigraphs
+Translate the nine ISO trigraph sequences (@code{??=}, @code{??/},
+@code{??'}, @code{??(}, @code{??)}, @code{??!}, @code{??<}, @code{??>}
+and @code{??-}) in translation phase 1.  Trigraphs are also translated by
+default in the strict ISO dialects @option{-std=c11} and
+@option{-std=c17}, but not in @option{-std=c23} nor in any
+@option{-std=gnu@var{...}} dialect (@file{C23/Driver/Main.lean},
+@code{ppConfig}).  When translation is off, a @code{??@var{c}} sequence
+that would have formed a trigraph is reported with the warning flag
+@code{trigraphs} (@samp{trigraph ??@var{c} ignored}); that flag is off by
+default and is not enabled by @option{-Wall}, so it must be requested
+with @option{-Wtrigraphs} (@pxref{Warning Options}).
+@end table
+
+Options of the @option{-f} and @option{-m} families that this
+implementation does not know (for example @option{-ffast-math} or
+@option{-msse2}) are not silently ignored: each one produces a
+@code{c23cc: warning: unrecognized command-line option} warning on
+standard error, and compilation continues (@pxref{Overall Options}).  The target options that @emph{are} accepted are
+@option{-m64} and @option{-march=x86-64} (with the @option{-v2},
+@option{-v3} and @option{-v4} suffixes), which are the default and do
+nothing; @option{-m32} and any other @option{-march=} target are errors,
+because the only target is 64-bit x86-64.  @option{-shared} is accepted
+and builds a shared object instead of an executable (@pxref{Shared
+Libraries}); it cannot be combined with @option{-static}, in either
+order.
+@option{-static} and @option{-pthread} are accepted and, like
+@option{-m64}, do nothing.

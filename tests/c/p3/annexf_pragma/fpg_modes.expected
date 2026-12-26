@@ -1,0 +1,10 @@
+add_near d3ff0000000000000
+sub_near d3ff0000000000000
+add_up d3ff0000000000001
+sub_up d3ff0000000000000
+add_down d3ff0000000000000
+sub_down d3fefffffffffffff
+add_tz d3ff0000000000000
+sub_tz d3fefffffffffffff
+add_dyn d3ff0000000000000
+add_out d3ff0000000000000

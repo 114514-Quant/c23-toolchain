@@ -1,0 +1,468 @@
+[
+ {
+  "id": "fix1-include-quote-containing-dir",
+  "probe": {
+   "src": "#ifndef SELFQ\n#define SELFQ\n#include \"probe.c\"\nint main(void){return 0;}\n#endif\n",
+   "run": false
+  },
+  "expect": ".*",
+  "docs": [
+   {
+    "files": [
+     "doc/pp.texi"
+    ],
+    "require": [
+     "the directory of the file containing",
+     "-iquote",
+     "-idirafter"
+    ]
+   },
+   {
+    "files": [
+     "doc/invoke.texi"
+    ],
+    "require": [
+     "-iquote directories",
+     "-idirafter directories",
+     "without the directory of the including file"
+    ]
+   },
+   {
+    "files": [
+     "doc/invoke-directory.texi"
+    ],
+    "require": [
+     "-iquote",
+     "-idirafter",
+     "the directory of the file containing the directive"
+    ]
+   },
+   {
+    "files": [
+     "doc/impl-preprocessing.texi"
+    ],
+    "require": [
+     "-iquote",
+     "-idirafter"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "fix1-include-angle-no-containing-dir",
+  "probe": {
+   "src": "#include <probe.c>\nint main(void){return 0;}\n",
+   "expect_fail": true
+  },
+  "expect": ".*'probe\\.c' file not found.*",
+  "docs": [
+   {
+    "files": [
+     "doc/pp.texi"
+    ],
+    "require": [
+     "the directory of the file containing",
+     "-iquote",
+     "-idirafter"
+    ]
+   },
+   {
+    "files": [
+     "doc/invoke.texi"
+    ],
+    "require": [
+     "-iquote directories",
+     "-idirafter directories",
+     "without the directory of the including file"
+    ]
+   },
+   {
+    "files": [
+     "doc/invoke-directory.texi"
+    ],
+    "require": [
+     "-iquote",
+     "-idirafter",
+     "the directory of the file containing the directive"
+    ]
+   },
+   {
+    "files": [
+     "doc/impl-preprocessing.texi"
+    ],
+    "require": [
+     "-iquote",
+     "-idirafter"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "fix1-include-quote-iquote-before-I",
+  "probe": {
+   "src": "#include \"hq.h\"\n_Static_assert(QV == 1, \"wrong header\");\nint main(void){return 0;}\n",
+   "run": false,
+   "cflags": [
+    "-iquote",
+    "tests/c/p3/ppopts/qdir",
+    "-I",
+    "tests/c/p3/ppopts/qdir2"
+   ]
+  },
+  "expect": ".*",
+  "docs": [
+   {
+    "files": [
+     "doc/pp.texi"
+    ],
+    "require": [
+     "the directory of the file containing",
+     "-iquote",
+     "-idirafter"
+    ]
+   },
+   {
+    "files": [
+     "doc/invoke.texi"
+    ],
+    "require": [
+     "-iquote directories",
+     "-idirafter directories",
+     "without the directory of the including file"
+    ]
+   },
+   {
+    "files": [
+     "doc/invoke-directory.texi"
+    ],
+    "require": [
+     "-iquote",
+     "-idirafter",
+     "the directory of the file containing the directive"
+    ]
+   },
+   {
+    "files": [
+     "doc/impl-preprocessing.texi"
+    ],
+    "require": [
+     "-iquote",
+     "-idirafter"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "fix1-include-angle-I-beats-idirafter",
+  "probe": {
+   "src": "#include <hq.h>\n_Static_assert(QV == 1, \"wrong header\");\nint main(void){return 0;}\n",
+   "run": false,
+   "cflags": [
+    "-I",
+    "tests/c/p3/ppopts/qdir",
+    "-idirafter",
+    "tests/c/p3/ppopts/qdir2"
+   ]
+  },
+  "expect": ".*",
+  "docs": [
+   {
+    "files": [
+     "doc/pp.texi"
+    ],
+    "require": [
+     "the directory of the file containing",
+     "-iquote",
+     "-idirafter"
+    ]
+   },
+   {
+    "files": [
+     "doc/invoke.texi"
+    ],
+    "require": [
+     "-iquote directories",
+     "-idirafter directories",
+     "without the directory of the including file"
+    ]
+   },
+   {
+    "files": [
+     "doc/invoke-directory.texi"
+    ],
+    "require": [
+     "-iquote",
+     "-idirafter",
+     "the directory of the file containing the directive"
+    ]
+   },
+   {
+    "files": [
+     "doc/impl-preprocessing.texi"
+    ],
+    "require": [
+     "-iquote",
+     "-idirafter"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "fix1-include-angle-idirafter-searched",
+  "probe": {
+   "src": "#include <hq.h>\n_Static_assert(QV2 == 12, \"wrong header\");\nint main(void){return 0;}\n",
+   "cflags": [
+    "-idirafter",
+    "tests/c/p3/ppopts/qdir2"
+   ],
+   "run": false
+  },
+  "expect": ".*",
+  "docs": [
+   {
+    "files": [
+     "doc/pp.texi"
+    ],
+    "require": [
+     "the directory of the file containing",
+     "-iquote",
+     "-idirafter"
+    ]
+   },
+   {
+    "files": [
+     "doc/invoke.texi"
+    ],
+    "require": [
+     "-iquote directories",
+     "-idirafter directories",
+     "without the directory of the including file"
+    ]
+   },
+   {
+    "files": [
+     "doc/invoke-directory.texi"
+    ],
+    "require": [
+     "-iquote",
+     "-idirafter",
+     "the directory of the file containing the directive"
+    ]
+   },
+   {
+    "files": [
+     "doc/impl-preprocessing.texi"
+    ],
+    "require": [
+     "-iquote",
+     "-idirafter"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "fix1-include-angle-skips-iquote",
+  "probe": {
+   "src": "#include <hq.h>\nint main(void){return 0;}\n",
+   "expect_fail": true,
+   "cflags": [
+    "-nostdinc",
+    "-iquote",
+    "tests/c/p3/ppopts/qdir"
+   ]
+  },
+  "expect": ".*'hq\\.h' file not found.*",
+  "docs": [
+   {
+    "files": [
+     "doc/pp.texi"
+    ],
+    "require": [
+     "the directory of the file containing",
+     "-iquote",
+     "-idirafter"
+    ]
+   },
+   {
+    "files": [
+     "doc/invoke.texi"
+    ],
+    "require": [
+     "-iquote directories",
+     "-idirafter directories",
+     "without the directory of the including file"
+    ]
+   },
+   {
+    "files": [
+     "doc/invoke-directory.texi"
+    ],
+    "require": [
+     "-iquote",
+     "-idirafter",
+     "the directory of the file containing the directive"
+    ]
+   },
+   {
+    "files": [
+     "doc/impl-preprocessing.texi"
+    ],
+    "require": [
+     "-iquote",
+     "-idirafter"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "fix1-include-quote-nostdinc-iquote",
+  "probe": {
+   "src": "#include \"hq.h\"\n_Static_assert(QV == 1, \"wrong header\");\nint main(void){return 0;}\n",
+   "cflags": [
+    "-nostdinc",
+    "-iquote",
+    "tests/c/p3/ppopts/qdir"
+   ],
+   "run": false
+  },
+  "expect": ".*",
+  "docs": [
+   {
+    "files": [
+     "doc/pp.texi"
+    ],
+    "require": [
+     "the directory of the file containing",
+     "-iquote",
+     "-idirafter"
+    ]
+   },
+   {
+    "files": [
+     "doc/invoke.texi"
+    ],
+    "require": [
+     "-iquote directories",
+     "-idirafter directories",
+     "without the directory of the including file"
+    ]
+   },
+   {
+    "files": [
+     "doc/invoke-directory.texi"
+    ],
+    "require": [
+     "-iquote",
+     "-idirafter",
+     "the directory of the file containing the directive"
+    ]
+   },
+   {
+    "files": [
+     "doc/impl-preprocessing.texi"
+    ],
+    "require": [
+     "-iquote",
+     "-idirafter"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "fix1-strftime-2026-12-15",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <time.h>\nint main(void){struct tm tm = {0};\ntm.tm_year = 2026 - 1900; tm.tm_mon = 11; tm.tm_mday = 15; tm.tm_isdst = -1;\ntime_t t = mktime(&tm);\nchar b[64]; strftime(b, sizeof b, \"%V %W %U %x\", localtime(&t));\nprintf(\"%s\\n\", b); return 0;}\n"
+  },
+  "expect": "51 50 50 12/15/26",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-time.texi"
+    ],
+    "require": [
+     "292 billion",
+     "ISO 8601 week number",
+     "Week number, Monday as first day"
+    ],
+    "forbid": [
+     "292 million"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "fix1-wcsftime-x",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <time.h>\n#include <wchar.h>\nint main(void){struct tm tm = {0};\ntm.tm_year = 2026 - 1900; tm.tm_mon = 11; tm.tm_mday = 15; tm.tm_isdst = -1;\ntime_t t = mktime(&tm);\nwchar_t b[64]; size_t n = wcsftime(b, 64, L\"%x\", localtime(&t));\nprintf(\"%d %ls\\n\", (int)n, b); return 0;}\n"
+  },
+  "expect": "8 12/15/26",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-wchar.texi"
+    ],
+    "require": [
+     "%m/%d/%y"
+    ],
+    "forbid": [
+     "the date as %Y-%m-%d"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "fix1-strerror-eilseq",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <string.h>\n#include <errno.h>\nint main(void){printf(\"%s\\n\", strerror(EILSEQ)); return 0;}\n"
+  },
+  "expect": "Invalid or incomplete multibyte or wide character",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-string.texi"
+    ],
+    "require": [
+     "Invalid or incomplete multibyte",
+     "EILSEQ"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "fix1-strerror-unknown-41-58",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <string.h>\nint main(void){printf(\"%s\\n\", strerror(41)); printf(\"%s\\n\", strerror(58)); return 0;}\n"
+  },
+  "expect": "(?s)Unknown error 41\nUnknown error 58",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-string.texi"
+    ],
+    "require": [
+     "41 or 58"
+    ],
+    "forbid": [
+     "44 through 74"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "fix1-alignof-expression",
+  "probe": {
+   "src": "#include <stdio.h>\nstruct S { char c; };\nint main(void){struct S s; printf(\"%d %d\\n\", (int)_Alignof(s), (int)_Alignof(struct S)); return 0;}\n"
+  },
+  "expect": "1 1",
+  "docs": [
+   {
+    "files": [
+     "doc/c23-features.texi"
+    ],
+    "require": [
+     "Alignof"
+    ]
+   }
+  ]
+ }
+]

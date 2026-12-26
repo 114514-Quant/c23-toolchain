@@ -1,0 +1,195 @@
+@c doc/libc-threads-sync.texi -- Thread Synchronization.
+@node Thread Synchronization
+@chapter 线程同步
+@cindex synchronization primitives
+@cindex mutexes
+@cindex condition variables
+@cindex semaphores
+
+同步原语位于 @file{libc/src/thread/sync/}。它们构建在内核 futex
+系统调用（带 @code{FUTEX_PRIVATE_FLAG} 的 @code{FUTEX_WAIT} 与
+@code{FUTEX_WAKE}）以及 @file{libc/src/internal/atomic.h} 中的原子操作
+之上。所有对象都由各自的 @code{_init} 函数或诸如
+@code{PTHREAD_MUTEX_INITIALIZER} 之类的静态初始化器初始化为全零字节，
+因此一个清零的对象始终是有效且未加锁的原语。
+
+@menu
+* Mutexes::                @code{pthread_mutex_*}：普通、递归、检错
+* Condition Variables::    @code{pthread_cond_*}
+* Read/Write Locks::       @code{pthread_rwlock_*}
+* Spinlocks::              @code{pthread_spin_*}
+* Barriers::               @code{pthread_barrier_*}
+* Semaphores::             @code{<semaphore.h>} 中的 @code{sem_*}
+* C11 Threads Layer::      构建于 POSIX 核心之上的 @code{<threads.h>}
+@end menu
+
+@node Mutexes
+@section 互斥量
+@cindex @code{pthread_mutex_lock}
+
+互斥量是一个状态字（@code{__i[0]}）：0 表示未加锁，1 表示已加锁。
+递归互斥量和检错互斥量还保留额外的字：属主的线程 id 和递归计数。
+一个单独的等待者计数字记录有多少线程正在睡眠；仅当该计数非零时，
+解锁才会唤醒一个等待者，因此无竞争的加锁与解锁路径从不进入内核。
+
+@deftypefun int pthread_mutex_init (pthread_mutex_t *restrict @var{m}, const pthread_mutexattr_t *restrict @var{attr})
+初始化 @var{m}。类型属性选择普通（默认）、
+@code{PTHREAD_MUTEX_RECURSIVE} 或 @code{PTHREAD_MUTEX_ERRORCHECK}
+行为。成功返回 0；若 @var{attr} 携带未知类型则返回 @code{EINVAL}。
+@end deftypefun
+
+@deftypefun int pthread_mutex_lock (pthread_mutex_t *@var{m})
+通过比较并交换快速路径获取互斥量；发生竞争时，线程在状态字上以
+@code{futex(FUTEX_WAIT_PRIVATE)} 睡眠并重试。由调用者持有的递归
+互斥量会递增其计数而不是死锁。当调用者已拥有检错互斥量时，返回
+@code{EDEADLK}。
+@end deftypefun
+
+@deftypefun int pthread_mutex_trylock (pthread_mutex_t *@var{m})
+尝试一次比较并交换；当互斥量被持有（或对递归互斥量而言，被其他线程
+持有）时返回 @code{EBUSY}。
+@end deftypefun
+
+@deftypefun int pthread_mutex_timedlock (pthread_mutex_t *restrict @var{m}, const struct timespec *restrict @var{abstime})
+与 @code{pthread_mutex_lock} 类似，但 futex 等待携带一个绝对截止
+时间。当内核报告 @code{ETIMEDOUT} 时，函数返回 @code{ETIMEDOUT}，
+且不获取互斥量。
+@end deftypefun
+
+@deftypefun int pthread_mutex_unlock (pthread_mutex_t *@var{m})
+存储未加锁状态，并在有睡眠者时唤醒一个等待者。解锁一个调用者并不
+拥有的互斥量，对检错类型返回 @code{EPERM}。
+@end deftypefun
+
+@deftypefun int pthread_mutex_destroy (pthread_mutex_t *@var{m})
+无操作；对象只是一个普通的状态字，不需要任何资源。
+@end deftypefun
+
+@node Condition Variables
+@section 条件变量
+@cindex @code{pthread_cond_wait}
+
+条件变量是一个序列计数器（@code{__i[0]}）。@code{pthread_cond_wait}
+在调用者的互斥量保护下读取该计数器，解锁互斥量，以
+@code{FUTEX_WAIT} 在计数器上睡眠，被唤醒后重新加锁互斥量。由于每次
+@code{pthread_cond_signal} 和 @code{pthread_cond_broadcast} 都会在
+唤醒之前递增计数器，在计数器读取与睡眠之间到达的信号会改变该值，
+futex 等待立即返回 @code{EAGAIN}，因此不会有唤醒丢失。
+
+@deftypefun int pthread_cond_wait (pthread_cond_t *restrict @var{c}, pthread_mutex_t *restrict @var{m})
+（相对于信号）原子地释放 @var{m} 并在 @var{c} 上阻塞，返回前重新
+获取 @var{m}。虚假唤醒是可能的；调用者必须在循环中重新检查其谓词。
+@end deftypefun
+
+@deftypefun int pthread_cond_timedwait (pthread_cond_t *restrict @var{c}, pthread_mutex_t *restrict @var{m}, const struct timespec *restrict @var{abstime})
+与 @code{pthread_cond_wait} 类似但带有截止时间；当截止时间先到时
+返回 @code{ETIMEDOUT}。空的 @var{abstime} 或超出
+@code{[0, 999999999]} 的 @code{tv_nsec} 返回 @code{EINVAL}。
+@end deftypefun
+
+@deftypefun int pthread_cond_signal (pthread_cond_t *@var{c})
+唤醒至少一个在 @var{c} 上等待的线程。
+@end deftypefun
+
+@deftypefun int pthread_cond_broadcast (pthread_cond_t *@var{c})
+唤醒所有在 @var{c} 上等待的线程。
+@end deftypefun
+
+@node Read/Write Locks
+@section 读写锁
+@cindex @code{pthread_rwlock_rdlock}
+
+读写锁维护四个字：状态（@code{__i[0]}，写者为 @minus{}1，空闲为 0，
+为正时是读者计数）、等待中的写者数量（@code{__i[1]}）、写者属主的
+线程 id（@code{__i[2]}，在写锁定期间设置，以便检测递归写锁）以及
+一个唤醒序列（@code{__i[3]}）。等待中的写者使写者具有优先权：只有
+在没有写者等待时读者才能获取锁。
+
+等待者在唤醒序列上睡眠，而不是在状态字上：状态可能回到某个睡眠者
+已经见过的值（写者一个来回之后回到 0），这会使一个唤醒已经触发过的
+睡眠者永远滞留。每个可能结束等待的转换都会@emph{递增唤醒序列}并
+唤醒所有睡眠者；等待者在重新检查阻塞条件之前先采样该序列，因此
+落在睡眠之前的序列递增会把 futex 等待变成一次立即重试，不会有唤醒
+丢失。
+
+@deftypefun int pthread_rwlock_rdlock (pthread_rwlock_t *@var{rw})
+以读方式获取锁，在写者持有或等待时阻塞。
+@end deftypefun
+@deftypefun int pthread_rwlock_tryrdlock (pthread_rwlock_t *@var{rw})
+以读方式获取锁，否则返回 @code{EBUSY}。
+@end deftypefun
+@deftypefun int pthread_rwlock_wrlock (pthread_rwlock_t *@var{rw})
+独占获取锁，在读持有或写持有期间阻塞。
+@end deftypefun
+@deftypefun int pthread_rwlock_trywrlock (pthread_rwlock_t *@var{rw})
+以独占方式获取锁，否则返回 @code{EBUSY}。
+@end deftypefun
+@deftypefun int pthread_rwlock_unlock (pthread_rwlock_t *@var{rw})
+释放一次读持有，或清除写持有。当最后一个读者离开或写者离开时，
+唤醒序列被递增，所有睡眠者被唤醒以重新检查。
+@end deftypefun
+
+@node Spinlocks
+@section 自旋锁
+@cindex @code{pthread_spin_lock}
+
+@deftypefun int pthread_spin_lock (pthread_spinlock_t *@var{l})
+交换状态字，若已被占用，则先以暂停提示（@code{__builtin_ia32_pause}）
+对它做普通加载自旋，再重试交换，这样排队的核心不会反复冲击该缓存行。
+@end deftypefun
+@deftypefun int pthread_spin_trylock (pthread_spinlock_t *@var{l})
+一次比较并交换尝试；被持有时返回 @code{EBUSY}。
+@end deftypefun
+@deftypefun int pthread_spin_unlock (pthread_spinlock_t *@var{l})
+以释放存储写入 0。
+@end deftypefun
+
+@node Barriers
+@section 屏障
+@cindex @code{pthread_barrier_wait}
+
+屏障把全部状态打包进一个字：高位是参与方计数，低位是已到达计数，
+轮次号位于第 20 位及以上。最后到达的线程执行一次比较并交换，重置
+已到达计数并递增轮次，然后唤醒所有等待者。等待者在@emph{轮次号}上
+睡眠，因此迟到（在释放之后）的线程会等待下一轮，而不是被一个已经
+触发过的唤醒滞留。
+
+@deftypefun int pthread_barrier_wait (pthread_barrier_t *@var{b})
+阻塞直到参与方计数到齐。每轮恰好有一个线程收到
+@code{PTHREAD_BARRIER_SERIAL_THREAD}；其余线程收到 0。以 0 计数
+初始化返回 @code{EINVAL}。
+@end deftypefun
+
+@node Semaphores
+@section 信号量
+@cindex @code{sem_wait}
+
+@code{<semaphore.h>} 的无名信号量是一个持有计数的 futex 字。
+@code{sem_wait} 以快速路径递减，在竞争时于该字上睡眠；
+@code{sem_post} 递增并唤醒一个等待者。@code{sem_timedwait} 以绝对
+截止时间等待，超时后返回 @minus{}1 并把 @code{errno} 置为
+@code{ETIMEDOUT}；@code{sem_trywait} 在计数为零时返回 @minus{}1 并
+置 @code{EAGAIN}。对空指针调用 @code{sem_init}，或值超过
+@code{0x7fffffff} 时，以 @code{EINVAL} 失败。
+
+所有绝对截止时间原语（@code{pthread_mutex_timedlock}、
+@code{pthread_cond_timedwait}、@code{sem_timedwait}）把
+@code{struct timespec} 截止时间转换为内核的 64 位纳秒值，并以
+@code{FUTEX_WAIT_BITSET} 等待。已经过去的截止时间会跳过睡眠并立即
+报告 @code{ETIMEDOUT}。原始系统调用以 @minus{}@code{ETIMEDOUT} 报告
+超时；包装层把它转换为 C 库的 @code{ETIMEDOUT}。
+
+@node C11 Threads Layer
+@section C11 线程层
+@cindex @code{<threads.h>}
+
+C23 的 @code{<threads.h>} 接口是 POSIX 核心之上的一层薄封装，位于
+@file{libc/src/thread/c11/}：@code{thrd_create} 通过一个在运行用户
+函数之前释放线程槽位的跳板封装 @code{pthread_create}；@code{mtx_*}
+以 C11 返回码（@code{thrd_success}、@code{thrd_busy}、
+@code{thrd_timedout}、@code{thrd_error}）封装对应的
+@code{pthread_mutex_*} 调用；@code{cnd_*} 封装条件变量；
+@code{call_once} 封装 @code{pthread_once}。@code{tss_create}、
+@code{tss_get} 和 @code{tss_set} 封装线程特有键接口；
+@code{thrd_sleep} 封装 @code{nanosleep}，@code{thrd_yield} 封装
+@code{sched_yield}。

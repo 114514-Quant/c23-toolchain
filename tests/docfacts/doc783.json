@@ -1,0 +1,223 @@
+[
+ {
+  "id": "doc783-streams-200",
+  "probe": {
+   "src": "#include <stdio.h>\nint main(void){\n  FILE *t = fopen(\"dj.dat\", \"w\");\n  if (!t) { printf(\"opened=0\\n\"); return 1; }\n  fputs(\"x\", t);\n  fclose(t);\n  FILE *f[200];\n  int n = 0;\n  for (int i = 0; i < 200; i++) {\n    f[i] = fopen(\"dj.dat\", \"r\");\n    if (!f[i]) break;\n    n++;\n  }\n  printf(\"opened=%d\\n\", n);\n  for (int i = 0; i < n; i++) fclose(f[i]);\n  remove(\"dj.dat\");\n  return 0;\n}\n",
+   "run": true
+  },
+  "expect": "opened=200",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-stdio.texi",
+     "doc/posix-stdio.texi",
+     "doc/impl-library-stdio.texi"
+    ],
+    "require": [
+     "guaranteed minimum",
+     "file-descriptor limit"
+    ],
+    "forbid": [
+     "static pool"
+    ]
+   },
+   {
+    "files": [
+     "doc/zh_CN/libc-stdio.texi",
+     "doc/zh_CN/posix-stdio.texi",
+     "doc/zh_CN/impl-library-stdio.texi"
+    ],
+    "require": [
+     "保证.{0,2}最小值",
+     "文件描述符上限"
+    ],
+    "forbid": [
+     "静态流表",
+     "静态池"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "doc783-stdio-errno",
+  "probe": {
+   "src": "#include <stdio.h>\n#include <errno.h>\n#include <sys/resource.h>\nint main(void){\n  struct rlimit rl; rl.rlim_cur = 64; rl.rlim_max = 64;\n  if (setrlimit(RLIMIT_NOFILE, &rl) != 0) { printf(\"setrlimit-failed\\n\"); return 1; }\n  FILE *t = fopen(\"dj2.dat\",\"w\"); if(t){ fputs(\"x\", t); fclose(t); }\n  FILE *f; int n = 0; int lasterr = 0;\n  for (;;) { f = fopen(\"dj2.dat\", \"r\"); if (!f) { lasterr = errno; break; } n++; }\n  printf(\"opened=%d errno=%d\\n\", n, lasterr);\n  remove(\"dj2.dat\");\n  return 0;\n}\n",
+   "run": true
+  },
+  "expect": "opened=\\d+ errno=24",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-stdio.texi"
+    ],
+    "require": [
+     "EMFILE"
+    ]
+   },
+   {
+    "files": [
+     "doc/zh_CN/libc-stdio.texi"
+    ],
+    "require": [
+     "EMFILE"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "doc783-fclose-releases",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-stdio.texi"
+    ],
+    "require": [
+     "releases the FILE object together with its buffer"
+    ]
+   },
+   {
+    "files": [
+     "doc/zh_CN/libc-stdio.texi"
+    ],
+    "require": [
+     "释放 FILE 对象及其缓冲区"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "doc783-setjmp-nonlocal",
+  "probe": {
+   "src": "#include <setjmp.h>\n#include <stdio.h>\nstatic jmp_buf env;\nint main(void){\n  volatile int v = 0;\n  int r = setjmp(env);\n  if (r == 0) { longjmp(env, 42); }\n  if (r == 42 && v == 0) { v = 1; longjmp(env, 7); }\n  if (r == 7 && v == 1) printf(\"ok\\n\");\n  return 0;\n}\n",
+   "run": true
+  },
+  "expect": "ok",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-fenv-signal.texi"
+    ],
+    "require": [
+     "Nonlocal Jumps with setjmp and longjmp",
+     "jmp_buf"
+    ]
+   },
+   {
+    "files": [
+     "doc/zh_CN/libc-fenv-signal.texi"
+    ],
+    "require": [
+     "非局部跳转",
+     "jmp_buf"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "doc783-c23ar-format",
+  "docs": [
+   {
+    "files": [
+     "doc/c23ar.texi",
+     "doc/c23ar.1",
+     "doc/zh_CN/c23ar.texi",
+     "doc/zh_CN/c23ar.1"
+    ],
+    "require": [
+     "unknown operation",
+     "illegal option",
+     "U modifier not supported",
+     "deterministic"
+    ],
+    "forbid": [
+     "\\brcs\\b"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "doc783-warning-doc-en",
+  "docs": [
+   {
+    "files": [
+     "doc/invoke-warning.texi"
+    ],
+    "require": [
+     "fall-through annotation comment",
+     "explicit cast",
+     "standard noreturn library",
+     "void-typed expression",
+     "va_start"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "doc783-warning-doc-zh",
+  "docs": [
+   {
+    "files": [
+     "doc/zh_CN/invoke-warning.texi"
+    ],
+    "require": [
+     "贯穿注记注释",
+     "显式转换",
+     "noreturn 函数",
+     "void 类型",
+     "va_start"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "doc783-conv-overflow-directed",
+  "probe": {
+   "src": "#include <errno.h>\n#include <fenv.h>\n#include <float.h>\n#include <stdio.h>\n#include <stdlib.h>\nint main(void){\n  errno = 0;\n  if (fesetround(FE_TOWARDZERO) != 0) { printf(\"setround-failed\\n\"); return 1; }\n  double d = strtod(\"1e400\", 0);\n  printf(\"max=%d erange=%d\\n\", d == DBL_MAX, errno == ERANGE);\n  return 0;\n}\n",
+   "run": true
+  },
+  "expect": "max=1 erange=1",
+  "docs": [
+   {
+    "files": [
+     "doc/libc-conv.texi"
+    ],
+    "forbid": [
+     "returns the signed infinity"
+    ]
+   },
+   {
+    "files": [
+     "doc/zh_CN/libc-conv.texi"
+    ],
+    "forbid": [
+     "返回带符号的无穷大"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "doc783-fallthrough-position",
+  "docs": [
+   {
+    "files": [
+     "doc/invoke-warning.texi"
+    ],
+    "require": [
+     "fall-through annotation comment",
+     "end of the previous statement's line",
+     "same line as the label"
+    ]
+   },
+   {
+    "files": [
+     "doc/zh_CN/invoke-warning.texi"
+    ],
+    "require": [
+     "贯穿注记注释",
+     "行尾",
+     "同一行"
+    ]
+   }
+  ]
+ }
+]

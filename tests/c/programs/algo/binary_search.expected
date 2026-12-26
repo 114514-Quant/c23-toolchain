@@ -1,0 +1,13 @@
+x= 0 lb= 0 ub= 0 count=0
+x= 1 lb= 0 ub= 1 count=1
+x= 2 lb= 1 ub= 1 count=0
+x= 3 lb= 1 ub= 4 count=3
+x= 5 lb= 4 ub= 6 count=2
+x= 8 lb= 7 ub= 7 count=0
+x= 9 lb= 7 ub=10 count=3
+x=13 lb=11 ub=13 count=2
+x=19 lb=14 ub=16 count=2
+x=20 lb=16 ub=16 count=0
+find(37)=0 find(41)=1 find(53)=2 find(67)=3 find(71)=4 find(2)=5 find(11)=6 find(17)=7 find(23)=8 find(29)=9 
+find(42)=-1 find(1)=-1
+all_ok=1

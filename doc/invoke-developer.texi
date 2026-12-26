@@ -1,0 +1,111 @@
+@c doc/invoke-developer.texi
+@node Developer Options
+@section Developer Options
+@cindex developer options
+@cindex compiler internals, inspecting
+@cindex debugging the compiler
+
+The options and tools in this section are meant for work on the compiler
+itself, not for ordinary builds.
+
+@table @option
+@item --emit-ir
+@opindex emit-ir
+Print the IR of each compiled C input to standard error, after
+optimization and before code generation (@file{C23/Driver/Main.lean}).
+The printed text is produced by the IR renderer
+(@file{C23/IR/Print.lean}); it is a debugging view, not an input
+language, and c23cc cannot read it back.  The option has no effect with
+@option{-E} or @option{-fsyntax-only}, which stop before IR is produced.
+
+For the source file
+
+@smallexample
+int square(int x) @{
+  return x * 1;
+@}
+@end smallexample
+
+@noindent
+the command @command{c23cc --emit-ir -S sq.c -o sq.s} prints to standard
+error:
+
+@smallexample
+global __func__.square.0 size 7 align 1
+func square(%0:i32) -> i32)
+  $slot0: size 4 align 4
+L0:
+  store i32 %0, $slot0
+  %1 = load i32 $slot0
+  %2 = mul i32 %1, 1
+  ret %2
+L1:
+  ret 0
+@end smallexample
+
+@noindent
+The @code{global} line is the @code{__func__} string literal of the
+function (@pxref{Debugging Options}); the @code{store}/@code{load} pair
+spills the incoming parameter to its frame slot.  The @code{mul} is
+level 0 code: with @option{-O1} the same input prints only
+@code{ret %0} in the function body---the @code{store}/@code{load} pair,
+the @code{mul}, and the unreachable block @code{L1} are all removed
+(@pxref{Optimize Options}).  The stray closing parenthesis after the
+return type in the @code{func} line is part of the dump format: the
+renderer prints the return kind through its debug representation
+(@file{C23/IR/Print.lean}).
+
+@item -v
+@opindex v
+Verbose mode.  Print the sysroot c23cc will use to standard error before
+processing inputs, in the form @samp{c23cc: sysroot:
+@var{directory}} or @samp{c23cc: sysroot: <none>}
+(@file{C23/Driver/Main.lean}).  This is the only output @option{-v}
+adds: warnings and errors are printed whether or not @option{-v} is
+given (@pxref{Overall Options}).
+@end table
+
+@menu
+* c23-objdump Disassembler::
+* c23-unit Test Runner::
+@end menu
+
+@node c23-objdump Disassembler
+@subsection c23-objdump Disassembler
+@cindex c23-objdump
+@cindex disassembler
+
+@command{c23-objdump} disassembles ELF64 object files and executables
+(@file{ObjdumpMain.lean}).  It is invoked as
+@command{c23-objdump @var{file}}; it reads the file, walks the section
+table, finds the executable @code{PROGBITS} sections, and prints each
+decoded instruction on one line: the virtual address, the instruction
+bytes in hexadecimal, and the compiler's internal instruction
+representation.  For example, disassembling the object file compiled
+from @code{int square(int x) @{ return x; @}}:
+
+@smallexample
+Disassembly of section .text:
+  0:	55	push (Opnd.reg (GPR.phys (Reg.rbp)))
+  1:	48 89 e5	mov (Width.w64) (Opnd.reg (GPR.phys (Reg.rbp))) (Opnd.reg (GPR.phys (Reg.rsp)))
+@end smallexample
+
+@noindent
+The representation is the compiler's own debug format---the same
+@code{Repr} rendering the internal tests use---not GNU
+@command{objdump} syntax.  With no argument the tool prints
+@samp{usage: c23-objdump <file>} and exits with status 2; with a file
+that is not ELF it prints @samp{c23-objdump: @var{path}: not an ELF
+file} and exits with status 1.
+
+@node c23-unit Test Runner
+@subsection c23-unit Test Runner
+@cindex c23-unit
+@cindex unit tests
+
+@command{c23-unit} runs the compiler's unit-test groups
+(@file{UnitMain.lean}).  Without @option{--group} it runs all
+registered groups; with one or more @option{--group} options it runs
+only the named groups; with @option{-v} it prints each test case.  The
+exit status is 0 when all selected tests pass, 1 when any fail, and 2
+when a group name is invalid (the message lists the available groups).

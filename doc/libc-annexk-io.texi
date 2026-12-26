@@ -1,0 +1,430 @@
+@c doc/libc-annexk-io.texi -- C23 Annex K formatted I/O, file, time and multibyte interfaces (owner: PH3-ANNEXK-IO)
+@node Annex K Input/Output and Other Functions
+@chapter Annex K Input/Output and Other Functions
+@cindex Annex K input/output functions
+
+The Annex K functions of @code{<stdio.h>}, @code{<time.h>}, the
+formatted input/output and conversion functions of @code{<wchar.h>}, and
+the multibyte conversion functions of @code{<stdlib.h>} are declared
+with @code{__STDC_WANT_LIB_EXT1__} defined to @code{1}
+(@pxref{Bounds-Checking Interfaces}).  Like every bounds-checking
+function, each of them checks the runtime constraints of its clause,
+reports a violation exactly once through the registered constraint
+handler, performs the output the standard mandates for that violation,
+and returns its error indication; the default handler is
+@code{abort_handler_s}.
+
+@menu
+* Annex K File Access::
+* Annex K Formatted Output::
+* Annex K Formatted Input::
+* Annex K Time Conversions::
+* Annex K Multibyte Conversions::
+* Annex K Wide Formatted Output::
+* Annex K Wide Formatted Input::
+* Annex K Wide String Conversions::
+@end menu
+
+@node Annex K File Access
+@section Annex K File Access of @code{<stdio.h>}
+@cindex @code{fopen_s}
+@cindex @code{freopen_s}
+@cindex @code{tmpfile_s}
+@cindex @code{tmpnam_s}
+
+The file-access functions of @code{<stdio.h>} (K.3.5.1) are implemented
+in @file{libc/src/annexk/stdio/files_s.c}.  @code{L_tmpnam_s} is 64 and
+@code{TMP_MAX_S} is 10000 (@file{include/bits/annexk_stdio.h}).
+
+@deftypefun errno_t fopen_s (FILE *restrict *restrict @var{streamptr}, const char *restrict @var{filename}, const char *restrict @var{mode})
+Open @var{filename} with access mode @var{mode} and store the stream
+pointer in @code{*@var{streamptr}} (K.3.5.2.1).  A runtime-constraint
+violation occurs when @var{streamptr}, @var{filename} or @var{mode} is
+null, or when @var{mode} is not a valid mode string; on a violation
+@code{*@var{streamptr}} is set to a null pointer and @code{EINVAL} is
+returned.  When the open itself fails, the error of the failed open is
+returned and @code{*@var{streamptr}} remains null.
+
+The mode string is @samp{r}, @samp{w} or @samp{a}, optionally followed
+by any of @samp{+} (update), @samp{b} (binary --- the only supported
+kind of stream), @samp{x} (exclusive creation) and @samp{u}.  The
+@samp{u} flag is an Annex K extension: a file created for writing
+without @samp{u} gets permissions that exclude other users
+(@code{0600}); with @samp{u} it gets the usual @code{0666}
+(@file{libc/src/annexk/stdio/files_s.c}).
+@end deftypefun
+
+@deftypefun errno_t freopen_s (FILE *restrict *restrict @var{newstreamptr}, const char *restrict @var{filename}, const char *restrict @var{mode}, FILE *restrict @var{stream})
+Associate @var{stream} with @var{filename} opened in mode @var{mode},
+as @code{freopen} does, and store the result in
+@code{*@var{newstreamptr}} (K.3.5.2.2).  A null @var{newstreamptr} is a
+violation; so are a null @var{mode}, and a null @var{stream} when
+@var{filename} is not null.  On a violation or a failed reopen
+@code{*@var{newstreamptr}} is set to a null pointer and the error is
+returned.  A null @var{filename} (attempting to change the mode of the
+open file) is not supported: the stream stays associated with its file
+and the call reports success, since nothing was closed.
+@end deftypefun
+
+@deftypefun errno_t tmpfile_s (FILE *restrict *restrict @var{s})
+Create a temporary binary file that is automatically removed when it is
+closed or when the program terminates, and store the stream pointer in
+@code{*@var{s}} (K.3.5.2.3).  A null pointer argument is a violation
+returning @code{EINVAL}; when the file cannot be created the error of
+the failed creation is returned and @code{*@var{s}} is null.
+@end deftypefun
+
+@deftypefun errno_t tmpnam_s (char *restrict @var{s}, rsize_t @var{maxsize})
+Generate a string in @var{s} that is a valid file name and is not the
+name of an existing file (K.3.5.2.4).  A violation occurs when @var{s}
+is null, when @var{maxsize} is 0 or greater than @code{RSIZE_MAX}, or
+when the generated name does not fit in @var{maxsize} elements
+(including the terminator); on a violation @code{@var{s}[0]} is set to
+@code{'\0'} (when @var{s} is not null and @var{maxsize} is valid) and
+@code{EINVAL} is returned.  When no unique name could be generated the
+function returns @code{-1} without calling the handler.
+@end deftypefun
+
+@node Annex K Formatted Output
+@section Annex K Formatted Output
+@cindex @code{printf_s}
+@cindex @code{fprintf_s}
+@cindex @code{sprintf_s}
+@cindex @code{snprintf_s}
+@cindex @code{vprintf_s}
+@cindex @code{vfprintf_s}
+@cindex @code{vsprintf_s}
+@cindex @code{vsnprintf_s}
+
+The formatted output functions of @code{<stdio.h>} (K.3.5.3.1,
+K.3.5.3.3--K.3.5.3.8) run the shared formatting core of the plain
+@code{printf} family in strict mode
+(@file{libc/src/printf/core.c}, driven from
+@file{libc/src/annexk/stdio/printf_s.c}).  In strict mode a @code{%n}
+conversion in the format string, or a null pointer passed for a
+@code{%s} or @code{%ls} conversion, is a runtime-constraint violation:
+the handler is called exactly once and no further output is produced.
+
+@deffn Function int fprintf_s (FILE *restrict @var{stream}, const char *restrict @var{format}, @dots{})
+@deffnx Function int printf_s (const char *restrict @var{format}, @dots{})
+@deffnx Function int vfprintf_s (FILE *restrict @var{stream}, const char *restrict @var{format}, va_list @var{arg})
+@deffnx Function int vprintf_s (const char *restrict @var{format}, va_list @var{arg})
+Write output to @var{stream} (or to @code{stdout}) under control of
+@var{format}, as the plain functions do.  A null @var{stream} or a null
+@var{format} is a runtime-constraint violation.  On a violation the
+function returns @code{-1}; otherwise it returns the number of
+characters written, or a negative value when the stream reports a write
+error.
+@end deffn
+
+@deffn Function int sprintf_s (char *restrict @var{s}, rsize_t @var{n}, const char *restrict @var{format}, @dots{})
+@deffnx Function int vsprintf_s (char *restrict @var{s}, rsize_t @var{n}, const char *restrict @var{format}, va_list @var{ap})
+Write output into @var{s}, which has room for @var{n} bytes including
+the terminator.  Unlike the plain @code{sprintf}, an output that does
+not fit is an error, not silent truncation.  A runtime-constraint
+violation occurs when @var{s} or @var{format} is
+null, when @var{n} is 0 or greater than @code{RSIZE_MAX}, when the
+format contains @code{%n}, when a @code{%s} or @code{%ls} argument is
+null, or when the output does not fit in @var{n} bytes; on a violation
+@code{@var{s}[0]} is set to @code{'\0'} and the function returns 0.
+Otherwise it returns the number of characters written, not counting the
+terminator.
+@end deffn
+
+@deffn Function int snprintf_s (char *restrict @var{s}, rsize_t @var{n}, const char *restrict @var{format}, @dots{})
+@deffnx Function int vsnprintf_s (char *restrict @var{s}, rsize_t @var{n}, const char *restrict @var{format}, va_list @var{ap})
+Write output into @var{s} with the same constraints as
+@code{sprintf_s}, except that an output longer than @var{n}-1 bytes is
+@emph{not} a violation: the output is truncated, @code{@var{s}[@var{n}-1]}
+is set to @code{'\0'}, and the function returns the length the output
+would have had.  A null @var{s}, a null @var{format}, @var{n} of 0 or
+greater than @code{RSIZE_MAX}, @code{%n} in the format, or a null
+@code{%s}/@code{%ls} argument is a runtime-constraint violation
+returning @code{-1}.
+@end deffn
+
+@node Annex K Formatted Input
+@section Annex K Formatted Input
+@cindex @code{scanf_s}
+@cindex @code{fscanf_s}
+@cindex @code{sscanf_s}
+@cindex @code{vscanf_s}
+@cindex @code{vfscanf_s}
+@cindex @code{vsscanf_s}
+
+The formatted input functions of @code{<stdio.h>} (K.3.5.3.2) run the
+shared scanning core of the plain @code{scanf} family in strict mode
+(@file{libc/src/scanf/scanf.c}, driven from
+@file{libc/src/annexk/stdio/scanf_s.c}).  Two differences from the
+plain family:
+
+@itemize @bullet
+@item
+The @code{c}, @code{s} and @code{[} conversions take a pair of
+arguments --- a pointer to the receiving object and an @code{rsize_t}
+giving its size --- unless the conversion is assignment-suppressed with
+@code{*}.  A receiving object too small for the converted input
+(including the trailing null for @code{s} and @code{[}) is a matching
+failure, not a runtime-constraint violation: the input stops, the first
+byte of the receiving object is set to @code{'\0'}, and the function
+returns the number of conversions made so far.  A size argument of 0,
+however, is a runtime-constraint violation.
+
+@item
+Any null receiving pointer is a runtime-constraint violation, as is a
+null @var{stream}, @var{s} or @var{format}; the function returns
+@code{EOF} on a violation.
+@end itemize
+
+@deffn Function int fscanf_s (FILE *restrict @var{stream}, const char *restrict @var{format}, @dots{})
+@deffnx Function int scanf_s (const char *restrict @var{format}, @dots{})
+@deffnx Function int sscanf_s (const char *restrict @var{s}, const char *restrict @var{format}, @dots{})
+@deffnx Function int vfscanf_s (FILE *restrict @var{stream}, const char *restrict @var{format}, va_list @var{arg})
+@deffnx Function int vscanf_s (const char *restrict @var{format}, va_list @var{arg})
+@deffnx Function int vsscanf_s (const char *restrict @var{s}, const char *restrict @var{format}, va_list @var{arg})
+Read input from @var{stream}, @code{stdin} or the string @var{s} under
+control of @var{format}, as the plain functions do.  The return value
+is the number of input items assigned, @code{EOF} on a
+runtime-constraint violation or an input failure before the first
+conversion, and a number smaller than the number of requested
+conversions on a matching failure.
+@end deffn
+
+@deftypefun char *gets_s (char *@var{s}, rsize_t @var{n})
+Read at most @var{n}-1 characters from @code{stdin} into @var{s},
+stopping at the first newline, which is discarded and not stored
+(K.3.5.4.1).  A null terminator is stored after the last character
+read.  A null @var{s}, or @var{n} of 0 or greater than
+@code{RSIZE_MAX}, is a runtime-constraint violation returning a null
+pointer.  A line longer than @var{n}-1 characters is also a
+runtime-constraint violation: @code{@var{s}[0]} is set to
+@code{'\0'}, the rest of the line is read and discarded, and a null
+pointer is returned.  When end of file is reached before any character
+is read, @code{@var{s}[0]} is set to @code{'\0'} and a null pointer is
+returned.
+@end deftypefun
+
+@node Annex K Time Conversions
+@section Annex K Time Conversions
+@cindex @code{asctime_s}
+@cindex @code{ctime_s}
+@cindex @code{gmtime_s}
+@cindex @code{localtime_s}
+
+The time conversion functions of @code{<time.h>} (K.3.8.2) are
+implemented in @file{libc/src/annexk/time/time_s.c}.  The library has a
+single UTC time scale, so @code{localtime_s} and @code{gmtime_s}
+produce the same broken-down time (@pxref{Broken-Down Time Conversions}).
+
+@deftypefun errno_t asctime_s (char *@var{s}, rsize_t @var{maxsize}, const struct tm *@var{timeptr})
+Convert the broken-down time @code{*@var{timeptr}} into the 26-byte
+string @samp{" Www Mmm dd hh:mm:ss yyyy\n"} and store it in @var{s}
+(K.3.8.2.1).  @var{maxsize} must be at least 26 and at most
+@code{RSIZE_MAX}; the broken-down time must be normalized (each field
+within its usual range, with @code{tm_sec} up to 60) and the calendar
+year must be in @code{[0, 9999]}.  On a violation
+@code{@var{s}[0]} is set to @code{'\0'} (when @var{s} is not null and
+@var{maxsize} is valid) and @code{EINVAL} is returned.
+@end deftypefun
+
+@deftypefun errno_t ctime_s (char *@var{s}, rsize_t @var{maxsize}, const time_t *@var{timer})
+Equivalent to @code{asctime_s(@var{s}, @var{maxsize},
+localtime_s(@var{timer}, ...))} (K.3.8.2.2).  A null @var{s} or
+@var{timer}, or a @var{maxsize} below 26 or above @code{RSIZE_MAX}, is
+a violation returning @code{EINVAL}; when the time cannot be converted
+@code{@var{s}[0]} is set to @code{'\0'} and @code{EINVAL} is returned
+without calling the handler.
+@end deftypefun
+
+@deftypefun {struct tm *} gmtime_s (const time_t *restrict @var{timer}, struct tm *restrict @var{result})
+@deftypefunx {struct tm *} localtime_s (const time_t *restrict @var{timer}, struct tm *restrict @var{result})
+Convert the calendar time @code{*@var{timer}} into a broken-down time
+stored in @code{*@var{result}} and return @var{result} (K.3.8.2.3,
+K.3.8.2.4).  The parameter order follows the C standard: the timer
+first, the result second (not the MSVC order).  A null @var{timer} or
+@var{result} is a violation returning a null pointer.
+@end deftypefun
+
+@node Annex K Multibyte Conversions
+@section Annex K Multibyte Conversions
+@cindex @code{wctomb_s}
+@cindex @code{mbstowcs_s}
+@cindex @code{wcstombs_s}
+
+The bounds-checking multibyte conversions of @code{<stdlib.h>}
+(K.3.6.4.1, K.3.6.5.1, K.3.6.5.2) are implemented in
+@file{libc/src/annexk/mb/stdlib_mb_s.c}.  The string forms start from
+the initial shift state; the encoding is stateless UTF-8.
+
+@deftypefun errno_t wctomb_s (int *restrict @var{status}, char *restrict @var{s}, rsize_t @var{smax}, wchar_t @var{wc})
+Convert @var{wc} into the multibyte sequence stored in @var{s} and
+store the number of bytes written in @code{*@var{status}} (K.3.6.4.1).
+A null @var{s} stores 0 in @code{*@var{status}} (the encoding is not
+state-dependent).  Converting @code{L'\0'} stores a null byte and
+stores 1 in @code{*@var{status}}.  A @var{wc} that does not correspond
+to a valid character sequence stores @code{-1} in
+@code{*@var{status}} and returns @code{EILSEQ} without calling the
+handler.  A null @var{status}, a @var{smax} of 0 or greater than
+@code{RSIZE_MAX} with a non-null @var{s}, or a @var{smax} greater than
+0 with a null @var{s}, is a violation returning @code{EINVAL}; so is a
+sequence that does not fit in @var{smax} bytes.
+@end deftypefun
+
+@deftypefun errno_t mbstowcs_s (size_t *restrict @var{retval}, wchar_t *restrict @var{dst}, rsize_t @var{dstmax}, const char *restrict @var{src}, rsize_t @var{len})
+@deftypefunx errno_t wcstombs_s (size_t *restrict @var{retval}, char *restrict @var{dst}, rsize_t @var{dstmax}, const wchar_t *restrict @var{src}, rsize_t @var{len})
+Convert the string @var{src} into @var{dst}, storing the number of
+converted elements (wide characters for @code{mbstowcs_s}, bytes for
+@code{wcstombs_s}, not counting the terminator) in
+@code{*@var{retval}} (K.3.6.5.1, K.3.6.5.2).  At most @var{len}
+elements are converted; a null @var{dst} with @var{dstmax} of 0 is a
+pure length query and @var{len} is ignored.  When the terminator of
+@var{src} is reached, it is stored in @var{dst} (if it fits),
+@code{*@var{retval}} counts the converted elements and the conversion
+is complete.  When @var{len} elements have been converted without
+reaching the terminator, the conversion stops, @var{dst} is terminated
+and @code{*@var{retval}} counts what was converted.  A null
+@var{retval} or @var{src}, a @var{dstmax} of 0 or greater than
+@code{RSIZE_MAX} with a non-null @var{dst}, or a @var{len} greater
+than @code{RSIZE_MAX}, is a violation returning @code{EINVAL}; so is a
+conversion that cannot store a null terminator within @var{dstmax}
+elements, in which case @code{@var{dst}[0]} is set to 0 and
+@code{*@var{retval}} is set to @code{(size_t)-1}.
+@end deftypefun
+
+@node Annex K Wide Formatted Output
+@section Annex K Wide Formatted Output
+@cindex @code{wprintf_s}
+@cindex @code{fwprintf_s}
+@cindex @code{swprintf_s}
+@cindex @code{snwprintf_s}
+@cindex @code{vwprintf_s}
+@cindex @code{vfwprintf_s}
+@cindex @code{vswprintf_s}
+@cindex @code{vsnwprintf_s}
+
+The wide-character formatted output functions of @code{<wchar.h>}
+(K.3.9.1) run the same strict core as the narrow
+@code{printf_s} family, after translating the wide format string
+(@file{libc/src/annexk/stdio/annexk_vfwprintf_s.c}).  A @code{%n} conversion
+in the format, or a null pointer passed for a @code{%s} or @code{%ls}
+conversion, is a runtime-constraint violation: the handler is called
+exactly once and no further output is produced.
+
+@deffn Function int fwprintf_s (FILE *restrict @var{stream}, const wchar_t *restrict @var{format}, @dots{})
+@deffnx Function int wprintf_s (const wchar_t *restrict @var{format}, @dots{})
+@deffnx Function int vfwprintf_s (FILE *restrict @var{stream}, const wchar_t *restrict @var{format}, va_list @var{arg})
+@deffnx Function int vwprintf_s (const wchar_t *restrict @var{format}, va_list @var{arg})
+Write wide output to @var{stream} (or to @code{stdout}) as the plain
+functions do.  A null @var{stream} or @var{format} is a violation
+returning @code{-1}; otherwise the functions return the number of wide
+characters written, or @code{-1} when the stream reports a write error.
+@end deffn
+
+@deffn Function int swprintf_s (wchar_t *restrict @var{s}, rsize_t @var{n}, const wchar_t *restrict @var{format}, @dots{})
+@deffnx Function int vswprintf_s (wchar_t *restrict @var{s}, rsize_t @var{n}, const wchar_t *restrict @var{format}, va_list @var{ap})
+Write wide output into @var{s}, which has room for @var{n} wide
+characters including the terminator.  A runtime-constraint violation
+occurs when @var{s} or @var{format} is null, when @var{n} is 0 or
+greater than @code{RSIZE_MAX}, when the format contains @code{%n},
+when a @code{%s} or @code{%ls} argument is null, or when the output
+does not fit in @var{n} wide characters; on a violation
+@code{@var{s}[0]} is set to @code{L'\0'} and the function returns 0
+for the argument violations and @code{-1} when the output does not
+fit.  Otherwise it returns the number of wide characters written, not
+counting the terminator.
+@end deffn
+
+@deffn Function int snwprintf_s (wchar_t *restrict @var{s}, rsize_t @var{n}, const wchar_t *restrict @var{format}, @dots{})
+@deffnx Function int vsnwprintf_s (wchar_t *restrict @var{s}, rsize_t @var{n}, const wchar_t *restrict @var{format}, va_list @var{ap})
+Write wide output into @var{s} with the same constraints as
+@code{swprintf_s}, except that an output longer than @var{n}-1 wide
+characters is @emph{not} a violation: the output is truncated,
+@code{@var{s}[@var{n}-1]} is set to @code{L'\0'}, and the function
+returns the length the output would have had.  Argument violations
+return @code{-1}.
+@end deffn
+
+@node Annex K Wide Formatted Input
+@section Annex K Wide Formatted Input
+@cindex @code{wscanf_s}
+@cindex @code{fwscanf_s}
+@cindex @code{swscanf_s}
+@cindex @code{vwscanf_s}
+@cindex @code{vfwscanf_s}
+@cindex @code{vswscanf_s}
+
+The wide-character formatted input functions of @code{<wchar.h>}
+(K.3.9.1.2) apply the same runtime constraints as the narrow
+@code{scanf_s} family: the @code{c}, @code{s} and @code{[}
+conversions take a pair of arguments (pointer, @code{rsize_t} size)
+unless assignment-suppressed, a receiving object too small for the
+converted input is a matching failure that stores a null wide
+terminator and stops the input, and any null receiving pointer, null
+@var{stream}, @var{s} or @var{format} is a violation returning
+@code{EOF} (@file{libc/src/annexk/stdio/annexk_vfwscanf_s.c}).
+
+@deffn Function int fwscanf_s (FILE *restrict @var{stream}, const wchar_t *restrict @var{format}, @dots{})
+@deffnx Function int wscanf_s (const wchar_t *restrict @var{format}, @dots{})
+@deffnx Function int swscanf_s (const wchar_t *restrict @var{ws}, const wchar_t *restrict @var{format}, @dots{})
+@deffnx Function int vfwscanf_s (FILE *restrict @var{stream}, const wchar_t *restrict @var{format}, va_list @var{arg})
+@deffnx Function int vwscanf_s (const wchar_t *restrict @var{format}, va_list @var{arg})
+@deffnx Function int vswscanf_s (const wchar_t *restrict @var{ws}, const wchar_t *restrict @var{format}, va_list @var{arg})
+Read wide input from @var{stream}, @code{stdin} or the wide string
+@var{ws} under control of @var{format}, as the plain functions do.
+The return value is the number of input items assigned, @code{EOF} on
+a runtime-constraint violation or an input failure before the first
+conversion, and a number smaller than the number of requested
+conversions on a matching failure.
+@end deffn
+
+@node Annex K Wide String Conversions
+@section Annex K Wide String Conversions
+@cindex @code{wcrtomb_s}
+@cindex @code{mbsrtowcs_s}
+@cindex @code{wcsrtombs_s}
+
+The restartable bounds-checking conversions of @code{<wchar.h>}
+(K.3.9.3.1.1, K.3.9.3.2.1, K.3.9.3.2.2) are implemented in
+@file{libc/src/annexk/wchar_io/mbconv_s.c}.  Unlike the plain restartable
+functions, the @code{_s} forms report the converted count through
+@code{*@var{retval}}; an encoding error is not a runtime-constraint
+violation (no handler call), it only sets @code{*@var{retval}} to
+@code{(size_t)-1} and returns @code{EILSEQ}.
+
+@deftypefun errno_t wcrtomb_s (size_t *restrict @var{retval}, char *restrict @var{s}, rsize_t @var{smax}, wchar_t @var{wc}, mbstate_t *restrict @var{ps})
+Convert @var{wc} into the multibyte sequence stored in @var{s},
+respecting the conversion state @code{*@var{ps}}, and store the number
+of bytes written in @code{*@var{retval}} (K.3.9.3.1.1).  A null
+@var{s} is a length query: @code{*@var{retval}} receives 1 and the
+conversion state returns to the initial state.  Converting
+@code{L'\0'} stores a null byte, stores 1 in @code{*@var{retval}} and
+resets the conversion state.  A @var{wc} that is not a valid Unicode
+scalar value sets @code{*@var{retval}} to @code{(size_t)-1} and
+returns @code{EILSEQ} without calling the handler.  A null
+@var{retval} or @var{ps}, a @var{smax} of 0 or greater than
+@code{RSIZE_MAX} with a non-null @var{s}, or a @var{smax} greater than
+0 with a null @var{s}, is a violation returning @code{EINVAL}; so is a
+sequence that does not fit in @var{smax} bytes.
+@end deftypefun
+
+@deftypefun errno_t mbsrtowcs_s (size_t *restrict @var{retval}, wchar_t *restrict @var{dst}, rsize_t @var{dstmax}, const char **restrict @var{src}, rsize_t @var{len}, mbstate_t *restrict @var{ps})
+@deftypefunx errno_t wcsrtombs_s (size_t *restrict @var{retval}, char *restrict @var{dst}, rsize_t @var{dstmax}, const wchar_t **restrict @var{src}, rsize_t @var{len}, mbstate_t *restrict @var{ps})
+Convert the string pointed to by @code{*@var{src}} into @var{dst},
+storing the number of converted elements (wide characters for
+@code{mbsrtowcs_s}, bytes for @code{wcsrtombs_s}, not counting the
+terminator) in @code{*@var{retval}} (K.3.9.3.2.1, K.3.9.3.2.2).  At
+most @var{len} elements are converted; a null @var{dst} with
+@var{dstmax} of 0 is a pure length query and @var{len} is ignored.
+When the terminator of the source string is reached, it is stored in
+@var{dst} (if it fits), @code{*@var{src}} is set to a null pointer and
+the conversion is complete.  When @var{len} elements have been
+converted without reaching the terminator, the conversion stops,
+@var{dst} is terminated and @code{*@var{src}} points past the last
+element converted.  A null @var{retval}, @var{src},
+@code{*@var{src}} or @var{ps}, a @var{dstmax} of 0 or greater than
+@code{RSIZE_MAX} with a valid @var{dst}, or a @var{len} greater than
+@code{RSIZE_MAX}, is a runtime-constraint violation returning
+@code{EINVAL}; so is a conversion that cannot store a null terminator
+within @var{dstmax} elements, in which case @code{@var{dst}[0]} is set
+to 0 and @code{@var{retval}} is set to @code{(size_t)-1}.
+@end deftypefun

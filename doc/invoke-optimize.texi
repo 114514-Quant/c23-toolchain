@@ -1,0 +1,276 @@
+@c doc/invoke-optimize.texi
+@node Optimize Options
+@section Optimize Options
+@cindex optimization levels
+@cindex optimization, controlling
+
+c23cc has three optimization levels, 0, 1 and 2.  Level 0 passes the IR
+produced by lowering to code generation unchanged; level 1 runs a small
+pipeline of provably sound rewrites over it; level 2 adds module-level
+function inlining and the data-flow passes (common-subexpression
+elimination and loop optimisations) around the level-1 pipeline.  Code
+generation, register allocation, and the instruction selection are
+identical at every level.  The default, when no @option{-O} option is
+given, is level 0 (@file{C23/Driver/Options.lean}).
+
+@table @code
+@item -O0
+@opindex O0
+Select level 0: no optimization.  The IR is handed to code generation
+exactly as the lowering produced it (@file{C23/Opt/Pipeline.lean}).
+
+@item -O
+@itemx -O1
+@itemx -Os
+@itemx -Oz
+@itemx -Og
+@opindex O
+@opindex O1
+@opindex Os
+@opindex Oz
+@opindex Og
+Select level 1.
+
+@item -O2
+@itemx -O3
+@itemx -Ofast
+@opindex O2
+@opindex O3
+@opindex Ofast
+Select level 2.
+
+@item -O@var{n}
+@opindex O@var{n}
+Any other argument consisting only of decimal digits (for example
+@option{-O4} or @option{-O9000}) also selects level 2: there is no
+level above 2, and the number is not interpreted further.
+@end table
+
+@noindent
+An @option{-O} argument that is neither a known level nor a
+non-negative integer (for example @option{-Ofoo}) is rejected with
+@samp{c23cc: error: argument to '-O' is not a non-negative integer or a
+known level ('...')} and exit status 1.  When several @option{-O}
+options are given, the last one wins.
+
+Level 1 runs, per function, constant folding, control-flow
+simplification, the scalar optimisations, and a final fold
+(@file{C23/Opt/Pipeline.lean}).  Level 2 first inlines function calls
+at the module level, then runs per function: fold, control-flow
+simplification, scalar optimisations, common-subexpression
+elimination, loop optimisations, scalar optimisations again,
+control-flow simplification again, and a final fold.  Every pass
+result is translation-validated: a function (or module, for inlining)
+is replaced by the pass output only if @code{IR.verifyFunc} /
+@code{IR.verifyModule} accepts it, otherwise the input is kept, so a
+buggy pass can make code slower but never ill-formed.
+
+@menu
+* Constant Folding and Algebraic Rewrites::
+* Control-Flow Simplification::
+* Scalar Optimisations::
+* Common-Subexpression Elimination::
+* Loop Optimisations::
+* Function Inlining::
+* Optimiser Baseline Results::
+@end menu
+
+@node Constant Folding and Algebraic Rewrites
+@subsection Constant Folding and Algebraic Rewrites
+@cindex constant folding
+@cindex algebraic rewrites
+
+The folding pass (@file{C23/Opt/Fold.lean}) rewrites one instruction at
+a time, in two ways:
+
+@itemize @bullet
+@item
+@emph{Constant folding.}  When both operands of an integer binary
+operation are immediates, the operation is evaluated at compile time
+with the reference semantics @code{Spec.evalIntBin}; the @code{bin}
+instruction is replaced by a copy of the folded value.  Operations
+whose reference value is undefined (for example division by zero, or
+@code{INT_MIN / -1}) are left unfolded.
+
+@item
+@emph{Algebraic rewrites} of the form @code{x op c} with a constant
+right operand @code{c}: @code{x + 0} and @code{x - 0} to @code{x};
+@code{x * 0} to @code{0}; @code{x * 1} to @code{x}; @code{x * 2^k} to
+@code{x << k} (when @code{k} is the exact base-2 logarithm of @code{c}
+and @code{k} is smaller than the operand width); @code{x | 0},
+@code{x ^ 0}, and @code{x << 0} to @code{x}; @code{x & 0} to @code{0};
+@code{x / 1} to @code{x} (for unsigned division always; for signed
+division only when the width is greater than one, where the reference
+semantics flags @code{INT_MIN / -1} as undefined).  A conditional
+branch on a constant condition becomes an unconditional jump.
+@end itemize
+
+Every rewrite is justified against the @code{BitVec} reference
+semantics by a Lean proof: the obligations @code{Obl.fold_sound},
+@code{Obl.fold_total_basic}, and @code{Obl.rewrite_sound} are proved in
+@file{C23/Proofs/OptFold.lean}.  For example, @code{return x * 1;}
+lowers at level 0 to
+
+@smallexample
+  %1 = load i32 $slot0
+  %2 = mul i32 %1, 1
+  ret %2
+@end smallexample
+
+@noindent
+and level 1 folds the @code{mul} away and propagates the copy, leaving
+only @code{ret %0} (@pxref{Developer Options}, for the IR dumps that
+show the difference).
+
+@node Control-Flow Simplification
+@subsection Control-Flow Simplification
+@cindex control-flow simplification
+
+The CFG pass (@file{C23/Opt/CFG.lean}) cleans up the control-flow
+graph of each function with five passes (four kinds of
+transformation), applied in the order unreachable-block removal, jump
+threading, unreachable-block removal again, block merging, and
+dead-instruction elimination:
+
+@itemize @bullet
+@item
+@emph{Unreachable-block removal}: blocks not reachable from the entry
+block are dropped.
+
+@item
+@emph{Jump threading}: a jump to a block that is empty and ends in a
+jump is redirected to the ultimate target.
+
+@item
+@emph{Block merging}: a block ending in @code{jmp L} absorbs the block
+@code{L} when @code{L} is not the entry block, is not the jumping block
+itself, that jump is @code{L}'s only predecessor, and @code{L}'s own
+terminator does not jump back to @code{L}.
+
+@item
+@emph{Dead-instruction elimination}: a pure instruction (@code{bin},
+@code{un}, @code{cmp}, @code{conv}, @code{copy}) whose result is never
+read is removed.  @code{memcpy}, @code{memzero},
+loads, stores, calls, @code{alloca}, the @code{va_*} instructions, and
+@code{trap} have effects and are always kept.
+@end itemize
+
+@noindent
+The result of the whole pipeline is kept only when it still satisfies
+branch-target existence, label uniqueness, and the entry block's label;
+otherwise the function is returned unchanged (@file{C23/Opt/CFG.lean}).
+The obligations @code{Obl.cfg_targets} and @code{Obl.cfg_entry} are
+proved in @file{C23/Proofs/OptCFG.lean}.
+
+@node Scalar Optimisations
+@subsection Scalar Optimisations
+@cindex mem2reg
+@cindex copy propagation
+@cindex constant propagation
+@cindex dead code elimination
+
+The scalar pass (@file{C23/Opt/SSA.lean}) runs at level 1 after
+control-flow simplification, and at level 2 before the
+common-subexpression pass and again after the loop pass.  It works per
+function in up to three rounds, stopping early when a round leaves the
+function unchanged; each round is
+
+@itemize @bullet
+@item
+@emph{Copy propagation}: uses of a virtual register that is defined
+exactly once by a @code{copy} are replaced by that copy's source, when
+the source itself keeps the same value for the whole function (a
+single-definition register or a pure value such as an immediate).
+
+@item
+@emph{Sparse conditional constant propagation}: a lattice
+(@code{top}/constant/@code{varying}) is propagated over the CFG to a
+fixpoint, optimistic across joins; registers whose value is a known
+constant are substituted, and a conditional branch on a constant
+condition is replaced by an unconditional jump to the taken successor.
+
+@item
+@emph{Promotion of stack slots to registers} (mem2reg): a scalar stack
+slot that never has its address taken and is not accessed across a
+call is promoted to a virtual register, with loads replaced by the
+reaching definition where every predecessor path supplies the same
+definition.
+
+@item
+@emph{Dead-code elimination}: pure instructions whose result is never
+read are removed, iterated with the rewrites above.
+@end itemize
+
+As with the other passes, the result of the whole scalar pipeline is
+kept only when @code{IR.verifyFunc} accepts it; otherwise the function
+enters code generation unchanged (@file{C23/Opt/Pipeline.lean}).
+
+@node Common-Subexpression Elimination
+@subsection Common-Subexpression Elimination
+@cindex common subexpression elimination
+@cindex value numbering
+
+The GVN pass (@file{C23/Opt/GVN.lean}) runs at level 2 only.  It walks
+the dominator tree and replaces a redundant pure instruction or load
+with a copy of a value computed earlier, so the same expression is
+evaluated only once.  Because the IR is not in SSA form, the pass is
+conservative: an expression is reused only when every register involved
+has exactly one definition in the whole function, loads are
+value-numbered only within one basic block and never across a store,
+call, atomic operation or barrier, and atomic operations drop every
+table entry.  Identical-operand integer operations are folded on the
+spot (@code{x ^ x} to @code{0}, @code{x - x} to @code{0}, @code{x & x}
+to @code{x}, @code{x | x} to @code{x}).
+
+@node Loop Optimisations
+@subsection Loop Optimisations
+@cindex loop invariant code motion
+@cindex strength reduction
+
+The loop pass (@file{C23/Opt/Loop.lean}) runs at level 2 only.  It
+finds the natural loops of the function (innermost first) and performs
+loop-invariant code motion: a pure instruction whose register operands
+are all defined outside the loop is hoisted into a fresh preheader
+block.  Divisions, remainders and shifts are hoisted only when their
+possibly-trapping operand is a constant that cannot trap.  In loop
+bodies, strength reduction rewrites @code{x * c} with a suitable
+integer constant @code{c} into shifts and add/sub.
+
+@node Function Inlining
+@subsection Function Inlining
+@cindex inlining
+
+The inlining pass (@file{C23/Opt/Inline.lean}) runs at level 2 only,
+before the per-function passes.  It inlines direct calls of small
+non-recursive functions defined in the same module.  @code{static} and
+@code{inline} functions get a larger size budget than other functions;
+@code{always_inline} functions are inlined whenever possible.  A callee
+is never inlined when it is variadic, uses dynamic stack allocation,
+varargs support or inline assembly, carries @code{noinline}, or is
+(transitively) recursive.  The callee is kept when it is still
+referenced or has external linkage.
+
+@node Optimiser Baseline Results
+@subsection Optimiser Baseline Results
+@cindex benchmarks
+
+The optimisation benchmarks (@file{reports/p2/bench.md}, generated by
+@code{scripts/p2/bench.py}) measure whole-process wall-clock time of
+kernel-style programs compiled with the bundled toolchain, five
+timed runs per configuration, minimum reported.  Representative
+results on the reference machine (Linux x86_64, shared 8-vCPU; absolute
+numbers are indicative, compare configurations of the same program):
+
+@multitable @columnfractions .20 .20 .20 .20
+@item program @tab c23cc -O0 @tab c23cc -O1 @tab c23cc -O2
+@item search @tab 2.911s @tab 1.918s @tab 1.784s
+@item sieve @tab 1.741s @tab 1.411s @tab 1.600s
+@item vm @tab 2.231s @tab 2.045s @tab 1.845s
+@item hash @tab 2.145s @tab 2.020s @tab 2.052s
+@item sort @tab 0.870s @tab 0.900s @tab 0.911s
+@end multitable
+
+Level 1 and level 2 improve runtime on loop-heavy code (search, sieve,
+vm) and leave call- or memory-bound programs roughly unchanged; the
+optimiser never makes a program slower by more than a few percent on
+these kernels.

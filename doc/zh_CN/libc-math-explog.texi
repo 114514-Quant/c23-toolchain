@@ -1,0 +1,518 @@
+@c doc/zh_CN/libc-math-explog.texi -- DOC-LIBC-MATH2（简体中文版，译自 doc/libc-math-explog.texi）
+@node Mathematics Exponential and Power Functions
+@section 指数与幂函数
+
+@cindex 指数函数
+@cindex 对数函数
+@cindex 幂函数
+@cindex math.h 头文件
+
+本节记录由 C 库实现的 @code{<math.h>}（C23 第 7.12.6 与 7.12.7 节）的指数、对数与幂函数。它们全部在 @file{include/math.h} 中声明，并定义于 @file{libc/src/math/trans} 目录中；每个基础名都有三种浮点类型版本，如 @code{exp}、@code{expf} 与 @code{expl}：
+
+@multitable @columnfractions 0.32 0.34 0.34
+@headitem Double @tab Float @tab Long double
+@item @code{exp} @tab @code{expf} @tab @code{expl}
+@item @code{expm1} @tab @code{expm1f} @tab @code{expm1l}
+@item @code{exp2} @tab @code{exp2f} @tab @code{exp2l}
+@item @code{exp10} @tab @code{exp10f} @tab @code{exp10l}
+@item @code{exp2m1} @tab @code{exp2m1f} @tab @code{exp2m1l}
+@item @code{exp10m1} @tab @code{exp10m1f} @tab @code{exp10m1l}
+@item @code{log} @tab @code{logf} @tab @code{logl}
+@item @code{log1p} / @code{logp1} @tab @code{log1pf} / @code{logp1f} @tab @code{log1pl} / @code{logp1l}
+@item @code{log2} @tab @code{log2f} @tab @code{log2l}
+@item @code{log10} @tab @code{log10f} @tab @code{log10l}
+@item @code{log2p1} @tab @code{log2p1f} @tab @code{log2p1l}
+@item @code{log10p1} @tab @code{log10p1f} @tab @code{log10p1l}
+@item @code{pow} @tab @code{powf} @tab @code{powl}
+@item @code{powr} @tab @code{powrf} @tab @code{powrl}
+@item @code{pown} @tab @code{pownf} @tab @code{pownl}
+@item @code{rootn} @tab @code{rootnf} @tab @code{rootnl}
+@item @code{compoundn} @tab @code{compoundnf} @tab @code{compoundnl}
+@item @code{hypot} @tab @code{hypotf} @tab @code{hypotl}
+@item @code{cbrt} @tab @code{cbrtf} @tab @code{cbrtl}
+@item @code{rsqrt} @tab @code{rsqrtf} @tab @code{rsqrtl}
+@end multitable
+
+C23 在此组中的新增函数有 @code{exp10}、@code{exp2m1}、@code{exp10m1}、@code{logp1}、@code{log2p1}、@code{log10p1}、@code{powr}、@code{pown}、@code{rootn}、@code{compoundn} 与 @code{rsqrt}；其余名称来自 C99。错误处理遵循 @ref{Error Handling for Exponential and Logarithmic Functions} 中描述的模型；@code{float} 与 @code{long double} 变体的实现见 @ref{Float and Long Double Variants of Exponential Functions}。
+
+@menu
+* Error Handling for Exponential and Logarithmic Functions::
+* Float and Long Double Variants of Exponential Functions::
+* Exponential Function exp::
+* expm1::
+* exp2::
+* exp10::
+* log::
+* log1p::
+* log2p1 log10p1::
+* exp2m1 exp10m1::
+* log2::
+* log10::
+* pow::
+* powr::
+* powi::
+* rootn::
+* rsqrt::
+* cbrt::
+* hypot::
+* compoundn::
+@end menu
+
+@node Error Handling for Exponential and Logarithmic Functions
+@subsection 指数与对数函数的错误处理
+
+@cindex errno，数学函数
+@cindex 定义域错误
+@cindex 值域错误
+
+本节中的每个函数都通过 @file{include/math.h} 中 @code{math_errhandling} 承诺的两种机制报告错误，该宏定义为 @code{(MATH_ERRNO | MATH_ERREXCEPT)}：浮点异常标志在 x87/SSE 硬件上引发，同时设置 @code{errno}。共享的错误辅助函数定义在 @file{libc/src/math/trans/matherr.c} 中。
+
+@table @code
+@item 定义域错误（@code{__math_invalid}）
+结果为安静 NaN，@code{errno} 置为 @code{EDOM} 并引发 @code{FE_INVALID}。这用于负实参的 @code{log}、底数为负且指数非整数的 @code{pow}，以及类似情形。
+
+@item 上溢（@code{__math_oflow}）
+结果为 @code{HUGE_VAL}（正或负无穷，取决于符号实参），@code{errno} 置为 @code{ERANGE} 并引发 @code{FE_OVERFLOW}。
+
+@item 下溢（@code{__math_uflow}）
+结果为零，@code{errno} 置为 @code{ERANGE}，并引发 @code{FE_UNDERFLOW}。
+
+@item 极点错误（@code{__math_divzero}）
+结果为带符号的无穷，@code{errno} 置为 @code{ERANGE} 并引发 @code{FE_DIVBYZERO}。这用于 @code{log(0)} 与 @code{pow(0, negative)}。
+@end table
+
+这些辅助例程通过求值一个 volatile 表达式（@file{libc/src/math/trans/mconf.h} 中的 @code{fp_barrier}）来引发硬件异常，因此即使编译器将外围表达式常量折叠，标志也保持正确。个别函数在几处偏离此方案，这些偏离在源码中可见，并在相应小节中特别指出：@code{expm1} 的上溢与 @code{log10} 的极点不设置 @code{errno}；查表函数在次正规数范围内的结果由一条引发 @code{FE_UNDERFLOW} 而不设置 @code{errno} 的特殊路径产生。
+
+@c Resolved against N3220 7.12.1p6: on underflow, whether errno acquires
+@c ERANGE and whether the "underflow" exception is raised are both
+@c implementation-defined, so the specialcase() path in exp.c/exp2.c/pow.c
+@c (which raises FE_UNDERFLOW via fp_force_eval but never sets errno) is a
+@c permitted implementation choice, not an oversight.  The argument windows
+@c of the specialcase() helpers differ between exp, exp2 and pow, which is
+@c allowed for the same reason.
+
+@node Float and Long Double Variants of Exponential Functions
+@subsection 指数函数的 float 与 long double 变体
+
+@cindex 数学函数的 float 变体
+@cindex 数学函数的 long double 变体
+@cindex 数学函数的精度
+
+唯一的实现是后续小节描述的 @code{double} 内核：每个 @code{float} 变体在 @file{libc/src/math/trans/float_variants.c} 中定义为将实参加宽到 @code{double}、应用 @code{double} 内核、再把结果一次性舍入到 @code{float}；每个 @code{long double} 变体在 @file{libc/src/math/trans/longdouble_variants.c} 中定义为将实参收窄到 @code{double}、应用 @code{double} 内核、再把结果加宽回 @code{long double}。
+
+这对精度有直接影响。@code{float} 变体的精度约为 @code{float} 的 1 ulp，因为 @code{double} 内核的精度约为 @code{double} 的 1 ulp，远低于 float 的分辨率；凡 double 结果可被 float 精确表示之处，结果都是精确的（例如 @code{exp2f(10)} 恰好返回 @code{1024}）。另一方面，@code{long double} 变体在 @code{double} 之外@emph{不}提供任何额外精度：实参先被收窄到 @code{double}，因此尾数有效位超过 53 位的 @code{expl} 实参在任何计算开始之前就丢失了低位，结果就是加宽后的 @code{double} 结果。需要 x87 80 位 @code{long double} 格式额外精度的代码无法从这些函数中获得它。
+
+@node Exponential Function exp
+@subsection exp 函数
+
+@cindex exp 函数
+@cindex 自然指数
+
+@code{exp(@var{x})} 返回 e 的 @var{x} 次幂。它在 @file{include/math.h} 中声明为 @code{double exp(double)}、@code{float expf(float)} 与 @code{long double expl(long double)}。
+
+双精度内核定义于 @file{libc/src/math/trans/exp.c}，是经 musl（@file{libc/src/math/trans/mconf.h}）取自 Arm optimized-routines 库的查表算法。实参按 @code{x = k*ln2/N + r} 归约，取 @code{N = 128}（@file{libc/src/math/trans/exp_data.h} 中的 @code{EXP_TABLE_BITS}）；@code{2^(k/N)} 由 128 对缩放/尾项表值重建，@code{exp(r)} 按五次多项式求值。@file{libc/src/math/trans/exp.c} 中的注释将本工具链所编译的非 FMA 路径（未定义 @code{__FP_FAST_FMA}）的最坏情况误差限定在 @code{0.5 + 1.11/N} ulp 以内，约 0.51 ulp。
+
+特殊值：
+
+@table @code
+@item exp(+0) 与 exp(-0)
+返回 @code{+1}。
+@item exp(+inf)
+返回 @code{+inf}。
+@item exp(-inf)
+返回 @code{+0}。
+@item exp(x)，x 为大正数
+上溢为 @code{+inf}，@var{x} 超过约 709.78（@code{DBL_MAX} 的对数）；上溢辅助函数将 @code{errno} 置为 @code{ERANGE}。
+@item exp(x)，x 为大负数
+下溢：次正规数范围的结果由一条引发 @code{FE_UNDERFLOW} 的特殊路径产生；舍入为零的结果经下溢辅助函数将 @code{errno} 置为 @code{ERANGE}。例如 @code{exp(-746)} 返回 @code{+0}。
+@end table
+
+@code{exp(NaN)} 返回安静 NaN。@file{tests/c/libc/math2/exp.c} 与 @file{tests/c/libc/w5_math2/exp.c} 中的测试以 1 到 2 ulp 的容差检查基本值，并逐位检查特殊值。
+
+@node expm1
+@subsection expm1 函数
+
+@cindex expm1 函数
+
+@code{expm1(@var{x})} 返回 @code{exp(@var{x}) - 1}，其计算方式保证即使 @code{exp(@var{x})} 接近 1 结果也保持精确。它在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+双精度内核定义于 @file{libc/src/math/trans/expm1.c}，是 FDLIBM 算法（Sun Microsystems，经 FreeBSD 与 musl）：实参按 @code{x = k*ln2 + r} 归约，@code{|r| <= 0.5*ln2}，@code{expm1(r)} 按五次有理逼近求值；对小 @code{|k|} 采用单独的缩放回策略以避免相消。源码注释将误差限定在 1 ulp 以内。
+
+特殊值：
+
+@table @code
+@item expm1(+0)
+返回 @code{+0}；@code{expm1(-0)} 返回 @code{-0}。
+@item expm1(x)，|x| < 2^-54
+返回 @var{x} 本身（指数在结果的分辨率内为 1）。
+@item expm1(x)，x < -56*ln2（约 -38.8）
+返回 @code{-1}（指数完全下溢）。
+@item expm1(x)，x 为上溢阈值以上的值
+上溢为 @code{+inf}。注意 @file{libc/src/math/trans/expm1.c} 中的这条路径将实参乘以 @code{0x1p1023} 而不是调用上溢辅助函数，因此会引发上溢标志但 @code{errno} @emph{不会}被置为 @code{ERANGE}，与 @code{exp} 不同。
+@item expm1(+inf)
+返回 @code{+inf}。@code{expm1(-inf)} 返回 @code{-1}。
+@end table
+
+@code{expm1(NaN)} 返回安静 NaN。@file{tests/c/libc/math2/expm1.c} 中的测试使用 2 ulp 的容差。
+
+@node exp2
+@subsection 以 2 为底的指数函数 exp2
+
+@cindex exp2 函数
+@cindex 2 的幂
+
+@code{exp2(@var{x})} 返回 2 的 @var{x} 次幂。它在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+双精度内核定义于 @file{libc/src/math/trans/exp2.c}，使用与 @code{exp} 相同的查表方法（@code{EXP_TABLE_BITS} 为 7，因此表有 128 项，见 @file{libc/src/math/trans/exp_data.h}；@code{2^r} 的五次多项式）。@file{libc/src/math/trans/exp2.c} 中的注释将最坏情况误差限定在 @code{0.5 + 0.86/N} ulp 以内，无 FMA 时约 0.51 ulp。由于归约对整数实参是精确的，@code{exp2} 对每个结果可表示的整数 @var{x} 都返回精确的 2 的幂；@file{tests/c/libc/math2/exp2.c} 中的测试逐位检查整数实参（例如 @code{exp2(63)}），非整数实参用 2 ulp 的容差。
+
+特殊值：
+
+@table @code
+@item exp2(+0) 与 exp2(-0)
+返回 @code{+1}。
+@item exp2(+inf)
+返回 @code{+inf}。
+@item exp2(-inf)
+返回 @code{+0}。
+@item exp2(x)，x >= 1024
+上溢为 @code{+inf}，@code{errno} 置为 @code{ERANGE}。
+@item exp2(x)，x <= -1075
+下溢为 @code{+0}；在使用的范围内下溢辅助函数将 @code{errno} 置为 @code{ERANGE}。
+@end table
+
+@node exp10
+@subsection 以 10 为底的指数函数 exp10
+
+@cindex exp10 函数
+@cindex 10 的幂
+
+@code{exp10(@var{x})} 返回 10 的 @var{x} 次幂。它是 C23 新增函数，在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+双精度内核定义于 @file{libc/src/math/trans/exp10.c}。对 @code{|x| <= 22} 的整数实参，它从 10 的幂表中返回精确值（因此 @code{exp10(1)} 恰好是 @code{10}，@code{exp10(2)} 恰好是 @code{100}）；对负整数，倒数被正确舍入。所有其他实参按 @code{pow(10.0, x)} 计算，它经由 @file{libc/src/math/trans/pow.c} 的 @code{pow} 内核以双双精度携带对数，因此精度约为 0.54 ulp。
+
+特殊值：
+
+@table @code
+@item exp10(+0) 与 exp10(-0)
+返回 @code{+1}。
+@item exp10(+inf)
+返回 @code{+inf}。
+@item exp10(-inf)
+返回 @code{+0}。
+@item exp10(x)，x >= 309
+上溢为 @code{+inf}，@code{errno} 置为 @code{ERANGE}（经由 @code{pow} 的上溢路径）。
+@item exp10(x)，x 为非常小的负数
+下溢为 @code{+0}，@var{x} 低于约 -324。
+@end table
+
+@node log
+@subsection 自然对数函数 log
+
+@cindex log 函数
+@cindex 自然对数
+
+@code{log(@var{x})} 返回 @var{x} 的自然对数。它在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+双精度内核定义于 @file{libc/src/math/trans/log.c}，是 musl（Arm optimized-routines）查表方法：接近 1 的实参（@code{0x1.09p-4} 以内）由专用的 12 次多项式处理，最坏情况误差约 0.507 ulp；其余实参按 @code{x = 2^k * z} 归约，其中 @code{z} 落在 128 个区间表（@file{libc/src/math/trans/log_data.h} 中的 @code{LOG_TABLE_BITS = 7}）的某一区间内，对数用 6 次多项式重建。@file{tests/c/libc/math2/log.c} 与 @file{tests/c/libc/w5_math2/w5m05_log.c} 中的测试以 1 到 2 ulp 的容差检查基本值。
+
+特殊值：
+
+@table @code
+@item log(+1)
+返回 @code{+0}。
+@item log(+0) 与 log(-0)
+返回 @code{-inf}；极点辅助函数将 @code{errno} 置为 @code{ERANGE} 并引发 @code{FE_DIVBYZERO}。
+@item log(x)，x < 0
+返回安静 NaN；无效辅助函数将 @code{errno} 置为 @code{EDOM} 并引发 @code{FE_INVALID}。
+@item log(+inf)
+返回 @code{+inf}。
+@end table
+
+@code{log(NaN)} 返回安静 NaN。次正规实参在内部被规范化，因此 @code{log} 在包括 @code{DBL_MIN} 与 @code{DBL_MAX} 在内的整个正数范围内都是精确的。
+
+@node log1p
+@subsection 一加实参的对数
+
+@cindex log1p 函数
+@cindex logp1 函数
+
+@code{log1p(@var{x})} 返回 @code{log(1 + @var{x})}，即使 @var{x} 接近零也精确计算。C23 名称 @code{logp1} 是别名：@file{libc/src/math/trans/c23_log.c} 将 @code{logp1} 简单地定义为对 @code{log1p} 的调用。两个名称及其 @code{f} 与 @code{l} 变体都在 @file{include/math.h} 中声明。
+
+双精度内核定义于 @file{libc/src/math/trans/log1p.c}，是 FDLIBM 算法：对 @code{|x| < 2^-53} 它返回 @var{x} 本身；否则舍入 @code{1 + x}，跟踪修正项 @code{c = (1 + x) - u}，并用与 @code{log} 相同的多项式族对 @code{log(u)} 求值。源码注释将误差限定在 1 ulp 以内。
+
+特殊值：
+
+@table @code
+@item log1p(+0)
+返回 @code{+0}；@code{log1p(-0)} 返回 @code{-0}。
+@item log1p(-1)
+返回 @code{-inf}；极点辅助函数将 @code{errno} 置为 @code{ERANGE} 并引发 @code{FE_DIVBYZERO}。
+@item log1p(x)，x < -1
+返回安静 NaN；无效辅助函数将 @code{errno} 置为 @code{EDOM} 并引发 @code{FE_INVALID}。
+@item log1p(+inf)
+返回 @code{+inf}。@code{log1p(-inf)} 返回 NaN（定义域错误）。
+@end table
+
+@file{tests/c/libc/w5_math2/w5m08_log1p.c} 中的测试检查零附近的精度（例如 @code{log1p(1e-17)} 不得舍入为零），容差为 4 到 8 ulp。
+
+@node log2p1 log10p1
+@subsection 以 2 与以 10 为底的一加实参对数
+
+@cindex log2p1 函数
+@cindex log10p1 函数
+
+@code{log2p1(@var{x})} 返回 @code{log2(1 + @var{x})}，@code{log10p1(@var{x})} 返回 @code{log10(1 + @var{x})}。两者都是 C23 新增函数，在 @file{include/math.h} 中为全部三种浮点类型声明，并定义于 @file{libc/src/math/trans/c23_log.c}。
+
+两者都按 @code{log1p(x) / ln(base)} 计算：在 @code{log1p} 至多 1 ulp 的误差之上多一次舍入，使结果保持在约 1.5 ulp 以内。@code{log2p1} 有一条精确的快速路径：当 @code{1 + x} 是精确的 2 的幂时（仅当 @code{x >= 1} 时可能，此时加法是精确的），函数直接返回整数指数，因此 @code{log2p1(1)}、@code{log2p1(3)} 与 @code{log2p1(7)} 分别逐位精确地返回 @code{1}、@code{2} 与 @code{3}。
+
+特殊值：@code{log2p1(+-0)} 与 @code{log10p1(+-0)} 返回实参本身；@code{log2p1(-1)} 是极点，返回 @code{-inf}，@code{errno} 置为 @code{ERANGE} 并引发 @code{FE_DIVBYZERO}（@code{log10p1(-1)} 经由 @code{log1p} 到达同一极点）；小于 @code{-1} 的实参返回 NaN，@code{errno} 置为 @code{EDOM}；@code{+inf} 原样传播，@code{-inf} 是定义域错误。
+
+@node exp2m1 exp10m1
+
+@subsection 以 2 与以 10 为底的指数减一函数
+
+@cindex exp2m1 函数
+@cindex exp10m1 函数
+
+@code{exp2m1(@var{x})} 返回 @code{2^@var{x} - 1}，@code{exp10m1(@var{x})} 返回 @code{10^@var{x} - 1}。两者都是 C23 新增函数，在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+两者都定义于 @file{libc/src/math/trans/c23_exp.c}（同一文件也包含 @code{exp10m1}），并采用两种区间划分使总误差保持在约 1 ulp 以内：对 @code{|x| < 1}（以 10 为底时分别为 @code{|x| < 0.5}），结果为 @code{expm1(x * ln(base))}，它保持 @code{expm1} 在零附近的绝对精度（对 @code{|x| < 2^-53}，结果恰好是舍入后的乘积）；对更大的 @code{|x|}，结果为 @code{exp2(x) - 1}（分别为 @code{exp10(x) - 1}），此时减法是精确的，因为指数至少比 1 大 2。
+
+特殊值：
+
+@table @code
+@item exp2m1(+0) 与 exp2m1(-0)
+分别返回 @code{+0} 与 @code{-0}（零的符号被保留）；对 @code{exp10m1} 同样成立。
+@item exp2m1(x)，x >= 1024
+上溢为 @code{+inf}，@code{errno} 置为 @code{ERANGE}；@code{exp10m1} 在 @var{x} @code{>= 309} 时上溢。
+@item exp2m1(x)，x <= -1075
+返回 @code{-1}，@code{errno} 置为 @code{ERANGE}（指数完全下溢）；@code{exp10m1} 使用阈值 @code{-324}。
+@item exp2m1(-inf)
+返回 @code{-1}；@code{exp2m1(+inf)} 返回 @code{+inf}。
+@end table
+
+@code{exp2m1(NaN)} 与 @code{exp10m1(NaN)} 返回安静 NaN。@file{tests/c/libc/math2/c23_expvar.c} 中的测试对中等实参检查精确值与 2 ulp 容差。
+
+@node log2
+@subsection 以 2 为底的对数函数 log2
+
+@cindex log2 函数
+
+@code{log2(@var{x})} 返回 @var{x} 的以 2 为底的对数。它在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+双精度内核定义于 @file{libc/src/math/trans/log2.c}，是 musl 的查表方法，结构与 @code{log} 相同（@file{libc/src/math/trans/log2_data.h} 中的 @code{LOG2_TABLE_BITS = 6}、专用的近 1 路径、7 次多项式）。@file{libc/src/math/trans/log2.c} 中的注释将最坏情况误差限定在 0.547 ulp（无 FMA 时 0.550 ulp）。由于对数的整数部分是精确计算的，@code{log2} 对精确的 2 的幂返回精确整数；@file{tests/c/libc/w5_math2/w5m06_log2.c} 中的测试逐位检查 @code{log2(4)}、@code{log2(0.25)} 与 @code{log2(1024)}。
+
+特殊值：
+
+@table @code
+@item log2(+1)
+返回 @code{+0}。
+@item log2(+0) 与 log2(-0)
+返回 @code{-inf}；极点辅助函数将 @code{errno} 置为 @code{ERANGE} 并引发 @code{FE_DIVBYZERO}。
+@item log2(x)，x < 0
+返回安静 NaN；无效辅助函数将 @code{errno} 置为 @code{EDOM} 并引发 @code{FE_INVALID}。
+@item log2(+inf)
+返回 @code{+inf}。
+@end table
+
+@code{log2(NaN)} 返回安静 NaN。
+
+@node log10
+@subsection 以 10 为底的对数函数 log10
+
+@cindex log10 函数
+
+@code{log10(@var{x})} 返回 @var{x} 的以 10 为底的对数。它在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+双精度内核定义于 @file{libc/src/math/trans/log10.c}，是 FDLIBM 算法：实参被归约为 @code{2^k * (1+f)}，其中 @code{sqrt(2)/2 <= 1+f <= sqrt(2)}，@code{log(1+f)} 用 7 次多项式求值，结果用 @code{1/ln(10)} 与 @code{log10(2)} 的高/低位拆分在额外精度中缩放。
+
+特殊值：
+
+@table @asis
+@item log10(+1)
+返回 @code{+0}。
+@item log10(+0) 与 log10(-0)
+返回 @code{-inf} 并引发 @code{FE_DIVBYZERO}。注意 @file{libc/src/math/trans/log10.c} 中的这条路径直接计算 @code{-1/(x*x)} 而不是调用极点辅助函数，因此 @code{errno} @emph{不会}被置为 @code{ERANGE}，与 @code{log} 和 @code{log2} 不同。
+@item log10(x)，x < 0
+返回安静 NaN；无效辅助函数将 @code{errno} 置为 @code{EDOM} 并引发 @code{FE_INVALID}。
+@item log10(+inf)
+返回 @code{+inf}。
+@end table
+
+@code{log10(NaN)} 返回安静 NaN。当幂可精确表示时，10 的精确幂返回精确整数（例如 @code{log10(1e300)} 恰好返回 @code{300}）；@file{tests/c/libc/w5_math2/w5m07_log10.c} 中的测试检查这一点，并以 1 到 2 ulp 的容差检查基本值。
+
+@node pow
+@subsection 实数幂函数 pow
+
+@cindex pow 函数
+@cindex 求幂
+
+@code{pow(@var{x}, @var{y})} 返回 @var{x} 的 @var{y} 次幂。它在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+双精度内核定义于 @file{libc/src/math/trans/pow.c}，是 musl（Arm optimized-routines）实现：对数 @code{log(x)} 在额外精度中计算（一个舍入部分与约 15 个附加位的尾部），使用 128 项表（@file{libc/src/math/trans/pow_data.h} 中的 @code{POW_LOG_TABLE_BITS = 7}），乘积 @code{y * log(x)} 用双双精度算术构造，指数用与 @code{exp} 相同的内核求值。源码注释将最坏情况误差限定在 0.54 ulp。整数指数经由同一路径计算，但对数的额外精度使小的整数结果保持精确（例如 @code{pow(2, 10)} 恰好返回 @code{1024}，而 @code{pow(-2, 3)} 恰好返回 @code{-8}）。
+
+特殊值（C23 附录 F.9.4.4 语义，如 @file{libc/src/math/trans/pow.c} 中所实现）：
+
+@table @code
+@item pow(+0, y)，y < 0
+极点：返回 @code{+inf}，当 @var{x} 为 @code{-0} 且 @var{y} 为奇整数时返回 @code{-inf}；极点辅助函数将 @code{errno} 置为 @code{ERANGE} 并引发 @code{FE_DIVBYZERO}。
+@item pow(-0, y)，y < 0 且 y 为奇整数
+返回 @code{-inf}。
+@item pow(x, +0) 与 pow(x, -0)
+对每个 @var{x} 返回 @code{+1}，包括 NaN。
+@item pow(+1, y)
+对每个 @var{y} 返回 @code{+1}，即使 @var{y} 为 NaN。
+@item pow(x, +inf)
+对 @var{x} @code{> 1} 返回 @code{+inf}，对 @var{x} @code{< 1} 返回 @code{+0}。
+@item pow(x, -inf)
+对 @var{x} @code{> 1} 返回 @code{+0}，对 @var{x} @code{< 1} 返回 @code{+inf}。
+@item pow(-1, +inf) 与 pow(-1, -inf)
+返回 @code{+1}。
+@item pow(x, y)，x < 0 且 y 为非整数
+定义域错误：返回安静 NaN，@code{errno} 置为 @code{EDOM} 并引发 @code{FE_INVALID}。
+@item pow(x, y)，x < 0 且 y 为奇/偶整数
+对奇整数 @var{y} 返回 @code{-(|x|^y)}，对偶整数 @var{y} 返回 @code{|x|^y}。
+@item pow(NaN, y)（y != 0）与 pow(x, NaN)（x != 1）
+返回安静 NaN。
+@end table
+
+上溢返回 @code{+inf}（对负奇整数指数返回 @code{-inf}），下溢返回 @code{+0}；两者都通过上溢与下溢辅助函数将 @code{errno} 置为 @code{ERANGE}。@file{tests/c/libc/math2/pow.c} 与 @file{tests/c/libc/w5_math2/w5m09_pow.c} 中的测试以 @code{errno} 与标志检查特殊值，并以 1 到 2 ulp 的容差检查基本值。
+
+@node powr
+@subsection 正底数幂函数 powr
+
+@cindex powr 函数
+
+@code{powr(@var{x}, @var{y})} 计算 @var{x} 的 @var{y} 次幂，要求底数为正。它是 C23 新增函数，在 @file{include/math.h} 中为全部三种浮点类型声明，并定义于 @file{libc/src/math/trans/c23_pow.c}。
+
+对 @code{x > 0}，它按 @code{pow(x, y)} 计算，因而共享 @code{pow} 的精度与上溢/下溢行为。其余情形遵循 C23 7.12.10.9：
+
+@table @code
+@item powr(+0, y)，y > 0
+返回 @code{+0}。
+@item powr(+0, y)，y < 0
+极点：返回 @code{+inf}，@code{errno} 置为 @code{ERANGE}，并经由上溢辅助函数引发 @code{FE_OVERFLOW}。
+@item 其他 x <= 0 或 y 为 NaN 的情形
+定义域错误：返回安静 NaN，@code{errno} 置为 @code{EDOM} 并引发 @code{FE_INVALID}。这涵盖负底数、指数为零或 NaN 的 @code{0}，以及底数为零且指数为 NaN 的情形。
+@end table
+
+对 @code{x > 0}，NaN @var{y} 如在 @code{pow} 中一样安静地传播。
+
+@node powi
+@subsection 整数幂函数 pown
+
+@cindex pown 函数
+
+@code{pown(@var{x}, @var{n})} 返回 @var{x} 的 @var{n} 次整数幂，其中 @var{n} 的类型为 @code{long long}。它是 C23 新增函数，在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+它定义于 @file{libc/src/math/trans/c23_pow.c}，是对 @code{pow(@var{x}, (double)@var{n})} 的直接委托。每个 @code{|n| <= 2^53} 的 @var{n} 都可被 double 精确表示，因此转换是精确的，精度即为 @code{pow} 的精度（0.54 ulp，对可精确表示的整数结果给出精确结果）；对更大的 @var{n}，@var{n} 到 @code{double} 的转换会先舍入。负、零、正指数都遵循 @code{pow} 的规则，包括即使 @var{x} 为 NaN 也有 @code{pown(@var{x}, 0) = 1}，以及极点行为 @code{pown(0, negative)} = @code{+inf}（对 @code{-0} 与奇数 @var{n} 则为 @code{-inf}），此时 @code{errno} 置为 @code{ERANGE}。
+
+@file{tests/c/libc/math2/c23_powvar.c} 与 @file{tests/c/libc/w5_math2/w5m13_pown.c} 中的测试检查精确的整数结果、负底数的符号处理、NaN 与无穷的传播以及上溢/下溢的 @code{errno} 行为。
+
+@node rootn
+@subsection 整数根函数 rootn
+
+@cindex rootn 函数
+
+@code{rootn(@var{x}, @var{q})} 计算 @var{x} 的 @var{q} 次根，其中 @var{q} 的类型为 @code{long long}。它是 C23 新增函数，在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+它在 @file{libc/src/math/trans/c23_pow.c} 中定义如下：
+
+@table @code
+@item q = 0
+定义域错误：返回一个安静 NaN 并将 @code{errno} 置为 @code{EDOM}（C23 7.12.7.8 规定 @code{rootn(x, 0)} 无效）。
+@item q 为奇数
+负的 @var{x} 是有效的，结果保留 @var{x} 的符号。
+@item q 为偶数且 x < 0
+定义域错误：返回一个安静 NaN 并将 @code{errno} 置为 @code{EDOM}。
+@item q = 2 与 q = 4
+用内部正确舍入的平方根（@file{libc/src/math/trans/isqrt.h} 中的 @code{i_sqrt}）计算，后一种情形嵌套调用。
+@item q = 3
+用绝对值的 @code{cbrt} 计算，并带上 @var{x} 的符号。
+@item 其他 q
+按上述符号规则用 @code{pow(|x|, 1/q)} 计算。
+@item q 为负数
+按上述符号规则返回倒数根 @code{1/pow(|x|, 1/-q)}。对 @code{q = -2^63}（即偶数 @code{LLONG_MIN}），负的 @var{x} 返回一个安静 NaN 并引发 @code{FE_INVALID}，但与一般偶数 @var{q} 规则不同，@code{errno} 不被设置。
+@item x = 0
+对奇数 @var{q} 返回与 @var{x} 同号的零，否则返回 @code{+0}；对负的 @var{q}，它是一个返回带符号无穷的极点，并将 @code{errno} 置为 @code{ERANGE}。
+@end table
+
+@file{tests/c/libc/math2/c23_powvar.c} 与 @file{tests/c/libc/w5_math2/w5m15_rootn.c} 中的测试覆盖精确根、符号规则、@code{q = 0} 定义域错误、零与极点以及 @code{errno} 检查。
+
+@node rsqrt
+@subsection 倒数平方根函数 rsqrt
+
+@cindex rsqrt 函数
+
+@code{rsqrt(@var{x})} 返回 @code{1/sqrt(@var{x})}。它是 C23 新增函数，在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+它定义于 @file{libc/src/math/trans/c23_pow.c}，是内部正确舍入平方根 @code{i_sqrt}（@file{libc/src/math/trans/isqrt.h}，一个源自 musl @code{sqrt} 的整数 Goldschmidt 算法，误差低于 0.55 ulp）的倒数，因此精度约为 1 ulp。特殊值：
+
+@table @code
+@item rsqrt(+0)
+极点：返回 @code{+inf}，@code{errno} 置为 @code{ERANGE} 并引发 @code{FE_DIVBYZERO}。
+@item rsqrt(-0)
+极点：返回 @code{-inf}，错误报告相同。
+@item 负实参的 rsqrt
+定义域错误：返回安静 NaN，@code{errno} 置为 @code{EDOM}。
+@item rsqrt(+inf)
+返回 @code{+0}。
+@end table
+
+@code{rsqrt(NaN)} 返回安静 NaN。
+
+@node cbrt
+@subsection 立方根函数 cbrt
+
+@cindex cbrt 函数
+@cindex 立方根
+
+@code{cbrt(@var{x})} 返回 @var{x} 的实立方根。它在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+双精度内核定义于 @file{libc/src/math/trans/cbrt.c}，是 FDLIBM 算法：从实参的位模式导出粗略的 5 位估计，用 @code{1/cbrt(r)} 的四次多项式逼近精化，最后做一次牛顿迭代；@file{libc/src/math/trans/cbrt.c} 中的注释将最终误差限定在 0.667 ulp 以下，因此 @code{cbrt} 不是正确舍入的，但保持在约 1 ulp 以内（@file{tests/c/libc/w5_math2/w5m27_cbrt_sqrt.c} 中的测试允许 1 到 4 ulp，并注明 @code{cbrt} 不必正确舍入）。
+
+与 @code{pow(@var{x}, 1/3)} 不同，@code{cbrt} 接受负实参并返回负根：@code{cbrt(-8)} 恰好是 @code{-2}。特殊值：
+
+@table @code
+@item cbrt(+0) 与 cbrt(-0)
+返回 @code{+0} 与 @code{-0}。
+@item cbrt(+inf) 与 cbrt(-inf)
+返回 @code{+inf} 与 @code{-inf}。
+@item cbrt(NaN)
+返回安静 NaN。
+@end table
+
+@node hypot
+@subsection 斜边函数 hypot
+
+@cindex hypot 函数
+@cindex 欧几里得距离
+
+@code{hypot(@var{x}, @var{y})} 返回 @code{sqrt(@var{x}*@var{x} + @var{y}*@var{y})}，不会过度上溢或下溢。它在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+双精度内核定义于 @file{libc/src/math/trans/hypot.c}，是 musl 实现：实参按大小排序，在非常大或非常小时按 @code{2^700} 或 @code{2^-700} 缩放，使平方不会上溢或下溢；平方用双双精度算术计算（@code{hi}/@code{lo} 拆分），平方根用内部正确舍入的 @code{i_sqrt}（@file{libc/src/math/trans/isqrt.h}）求出。@file{tests/c/libc/math2/hypot.c} 与 @file{tests/c/libc/w5_math2/w5m26_hypot.c} 中的测试检查精确的勾股数、对称性、@code{1e153} 附近实参不会虚假上溢（该处容差 8 ulp，其余 1 ulp 到 2 ulp）以及特殊值。
+
+特殊值：
+
+@table @code
+@item hypot(+inf, y)
+对任意 @var{y}（包括 NaN）返回 @code{+inf}。
+@item hypot(x, +inf)
+对任意 @var{x}（包括 NaN）返回 @code{+inf}。
+@item hypot(NaN, 有限值)
+返回安静 NaN。
+@item hypot(+0, +0)
+返回 @code{+0}。
+@end table
+
+@node compoundn
+@subsection 复利增长函数 compoundn
+
+@cindex compoundn 函数
+@cindex 复利
+
+@code{compoundn(@var{p}, @var{r})} 返回 @code{(1 + @var{p})^@var{r}}，其中 @var{r} 的类型为 @code{long long}。它是 C23 新增函数，在 @file{include/math.h} 中为全部三种浮点类型声明。
+
+它定义于 @file{libc/src/math/trans/c23_pow.c}：对 @code{r = 0} 立即返回 @code{1}（因此 @code{compoundn(NaN, 0)} 为 @code{1}，符合 C23 附录 F.9.4.4 的 @code{pown} 约定），对 @var{r} 非零且 @var{p} 为 NaN 返回安静 NaN，否则按 @code{pown} 的全部特殊值规则计算 @code{pown(1 + p, r)}，包括上溢为 @code{+inf} 且 @code{errno} 置为 @code{ERANGE}，以及下溢为 @code{0}。
+
+@file{tests/c/libc/w5_math2/w5m16_compoundn.c} 中的测试覆盖精确的小情形、负利率、NaN 与无穷处理以及上溢/下溢的 @code{errno} 行为。

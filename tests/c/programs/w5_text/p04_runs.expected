@@ -1,0 +1,22 @@
+runs:
+  3 alpha
+  2 beta
+  4 gamma
+  2 delta
+  1 epsilon
+  2 zeta
+  1 mississippi
+  2 bookkeeper
+  1 aabbbcccc
+rle:
+rle alpha: (incompressible)
+rle beta: (incompressible)
+rle gamma: (incompressible)
+rle delta: (incompressible)
+rle epsilon: (incompressible)
+rle zeta: (incompressible)
+rle mississippi: (incompressible)
+rle bookkeeper: (incompressible)
+rle aabbbcccc: a2b3c4
+runs 9 maxrun 4 lines 18 distinct 9 compressed 1
+bytes 126

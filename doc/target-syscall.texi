@@ -1,0 +1,421 @@
+@c doc/target-syscall.texi -- DOC-TARGET-SYS
+@node System Call Interface
+@section System Call Interface
+@cindex system call interface
+@cindex system calls, raw
+@cindex kernel interface of the library
+
+The C library talks to the operating system exclusively through raw Linux
+system calls.  There is no per-function wrapper layer and no use of
+kernel-provided fast paths such as the vDSO: almost all kernel
+interactions in the library are @code{syscall} instructions executed by
+one of the raw wrappers @code{__syscall0} through @code{__syscall6},
+implemented in assembly in @file{libc/arch/x86_64/syscall.s} and
+declared in @file{libc/src/internal/syscall.h}.  The few sequences that
+cannot go through a C-callable wrapper --- the thread-creation
+trampoline (@file{libc/arch/x86_64/clone.s}), the thread-pointer setup
+(@file{libc/arch/x86_64/tls.s}) and the signal-return trampoline
+(@file{libc/arch/x86_64/sigrestorer.s}) --- execute @code{syscall}
+directly from their own assembly.  Library functions that need error
+translation pass the raw result through @code{__syscall_ret}
+(@file{libc/src/errno/errno.c}), which converts the kernel's
+@emph{negative-errno} convention into the C @code{errno} convention.
+
+@menu
+* Raw System Call Wrappers::
+* System Call Numbers Used by the Library::
+* System Call Error Handling::
+@end menu
+
+@node Raw System Call Wrappers
+@subsection Raw System Call Wrappers
+@cindex raw system call wrappers
+@cindex @code{syscall} instruction, register convention
+
+The x86-64 Linux kernel system call convention is:
+
+@multitable @columnfractions 0.30 0.70
+@headitem Register @tab Role
+@item @code{%rax} @tab System call number on entry; the result value on return.
+@item @code{%rdi}, @code{%rsi}, @code{%rdx}, @code{%r10}, @code{%r8}, @code{%r9}
+@tab System call arguments 1 through 6, in this order.
+@item @code{%rcx} @tab Clobbered by the @code{syscall} instruction (it receives the return address).
+@item @code{%r11} @tab Clobbered by the @code{syscall} instruction (it receives the saved @code{%rflags}).
+@end multitable
+
+On return, a result in the range @minus{}4095 through @minus{}1 means the
+system call failed and the value is the negated kernel error number; every
+other value is a success result.  Note that the fourth argument travels in
+@code{%r10}, not in @code{%rcx} as the C calling convention would place it
+(@pxref{Calling Conventions}): the kernel ABI uses @code{%r10} precisely
+because @code{syscall} destroys @code{%rcx}.
+
+The wrappers are C-callable assembly functions, one per argument count,
+declared in @file{libc/src/internal/syscall.h}:
+
+@smallexample
+long __syscall0(long n);
+long __syscall1(long n, long a);
+long __syscall2(long n, long a, long b);
+long __syscall3(long n, long a, long b, long c);
+long __syscall4(long n, long a, long b, long c, long d);
+long __syscall5(long n, long a, long b, long c, long d, long e);
+long __syscall6(long n, long a, long b, long c, long d, long e, long f);
+@end smallexample
+
+@noindent
+Each wrapper takes the system call number as its @emph{first} C argument,
+followed by the system call arguments, and returns the raw kernel result
+without any error translation.  The assembly moves the C arguments into the
+kernel registers and executes @code{syscall}; for example @code{__syscall3}
+(@file{libc/arch/x86_64/syscall.s}) copies @code{%rdi} into @code{%rax} (the
+number), @code{%rsi} into @code{%rdi}, @code{%rdx} into @code{%rsi} and
+@code{%rcx} into @code{%rdx}:
+
+@smallexample
+__syscall3:
+        movq    %rdi, %rax      /* the system call number */
+        movq    %rsi, %rdi      /* system call argument 1 */
+        movq    %rdx, %rsi      /* system call argument 2 */
+        movq    %rcx, %rdx      /* system call argument 3 */
+        syscall
+        ret
+@end smallexample
+
+@code{__syscall6} additionally loads its last C argument (the sixth system
+call argument, which the C ABI passes on the stack at @code{8(%rsp)}) into
+@code{%r9}, so all six system call arguments reach the kernel.
+
+@node System Call Numbers Used by the Library
+@subsection System Call Numbers Used by the Library
+@cindex system call numbers
+
+@file{libc/src/internal/syscall.h} defines the @code{SYS_*} numbers the
+library uses: the complete Linux x86-64 system call table (the numbers of
+@code{<asm/unistd_64.h>}), so that any library code can name the call it
+needs.  The table below lists the system calls that have at least one call
+site in the library, grouped by purpose; the numbers are the Linux x86-64
+numbers and are used unchanged.
+
+@multitable @columnfractions 0.30 0.70
+@headitem Area @tab System calls (number and name)
+@item Basic descriptor I/O
+@tab @code{read} (0), @code{write} (1), @code{open} (2), @code{close} (3),
+@code{lseek} (8), @code{pread64} (17), @code{pwrite64} (18), @code{readv}
+(19), @code{writev} (20), @code{dup} (32), @code{dup2} (33), @code{dup3}
+(292), @code{pipe} (22), @code{pipe2} (293), @code{fcntl} (72), @code{ioctl}
+(16)
+@item File system
+@tab @code{fstat} (5), @code{newfstatat} (262), @code{openat} (257),
+@code{unlink} (87), @code{unlinkat} (263), @code{rename} (82), @code{link}
+(86), @code{linkat} (265), @code{symlink} (88), @code{readlink} (89),
+@code{readlinkat} (267), @code{mkdir} (83), @code{mkdirat} (258), @code{rmdir}
+(84), @code{mknod} (133), @code{mknodat} (259), @code{chmod} (90), @code{fchmod}
+(91), @code{fchmodat} (268), @code{chown} (92), @code{fchown} (93), @code{lchown}
+(94), @code{umask} (95), @code{access} (21), @code{faccessat} (269),
+@code{utimensat} (280), @code{truncate} (76), @code{ftruncate} (77), @code{fsync}
+(74), @code{fdatasync} (75), @code{getcwd} (79), @code{chdir} (80), @code{fchdir}
+(81)
+@item Process lifecycle
+@tab @code{clone} (56), @code{fork} (57), @code{vfork} (58), @code{execve}
+(59), @code{exit} (60), @code{wait4} (61), @code{exit_group} (231),
+@code{set_tid_address} (218), @code{getpid} (39), @code{getppid} (110),
+@code{gettid} (186)
+@item Process identity and groups
+@tab @code{getuid} (102), @code{getgid} (104), @code{setuid} (105),
+@code{setgid} (106), @code{geteuid} (107), @code{getegid} (108), @code{setpgid}
+(109), @code{getpgrp} (111), @code{setsid} (112), @code{getpgid} (121),
+@code{getsid} (124)
+@item Signals
+@tab @code{rt_sigaction} (13), @code{rt_sigprocmask} (14), @code{rt_sigpending}
+(127), @code{rt_sigsuspend} (130), @code{kill} (62), @code{tgkill} (234)
+@item Memory management
+@tab @code{mmap} (9), @code{mprotect} (10), @code{munmap} (11), @code{brk}
+(12), @code{mremap} (25), @code{msync} (26), @code{madvise} (28)
+@item Waiting, sleeping, scheduling
+@tab @code{poll} (7), @code{select} (23), @code{pselect6} (270), @code{pause}
+(34), @code{nanosleep} (35), @code{alarm} (37), @code{clock_nanosleep} (230),
+@code{sched_yield} (24), @code{sched_getaffinity} (204)
+@item Time and system information
+@tab @code{gettimeofday} (96), @code{clock_gettime} (228), @code{clock_getres}
+(229), @code{uname} (63), @code{sysinfo} (99), @code{getrlimit} (97),
+@code{getrusage} (98), @code{setrlimit} (160)
+@item Synchronization
+@tab @code{futex} (202)
+@end multitable
+
+@noindent
+The signal return trampoline executes @code{rt_sigreturn} (15) directly
+(@pxref{Signal Return Trampoline}); it is not called through a wrapper.
+
+@node System Call Error Handling
+@subsection System Call Error Handling
+@cindex errno
+@cindex error translation, system calls
+@cindex @code{__syscall_ret}
+
+Raw results are converted to the C convention by @code{__syscall_ret}
+(@file{libc/src/errno/errno.c}):
+
+@smallexample
+long __syscall_ret(long r)
+@{
+    if ((unsigned long)r > (unsigned long)-4096L) @{ /* -errno in [-4095, -1] */
+        errno = (int)-r;
+        return -1L;
+    @}
+    return r;
+@}
+@end smallexample
+
+A raw result in the error range @minus{}4095 through @minus{}1 is stored,
+negated, in @code{errno} and reported as @minus{}1; any other result is
+passed through unchanged.  Kernel error numbers follow the Linux x86-64
+kernel ABI and are used unchanged, so @code{errno} values such as
+@code{EINTR} or @code{EBADF} have their usual kernel meanings.
+@code{errno} is thread-local: @code{errno} is a macro for
+@code{(*__errno_location())}, and @code{__errno_location} returns the
+address at offset 2048 of the thread control block, which the thread
+pointer in @code{%fs} addresses (@pxref{Thread-Local Storage}); each
+thread therefore has its own @code{errno}.
+
+@node Program Startup and Termination
+@section Program Startup and Termination
+@cindex program startup
+@cindex program termination
+@cindex process entry
+
+This section describes what happens between the kernel starting a program
+and @code{main} running, and what happens after @code{main} returns, as the
+library implements it (@file{libc/arch/x86_64/crt1.s},
+@file{libc/src/process/start.c}, @file{libc/src/process/exit.c}).
+
+@menu
+* Process Entry Stack Layout::
+* Process Entry Point::
+* Library Initialization Sequence::
+* Program Termination::
+* Signal Return Trampoline::
+* Builtin Startup Code::
+* Supplying Your Own Startup Code::
+@end menu
+
+@node Process Entry Stack Layout
+@subsection Process Entry Stack Layout
+@cindex stack layout at entry
+@cindex auxiliary vector
+
+When the kernel starts a program, the initial stack pointer points to the
+argument count, followed by the argument pointer array, its NULL terminator,
+the environment pointer array, its NULL terminator, and finally the
+auxiliary vector, a sequence of (type, value) pairs
+(@file{libc/arch/x86_64/crt1.s}):
+
+@smallexample
+%rsp -> argc
+       argv[0] ... argv[argc-1]
+       NULL
+       envp[0] ... envp[n-1]
+       NULL
+       auxv pairs (type, value)
+@end smallexample
+
+The startup code reads the argument count, the argument vector and the
+environment vector.  The auxiliary vector that follows the environment
+vector is parsed by @code{__libc_start_main} to locate the program header
+table (@code{AT_PHDR}, @code{AT_PHENT}, @code{AT_PHNUM}) and, through it,
+the @code{PT_TLS} segment (@pxref{Library Initialization Sequence}).
+
+@node Process Entry Point
+@subsection The @code{_start} Entry Point
+@cindex @code{_start}
+@cindex entry point of a program
+
+The entry symbol of every linked program is @code{_start}
+(@file{C23/Link/Layout.lean}).  With the normal startup file
+@file{crt1.o}, assembled from @file{libc/arch/x86_64/crt1.s}, @code{_start}
+prepares the arguments and calls the library startup function:
+
+@smallexample
+_start:
+        xorl    %ebp, %ebp              /* outermost stack frame */
+        movq    (%rsp), %rsi            /* argc */
+        leaq    8(%rsp), %rdx           /* argv */
+        leaq    8(%rdx,%rsi,8), %rcx    /* envp = argv + argc + 1 */
+        leaq    main(%rip), %rdi        /* main */
+        andq    $-16, %rsp              /* 16-byte alignment for the call */
+        xorl    %eax, %eax              /* standard varargs/callee marker */
+        call    __libc_start_main
+        hlt                             /* unreachable: __libc_start_main exits */
+@end smallexample
+
+Clearing @code{%ebp} marks the outermost stack frame for debuggers and
+backtraces; the @code{andq $-16, %rsp} restores the 16-byte stack alignment
+the C ABI requires before a @code{call}; and clearing @code{%eax} is the
+ABI's requirement on a caller of a variadic function
+(@pxref{Calling Conventions}).  @code{_start} never returns: the trailing
+@code{hlt} is unreachable because @code{__libc_start_main} terminates the
+process.  The reference to @code{main} requires the program to define
+@code{main}; a link without one fails with an undefined-symbol error.
+
+@node Library Initialization Sequence
+@subsection Library Initialization Sequence
+@cindex @code{__libc_start_main}
+@cindex @code{environ}
+
+@code{_start} hands @code{main}, the argument count and the two vectors to
+@code{__libc_start_main} (@file{libc/src/process/start.c}), which performs
+the following initialization steps in order and then calls @code{main}:
+
+@enumerate
+@item
+It stores the environment vector into the global @code{environ} variable,
+defined in the same file.  @code{environ} is not declared in any installed
+header, so a program that wants to use it must declare it itself
+(@code{extern char **environ;}).
+
+@item
+It scans the auxiliary vector for @code{AT_PHDR}, @code{AT_PHENT} and
+@code{AT_PHNUM} and reads the program header table they describe, looking
+for a @code{PT_TLS} segment.  If the scan finds none --- the toolchain's own
+linker places the program header table outside every @code{PT_LOAD}
+segment, so the kernel reports @code{AT_PHDR} as 0 --- the startup code
+re-derives the same information by reading the program headers from
+@file{/proc/self/exe} with raw system calls.
+
+@item
+From the @code{PT_TLS} description it maps one anonymous block of memory
+holding the TLS template and the thread control block (@code{PTHREAD_TCB_SIZE},
+4096 bytes), copies the TLS initializer image in front of the control block,
+sets the control block's @code{self} pointer, and registers the block as the
+main thread's TLS area (@pxref{Thread-Local Storage}).  This is what makes
+@code{_Thread_local} objects usable before @code{main} runs.
+
+@item
+It requests a thread id for the main thread with @code{set_tid_address} and
+installs the thread pointer with @code{arch_prctl(ARCH_SET_FS)}.
+
+@item
+If the @code{.fini_array} section is non-empty, it registers a runner for
+it with @code{atexit}, so the destructors run at termination.  Registering
+the runner before the constructors run (as glibc and musl do) means that an
+@code{atexit} handler registered from inside a constructor is registered
+@emph{after} the destructor runner and therefore runs @emph{before} the
+destructors, like any handler registered later than another one.
+
+@item
+It runs the @code{.init_array} constructors, whose bounds the linker
+provides as @code{__init_array_start} and @code{__init_array_end}.
+@end enumerate
+
+@code{__libc_start_main} never returns: the value of @code{main} is passed
+directly to @code{exit}, so @code{atexit} handlers run and open streams are
+flushed even for a @code{main} that just returns.
+
+@node Program Termination
+@subsection Program Termination Sequence
+@cindex exit status
+@cindex @code{atexit} handlers
+@cindex @code{exit_group}
+
+@code{exit(status)} (@file{libc/src/process/exit.c}) runs in three steps:
+
+@enumerate
+@item
+It runs the @code{atexit} handlers in reverse registration order.  At most 32
+handlers can be registered (@code{_C23_ATEXIT_MAX}); @code{atexit} returns
+@minus{}1 when the table is full.
+
+@item
+It flushes all open streams through @code{__c23_flush_all}, defined in
+@file{libc/src/stdio/stdio.c}.
+
+@item
+It terminates the process with the @code{exit_group} system call
+(@code{SYS_exit_group}, 231), passing @var{status} to the kernel.
+@end enumerate
+
+@code{_Exit(status)} skips the first two steps and goes straight to the
+@code{exit_group} system call, which it issues in a loop; the loop is
+defensive, because @code{exit_group} does not return on success.
+@code{quick_exit} runs its own @code{at_quick_exit} handler list (also at
+most 32 entries) without flushing streams and then terminates the same way.
+
+@code{abort()} first flushes all open streams, then raises @code{SIGABRT}:
+it unblocks @code{SIGABRT} in the signal mask (with the
+@code{rt_sigprocmask} system call) and raises the signal, so that an
+installed @code{SIGABRT} handler runs.  If the handler returns, @code{abort}
+resets the @code{SIGABRT} disposition to @code{SIG_DFL} and raises the
+signal again, so the process is terminated by the kernel with the signal;
+the shell observes the termination as exit status 134 (@code{128 +
+SIGABRT}).  @code{abort} does not run @code{atexit} handlers
+(@file{libc/src/process/exit.c}).
+
+@node Signal Return Trampoline
+@subsection Signal Return Trampoline
+@cindex signal handler return
+@cindex @code{rt_sigreturn}
+
+The x86-64 kernel requires the @code{SA_RESTORER} flag with a valid restorer
+trampoline: when a signal handler returns, the kernel-built signal frame
+returns into the trampoline, not into the interrupted code directly.  The
+library installs every handler with that flag and with
+@code{__c23_sigrestorer} as the trampoline
+(@file{libc/src/signal/sigaction.c}).  The trampoline
+(@file{libc/arch/x86_64/sigrestorer.s}) loads the @code{rt_sigreturn}
+system call number (15) into @code{%rax} and executes @code{syscall}; the
+kernel then unwinds the signal frame and restores the interrupted context.
+The trampoline never returns, and the signal mask is passed to the kernel as
+8 bytes (@code{sigsetsize} 8).
+
+@node Builtin Startup Code
+@subsection Builtin Startup Code
+@cindex builtin startup code
+@cindex @code{_start}, builtin fallback
+
+When the sysroot provides no @file{crt1.o} --- either because no sysroot was
+found or because the sysroot lacks the file --- the driver assembles a small
+builtin startup program (@code{builtinStart} in
+@file{C23/Driver/Main.lean}) and links it in (@pxref{Link Options}).
+The builtin code:
+
+@itemize @bullet
+@item
+marks the outermost stack frame by clearing @code{%ebp};
+
+@item
+loads the argument count, argument vector and environment vector from the
+initial stack exactly as @file{crt1.s} does;
+
+@item
+calls @code{main} @emph{directly} with the System V argument convention
+(@code{%rdi} = @code{argc}, @code{%rsi} = @code{argv}, @code{%rdx} =
+@code{envp}), without calling @code{__libc_start_main};
+
+@item
+and, after @code{main} returns, terminates the process with the
+@code{exit_group} system call (231), using @code{main}'s return value as the
+termination status.
+@end itemize
+
+No library initialization happens on this path: @code{environ} is never set,
+@code{atexit} handlers are never run, and open streams are never flushed,
+because @code{exit()} is never called.  A program linked this way should not
+rely on any library state surviving past @code{main}'s return.
+
+@node Supplying Your Own Startup Code
+@subsection Linking Without Startup Files
+@cindex @option{-nostartfiles}
+@cindex @option{-nostdlib}
+@cindex startup code, user-provided
+
+With @option{-nostartfiles} the driver adds neither @file{crt1.o} nor the
+builtin startup code; @option{-nostdlib} implies @option{-nostartfiles}
+(@file{C23/Driver/Options.lean}).  The program must then provide its own
+@code{_start}: the linker's entry symbol is @code{_start}
+(@file{C23/Link/Layout.lean}), and a program image without one fails to
+link with @samp{undefined entry symbol `_start'}.  A user-provided
+@code{_start} receives the same initial stack as described above
+(@pxref{Process Entry Stack Layout}) and must terminate the process itself,
+typically with the @code{exit_group} system call; returning from
+@code{_start} is not supported.

@@ -1,0 +1,13 @@
+kitten -> sitting dist=3 rec=3
+flaw -> lawn dist=2 rec=2
+edcba -> abcde dist=4 rec=4
+same -> same dist=0 rec=0
+ -> empty dist=5 rec=5
+abcdef -> azced dist=3 rec=3
+dynamic -> programs dist=7 rec=7
+table_sum=188
+ops=SMMMSMI
+top=kitten-
+bot=sitting
+script_cost=3
+verify=1

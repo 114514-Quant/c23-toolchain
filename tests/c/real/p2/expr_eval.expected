@@ -1,0 +1,36 @@
+plain:
+"1 + 2 * 3" = 7
+"(1 + 2) * 3" = 9
+"2 ^ 10" = 1024
+"2 ^ 3 ^ 2" = 512
+"-5 + 12" = 7
+"10 % 3" = 1
+"7 / 2" = 3
+"100 / 10 / 5" = 2
+"1 + 2 == 3" = 1
+"4 < 5 && 3 > 2" = 1
+"!0 + !1" = 1
+"1 <= 1" = 1
+"1 != 2" = 1
+"abs(0 - 42)" = 42
+"max(min(2, 3), abs(-7))" = 7
+variables:
+"x * y" = 30
+"x % y" = 1
+"x ^ y" = 1000
+"x > y && y > 0" = 1
+"x + y * 2" = 16
+"min(x, y) + max(x, y)" = 13
+errors:
+"1 +" ! expected expression (at 3)
+"(2 + 3" ! expected ) (at 6)
+"1 2" ! unexpected trailing input (at 2)
+"5 @ 3" ! bad character (at 2)
+"10 / 0" ! division by zero
+"10 % 0" ! modulo by zero
+"2 ^ -1" ! negative exponent
+"z + 1" ! undefined variable
+"min(1)" ! bad argument count
+"abs()" ! bad argument count
+"foo(1)" ! unknown function
+ok=21 bad=11 total=32
